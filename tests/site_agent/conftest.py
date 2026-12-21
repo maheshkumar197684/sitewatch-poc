@@ -1,13 +1,16 @@
 from collections.abc import Iterable
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
+import pytest
 import yaml
 
 from sitewatch.site_agent.config import Rule, SiteConfig, load_sites
+from sitewatch.site_agent.frigate_adapter import FrigateObjectUpdate
 from sitewatch.site_agent.rules import ObjectState
+from tests.conftest import FakeClock
 
 TEMPLATES = Path("config/rules/templates")
 
@@ -110,4 +113,50 @@ def review_rule(rule_id: str, zones: list[str] | None = None) -> Rule:
         zones=zones,
         verdict_on_match="REVIEW",
         priority="medium",
+    )
+
+
+@pytest.fixture
+def clock() -> FakeClock:
+    return FakeClock(NIGHT)
+
+
+def upd(
+    event_id: str,
+    camera: str = "con_yard",
+    label: str = "person",
+    zones: list[str] | None = None,
+    score: float = 0.9,
+    false_positive: bool = False,
+    type_: Literal["new", "update"] = "update",
+    at: datetime = NIGHT,
+) -> FrigateObjectUpdate:
+    """A Frigate new/update message. The tracker ignores Frigate times (it uses its clock)."""
+    return FrigateObjectUpdate(
+        type=type_,
+        event_id=event_id,
+        camera=camera,
+        label=label,
+        score=score,
+        top_score=score,
+        current_zones=list(zones or []),
+        false_positive=false_positive,
+        start_time=at,
+        end_time=None,
+        has_snapshot=True,
+        has_clip=False,
+    )
+
+
+def end(
+    event_id: str,
+    camera: str = "con_yard",
+    label: str = "person",
+    zones: list[str] | None = None,
+    score: float = 0.9,
+    at: datetime = NIGHT,
+) -> FrigateObjectUpdate:
+    """A Frigate end message (Frigate often sends it with empty current_zones)."""
+    return upd(event_id, camera, label, zones, score, at=at).model_copy(
+        update={"type": "end", "end_time": at}
     )

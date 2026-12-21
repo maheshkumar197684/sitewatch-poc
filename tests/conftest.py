@@ -5,6 +5,8 @@ from typing import Any
 class FakeClock:
     """Manually advanced clock for tests. Constructed from a UTC-aware datetime."""
 
+    is_demo = False
+
     def __init__(self, start: datetime) -> None:
         if start.tzinfo is None:
             raise ValueError("FakeClock requires an aware datetime")
