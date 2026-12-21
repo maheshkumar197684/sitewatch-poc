@@ -86,12 +86,8 @@ def test_garbage_returns_none(payload: bytes, caplog: pytest.LogCaptureFixture):
         b'{"type":"new","after":[1,2]}',
         b'{"type":"bogus","after":{"id":"e","camera":"c","label":"person","start_time":1.0}}',
         event(start_time="abc"),
-        event(score=float("nan")),
-        event(score=-0.1),
-        event(top_score=1.5),
-        event(score="high"),
-        event(current_zones="equipment_yard"),
         event(id=7),
+        event(start_time=10**400),
     ],
 )
 def test_malformed_never_raises(payload: bytes, caplog: pytest.LogCaptureFixture):
@@ -136,3 +132,49 @@ def test_parse_camera_fps_garbage(payload: bytes):
 
 def test_parse_camera_fps_deeply_nested_json():
     assert parse_camera_fps(b"[" * 100000) == {}
+
+
+def test_non_bool_flag_defaults_false_and_still_parses(caplog: pytest.LogCaptureFixture):
+    u = parse_event_message(event(has_clip="yes", false_positive=1, has_snapshot=True))
+    assert u is not None
+    assert u.has_clip is False and u.false_positive is False and u.has_snapshot is True
+    assert "skipping" not in caplog.text.lower()
+
+
+def test_bad_zones_default_empty():
+    for bad in ({}, "equipment_yard", 5):
+        u = parse_event_message(event(current_zones=bad))
+        assert u is not None and u.current_zones == []
+    u = parse_event_message(event(current_zones=["perimeter", 3, None]))
+    assert u is not None and u.current_zones == ["perimeter"]
+
+
+def test_bad_end_time_becomes_none():
+    for bad in ("abc", 10**400, True):
+        u = parse_event_message(event(end_time=bad))
+        assert u is not None and u.end_time is None
+
+
+@pytest.mark.parametrize("bad", [float("nan"), -0.1, 1.5, "high", 10**400])
+def test_bad_score_falls_back_to_top_score(bad: object):
+    u = parse_event_message(event(score=bad, top_score=0.6))
+    assert u is not None and u.score == 0.6 and u.top_score == 0.6
+
+
+@pytest.mark.parametrize("bad", [float("nan"), 1.5, "x", 10**400])
+def test_bad_top_score_falls_back_to_score(bad: object):
+    u = parse_event_message(event(score=0.4, top_score=bad))
+    assert u is not None and u.score == 0.4 and u.top_score == 0.4
+
+
+def test_both_scores_bad_default_zero():
+    u = parse_event_message(event(score=float("nan"), top_score="x"))
+    assert u is not None and u.score == 0.0 and u.top_score == 0.0
+
+
+def test_camera_fps_huge_negative_infinite_skipped():
+    payload = (
+        b'{"cameras": {"a": {"camera_fps": 1' + b"0" * 400 + b'}, "b": {"camera_fps": -1},'
+        b' "c": {"camera_fps": Infinity}, "d": {"camera_fps": 2}}}'
+    )
+    assert parse_camera_fps(payload) == {"d": 2.0}

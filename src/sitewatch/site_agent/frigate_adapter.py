@@ -46,13 +46,22 @@ def _short(payload: object) -> str:
 def _number(value: object, name: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise _Invalid(f"{name} is not a number")
-    return float(value)
+    try:
+        return float(value)
+    except OverflowError as exc:
+        raise _Invalid(f"{name} is too large") from exc
 
 
-def _score(value: object, name: str) -> float:
-    number = _number(value, name)
+def _valid_score(value: object) -> float | None:
+    """Return value as a score in 0..1, or None if absent or unusable."""
+    if value is None:
+        return None
+    try:
+        number = _number(value, "score")
+    except _Invalid:
+        return None
     if math.isnan(number) or not 0.0 <= number <= 1.0:
-        raise _Invalid(f"{name} out of range 0..1")
+        return None
     return number
 
 
@@ -76,7 +85,8 @@ def _flag(after: dict[str, Any], key: str) -> bool:
     if value is None:
         return False
     if not isinstance(value, bool):
-        raise _Invalid(f"{key} is not a boolean")
+        logger.warning("Frigate field %s has unexpected type; defaulting to False", key)
+        return False
     return value
 
 
@@ -84,9 +94,32 @@ def _zones(after: dict[str, Any]) -> list[str]:
     value = after.get("current_zones")
     if value is None:
         return []
-    if not isinstance(value, list) or not all(isinstance(z, str) for z in cast(list[Any], value)):
-        raise _Invalid("current_zones is not a list of strings")
-    return list(cast(list[str], value))
+    if not isinstance(value, list):
+        logger.warning("Frigate field current_zones has unexpected type; defaulting to []")
+        return []
+    items = cast(list[Any], value)
+    zones = [z for z in items if isinstance(z, str)]
+    if len(zones) != len(items):
+        logger.warning("Frigate field current_zones had non-string items; dropped them")
+    return zones
+
+
+def _end_time(after: dict[str, Any]) -> datetime | None:
+    value = after.get("end_time")
+    if value is None:
+        return None
+    try:
+        return _epoch(value, "end_time")
+    except _Invalid:
+        logger.warning("Frigate field end_time has unexpected value; defaulting to None")
+        return None
+
+
+def _first(*values: float | None) -> float:
+    for value in values:
+        if value is not None:
+            return value
+    return 0.0
 
 
 def _build_update(data: dict[str, Any]) -> FrigateObjectUpdate:
@@ -104,13 +137,15 @@ def _build_update(data: dict[str, Any]) -> FrigateObjectUpdate:
     if after.get("start_time") is None:
         raise _Invalid("missing start_time")
     start_time = _epoch(after["start_time"], "start_time")
-    end_raw = after.get("end_time")
-    end_time = None if end_raw is None else _epoch(end_raw, "end_time")
+    end_time = _end_time(after)
 
-    top_raw = after.get("top_score")
-    top_score = 0.0 if top_raw is None else _score(top_raw, "top_score")
-    score_raw = after.get("score")
-    score = top_score if score_raw is None else _score(score_raw, "score")
+    raw_score = _valid_score(after.get("score"))
+    raw_top = _valid_score(after.get("top_score"))
+    for key, raw in (("score", after.get("score")), ("top_score", after.get("top_score"))):
+        if raw is not None and _valid_score(raw) is None:
+            logger.warning("Frigate field %s has unexpected value; using fallback", key)
+    score = _first(raw_score, raw_top)
+    top_score = _first(raw_top, raw_score)
 
     return FrigateObjectUpdate(
         type=event_type,
@@ -171,7 +206,12 @@ def parse_camera_fps(stats_payload: bytes) -> dict[str, float]:
         if not isinstance(stats, dict):
             continue
         fps = cast(dict[str, Any], stats).get("camera_fps")
-        if isinstance(fps, bool) or not isinstance(fps, (int, float)) or math.isnan(fps):
+        if isinstance(fps, bool) or not isinstance(fps, (int, float)):
             continue
-        result[name] = float(fps)
+        try:
+            value = float(fps)
+        except OverflowError:
+            continue
+        if math.isfinite(value) and value >= 0:
+            result[name] = value
     return result
