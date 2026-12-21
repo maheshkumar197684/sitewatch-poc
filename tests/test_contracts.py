@@ -61,3 +61,11 @@ def test_motion_trigger_batch_rejects_naive_item():
     MotionTriggerBatch(site_id="s", camera="front", trigger_times=[AWARE])
     with pytest.raises(ValidationError):
         MotionTriggerBatch(site_id="s", camera="front", trigger_times=[AWARE, NAIVE])
+
+
+def test_verdict_wire_values_are_uppercase():
+    assert Verdict.ALERT.value == "ALERT"
+    assert Verdict.ALERT == "ALERT"
+    assert [v.value for v in Verdict] == ["DISMISSED", "REVIEW", "ALERT"]
+    inc = IncidentUpsert(**valid_incident_kwargs())
+    assert '"verdict":"ALERT"' in inc.model_dump_json()

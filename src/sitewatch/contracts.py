@@ -10,9 +10,9 @@ Priority = Literal["low", "medium", "high"]
 
 
 class Verdict(StrEnum):
-    DISMISSED = "dismissed"
-    REVIEW = "review"
-    ALERT = "alert"
+    DISMISSED = "DISMISSED"
+    REVIEW = "REVIEW"
+    ALERT = "ALERT"
 
     @property
     def rank(self) -> int:

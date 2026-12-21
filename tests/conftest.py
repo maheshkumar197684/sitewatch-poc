@@ -23,7 +23,7 @@ def valid_incident_kwargs(**overrides: Any) -> dict[str, Any]:
         "site_id": "site-a",
         "camera": "front",
         "seq": 1,
-        "verdict": "alert",
+        "verdict": "ALERT",
         "priority": "high",
         "labels": ["person"],
         "top_score": 0.91,
