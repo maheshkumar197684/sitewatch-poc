@@ -15,16 +15,22 @@ from sitewatch.console.auth import SiteAuthenticator
 from sitewatch.console.db import Repository
 from sitewatch.console.events import EventBus
 from sitewatch.console.ingest import router as ingest_router
+from sitewatch.console.login import router as login_router
+from sitewatch.console.operator_api import audit_json
+from sitewatch.console.operator_api import router as operator_router
+from sitewatch.console.session import CredentialChecker, LoginRateLimiter, SessionManager
 from sitewatch.console.settings import ConsoleSettings, load_sites
 from sitewatch.logging_utils import setup_logging
 
 
 def create_app(settings: ConsoleSettings, clock: Clock | None = None) -> FastAPI:
     clock = clock if clock is not None else SystemClock()
+    sessions = SessionManager(settings.session_secret, clock)  # fails fast on a weak secret
     sites = load_sites(settings.sites_file) if settings.sites_file.exists() else []
     repo = Repository(settings.db_path, clock)
     repo.upsert_sites(sites)
     bus = EventBus()
+    repo.set_audit_listener(lambda entry: bus.publish("audit", audit_json(entry)))
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
@@ -38,7 +44,14 @@ def create_app(settings: ConsoleSettings, clock: Clock | None = None) -> FastAPI
     app.state.bus = bus
     app.state.media_dir = settings.media_dir
     app.state.authenticator = SiteAuthenticator({s.site_id: s.key_hash for s in sites})
+    app.state.sessions = sessions
+    app.state.login_limiter = LoginRateLimiter(clock)
+    app.state.credentials = CredentialChecker(
+        settings.operator_user, settings.operator_password_hash
+    )
     app.include_router(ingest_router)
+    app.include_router(login_router)
+    app.include_router(operator_router)
 
     @app.exception_handler(RequestValidationError)
     async def _validation(_req: Request, exc: RequestValidationError) -> JSONResponse:

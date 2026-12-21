@@ -11,6 +11,8 @@ from sitewatch.console.db import Repository
 from sitewatch.console.settings import ConsoleSettings
 from tests.conftest import FakeClock
 
+SESSION_SECRET = "test-session-secret-0123456789-abcdefghijklmnop"
+OPERATOR_PASSWORD = "correct-horse"
 SITES = ["warehouse-a", "construction-b", "retail-c", "care-d"]
 START = datetime(2026, 12, 21, 23, 0, tzinfo=UTC)
 
@@ -26,13 +28,18 @@ def key_hashes(keys: dict[str, str]) -> dict[str, str]:
     return {s: ph.hash(k) for s, k in keys.items()}
 
 
+@pytest.fixture(scope="session")
+def operator_hash() -> str:
+    return PasswordHasher(time_cost=1, memory_cost=8, parallelism=1).hash(OPERATOR_PASSWORD)
+
+
 @pytest.fixture
 def clock() -> FakeClock:
     return FakeClock(START)
 
 
 @pytest.fixture
-def settings(tmp_path: Path, key_hashes: dict[str, str]) -> ConsoleSettings:
+def settings(tmp_path: Path, key_hashes: dict[str, str], operator_hash: str) -> ConsoleSettings:
     lines = ["sites:"]
     for s in SITES:
         h = "" if s == "care-d" else key_hashes[s]
@@ -45,7 +52,13 @@ def settings(tmp_path: Path, key_hashes: dict[str, str]) -> ConsoleSettings:
         ]
     sites = tmp_path / "sites.yaml"
     sites.write_text("\n".join(lines), encoding="utf-8")
-    return ConsoleSettings(data_dir=tmp_path / "data", sites_file=sites)
+    return ConsoleSettings(
+        data_dir=tmp_path / "data",
+        sites_file=sites,
+        session_secret=SESSION_SECRET,
+        operator_user="op",
+        operator_password_hash=operator_hash,
+    )
 
 
 @pytest.fixture

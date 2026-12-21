@@ -83,7 +83,7 @@ class MotionTriggerBatch(BaseModel):
         return value
 
 
-_INCIDENT_ID_RE = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$")
+_INCIDENT_ID_RE = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}")
 _RESERVED_NAMES = frozenset(
     {"CON", "PRN", "AUX", "NUL"}
     | {f"COM{i}" for i in range(1, 10)}
@@ -93,6 +93,6 @@ _RESERVED_NAMES = frozenset(
 
 def is_valid_incident_id(value: str) -> bool:
     """Shared by the agent and console: the id becomes a URL segment and a directory name."""
-    if not _INCIDENT_ID_RE.match(value):
+    if value.endswith(".") or not _INCIDENT_ID_RE.fullmatch(value):
         return False
     return value.split(".", 1)[0].upper() not in _RESERVED_NAMES

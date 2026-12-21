@@ -69,3 +69,10 @@ def test_verdict_wire_values_are_uppercase():
     assert [v.value for v in Verdict] == ["DISMISSED", "REVIEW", "ALERT"]
     inc = IncidentUpsert(**valid_incident_kwargs())
     assert '"verdict":"ALERT"' in inc.model_dump_json()
+
+
+@pytest.mark.parametrize("bad", ["a\n", "abc.", "abc\n", ".", "CON.", "a b"])
+def test_incident_id_rejects_trailing_newline_and_dot(bad: str) -> None:
+    from sitewatch.contracts import is_valid_incident_id
+
+    assert is_valid_incident_id(bad) is False

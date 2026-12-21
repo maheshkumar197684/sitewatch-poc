@@ -3,7 +3,7 @@
 import json
 import sqlite3
 import threading
-from collections.abc import Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -69,6 +69,12 @@ class UpsertResult(StrEnum):
     APPLIED = "applied"
     STALE = "stale"
     FORBIDDEN = "forbidden"
+
+
+class Outcome(StrEnum):
+    OK = "ok"
+    NOT_FOUND = "not_found"
+    CONFLICT = "conflict"
 
 
 @dataclass(frozen=True)
@@ -150,6 +156,7 @@ def _row_to_incident(r: sqlite3.Row) -> StoredIncident:
 class Repository:
     def __init__(self, db_path: Path | str, clock: Clock) -> None:
         self._clock = clock
+        self._audit_listener: Callable[[dict[str, Any]], None] | None = None
         if str(db_path) != ":memory:":
             Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
@@ -163,6 +170,36 @@ class Repository:
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+
+    def set_audit_listener(self, listener: Callable[[dict[str, Any]], None] | None) -> None:
+        """Called (outside the DB lock) with every audit row after it is committed."""
+        self._audit_listener = listener
+
+    def _audit_locked(
+        self,
+        actor: str,
+        action: str,
+        incident_id: str | None,
+        detail: dict[str, Any] | None,
+        at: datetime,
+    ) -> dict[str, Any]:
+        cur = self._conn.execute(
+            "INSERT INTO audit (at, actor, action, incident_id, detail_json) VALUES (?,?,?,?,?)",
+            (_ts(at), actor, action, incident_id, json.dumps(detail or {})),
+        )
+        return {
+            "id": cur.lastrowid,
+            "at": at.astimezone(UTC),
+            "actor": actor,
+            "action": action,
+            "incident_id": incident_id,
+            "detail": detail or {},
+        }
+
+    def _notify(self, entries: list[dict[str, Any]]) -> None:
+        if self._audit_listener is not None:
+            for e in entries:
+                self._audit_listener(e)
 
     # --- sites -------------------------------------------------------------
     def upsert_sites(self, sites: Iterable[SiteRecord]) -> None:
@@ -188,6 +225,8 @@ class Repository:
 
     def record_heartbeat(self, hb: Heartbeat, at: datetime | None = None) -> HeartbeatResult:
         at = at if at is not None else self._clock.now()
+        entries: list[dict[str, Any]] = []
+        actor = f"system:{hb.site_id}"
         with self._lock, self._conn:
             prev = self._conn.execute(
                 "SELECT config_version, config_error FROM sites WHERE site_id=?", (hb.site_id,)
@@ -199,6 +238,18 @@ class Repository:
                 "config_error=? WHERE site_id=?",
                 (_ts(at), json.dumps(hb.cameras), hb.config_version, hb.config_error, hb.site_id),
             )
+            if prev is not None and pv is not None and pv != hb.config_version:
+                detail = {"from": pv, "to": hb.config_version}
+                entries.append(self._audit_locked(actor, "rules updated", None, detail, at))
+            if prev is not None and pe != hb.config_error:
+                if hb.config_error is None:
+                    entries.append(
+                        self._audit_locked(actor, "config error cleared", None, {"from": pe}, at)
+                    )
+                else:
+                    detail = {"from": pe, "to": hb.config_error}
+                    entries.append(self._audit_locked(actor, "config error", None, detail, at))
+        self._notify(entries)
         return HeartbeatResult(
             previous_config_version=pv,
             previous_config_error=pe,
@@ -229,6 +280,8 @@ class Repository:
             ),
             "demo_time": int(inc.demo_time),
         }
+        entries: list[dict[str, Any]] = []
+        actor = f"system:{inc.site_id}"
         with self._lock, self._conn:
             row = self._conn.execute(
                 "SELECT seq, verdict, status, first_alert_received_at, site_id FROM incidents "
@@ -251,25 +304,59 @@ class Repository:
                     f"VALUES ({','.join('?' * len(cols))})",
                     vals,
                 )
-                return UpsertResult.APPLIED
-            if inc.seq <= row["seq"]:
+                entries.append(
+                    self._audit_locked(
+                        actor,
+                        "incident created",
+                        inc.incident_id,
+                        {"verdict": verdict.value},
+                        received_at,
+                    )
+                )
+                result = UpsertResult.APPLIED
+            elif inc.seq <= row["seq"]:
                 return UpsertResult.STALE
-            verdict = max_verdict(Verdict(row["verdict"]), inc.verdict)
-            status = row["status"]
-            if status == "auto_closed" and verdict is not Verdict.DISMISSED:
-                status = "open"
-            first_alert = row["first_alert_received_at"]
-            if first_alert is None and verdict is Verdict.ALERT:
-                first_alert = _ts(received_at)
-            values.pop("site_id")  # ownership is immutable
-            sets = ["verdict", "status", "received_at", "first_alert_received_at", *values]
-            params: list[Any] = [verdict.value, status, _ts(received_at), first_alert]
-            params += list(values.values())
-            self._conn.execute(
-                f"UPDATE incidents SET {', '.join(f'{c}=?' for c in sets)} WHERE incident_id=?",
-                [*params, inc.incident_id],
+            else:
+                result = self._update_incident_locked(inc, row, values, received_at, entries)
+        self._notify(entries)
+        return result
+
+    def _update_incident_locked(
+        self,
+        inc: IncidentUpsert,
+        row: sqlite3.Row,
+        values: dict[str, Any],
+        received_at: datetime,
+        entries: list[dict[str, Any]],
+    ) -> UpsertResult:
+        old_verdict = Verdict(row["verdict"])
+        verdict = max_verdict(old_verdict, inc.verdict)
+        status = row["status"]
+        if status == "auto_closed" and verdict is not Verdict.DISMISSED:
+            status = "open"
+        first_alert = row["first_alert_received_at"]
+        if first_alert is None and verdict is Verdict.ALERT:
+            first_alert = _ts(received_at)
+        values.pop("site_id")  # ownership is immutable
+        sets = ["verdict", "status", "received_at", "first_alert_received_at", *values]
+        params: list[Any] = [verdict.value, status, _ts(received_at), first_alert]
+        params += list(values.values())
+        self._conn.execute(
+            f"UPDATE incidents SET {', '.join(f'{c}=?' for c in sets)} WHERE incident_id=?",
+            [*params, inc.incident_id],
+        )
+        if verdict is not old_verdict:
+            detail = {"from": old_verdict.value, "to": verdict.value}
+            entries.append(
+                self._audit_locked(
+                    f"system:{inc.site_id}",
+                    "verdict raised",
+                    inc.incident_id,
+                    detail,
+                    received_at,
+                )
             )
-            return UpsertResult.APPLIED
+        return UpsertResult.APPLIED
 
     def get_incident(self, incident_id: str) -> StoredIncident | None:
         with self._lock:
@@ -297,6 +384,93 @@ class Repository:
         with self._lock:
             rows = self._conn.execute(sql, params).fetchall()
         return [_row_to_incident(r) for r in rows]
+
+    def query_incidents(
+        self,
+        *,
+        status: str | None = None,
+        verdicts: Collection[Verdict] | None = None,
+        site_id: str | None = None,
+        since: datetime | None = None,
+        limit: int = 100,
+    ) -> list[StoredIncident]:
+        """Queue order: higher verdict rank first, then newest updated_at first."""
+        sql = "SELECT * FROM incidents WHERE 1=1"
+        params: list[Any] = []
+        if status is not None:
+            sql += " AND status=?"
+            params.append(status)
+        if verdicts:
+            sql += f" AND verdict IN ({','.join('?' * len(verdicts))})"
+            params += [v.value for v in verdicts]
+        if site_id is not None:
+            sql += " AND site_id=?"
+            params.append(site_id)
+        if since is not None:
+            sql += " AND updated_at >= ?"
+            params.append(_ts(since))
+        sql += (
+            " ORDER BY CASE verdict WHEN 'ALERT' THEN 2 WHEN 'REVIEW' THEN 1 ELSE 0 END DESC,"
+            " updated_at DESC, incident_id LIMIT ?"
+        )
+        params.append(limit)
+        with self._lock:
+            rows = self._conn.execute(sql, params).fetchall()
+        return [_row_to_incident(r) for r in rows]
+
+    def open_incident_counts(self) -> dict[str, int]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT site_id, COUNT(*) AS n FROM incidents WHERE status='open' GROUP BY site_id"
+            ).fetchall()
+        return {r["site_id"]: r["n"] for r in rows}
+
+    def media_kinds(self, incident_ids: Collection[str]) -> dict[str, set[str]]:
+        ids = list(incident_ids)
+        if not ids:
+            return {}
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT incident_id, kind FROM incident_media "
+                f"WHERE incident_id IN ({','.join('?' * len(ids))})",
+                ids,
+            ).fetchall()
+        out: dict[str, set[str]] = {}
+        for r in rows:
+            out.setdefault(r["incident_id"], set()).add(r["kind"])
+        return out
+
+    def apply_guard_action(
+        self,
+        incident_id: str,
+        *,
+        action: str,
+        new_status: str,
+        actor: str,
+        note: str,
+        reason: str | None,
+    ) -> tuple[Outcome, str | None]:
+        """Set the status and write the audit row in one transaction.
+
+        Returns (outcome, previous_status). auto_closed incidents cannot be actioned.
+        """
+        at = self._clock.now()
+        with self._lock, self._conn:
+            row = self._conn.execute(
+                "SELECT status FROM incidents WHERE incident_id=?", (incident_id,)
+            ).fetchone()
+            if row is None:
+                return Outcome.NOT_FOUND, None
+            previous = row["status"]
+            if previous == "auto_closed":
+                return Outcome.CONFLICT, previous
+            self._conn.execute(
+                "UPDATE incidents SET status=? WHERE incident_id=?", (new_status, incident_id)
+            )
+            detail = {"note": note, "reason": reason, "previous_status": previous}
+            entry = self._audit_locked(actor, action, incident_id, detail, at)
+        self._notify([entry])
+        return Outcome.OK, previous
 
     # --- media -------------------------------------------------------------
     def save_media(self, incident_id: str, site_id: str, kind: str, path: str, nbytes: int) -> bool:
@@ -362,19 +536,29 @@ class Repository:
     ) -> None:
         at = at if at is not None else self._clock.now()
         with self._lock, self._conn:
-            self._conn.execute(
-                "INSERT INTO audit (at, actor, action, incident_id, detail_json) "
-                "VALUES (?,?,?,?,?)",
-                (_ts(at), actor, action, incident_id, json.dumps(detail or {})),
-            )
+            entry = self._audit_locked(actor, action, incident_id, detail, at)
+        self._notify([entry])
 
-    def list_audit(self, limit: int = 200) -> list[dict[str, Any]]:
+    def list_audit(self, limit: int = 200, since: datetime | None = None) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM audit"
+        params: list[Any] = []
+        if since is not None:
+            sql += " WHERE at >= ?"
+            params.append(_ts(since))
+        sql += " ORDER BY id DESC LIMIT ?"
+        params.append(limit)
         with self._lock:
-            rows = self._conn.execute(
-                "SELECT * FROM audit ORDER BY id DESC LIMIT ?", (limit,)
-            ).fetchall()
+            rows = self._conn.execute(sql, params).fetchall()
         return [
-            {**dict(r), "at": _dt(r["at"]), "detail": json.loads(r["detail_json"])} for r in rows
+            {
+                "id": r["id"],
+                "at": _dt(r["at"]),
+                "actor": r["actor"],
+                "action": r["action"],
+                "incident_id": r["incident_id"],
+                "detail": json.loads(r["detail_json"]),
+            }
+            for r in rows
         ]
 
     # --- metrics -----------------------------------------------------------
