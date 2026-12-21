@@ -1,0 +1,59 @@
+[project]
+name = "sitewatch"
+version = "0.1.0"
+description = "AI CCTV monitoring proof of concept"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "argon2-cffi>=25.1.0",
+    "fastapi>=0.168.3",
+    "httpx>=0.29.0",
+    "itsdangerous>=2.2.0",
+    "jinja2>=3.1.6",
+    "paho-mqtt>=2,<3",
+    "pydantic>=2.14.4",
+    "pyyaml>=6.0.5",
+    "sse-starlette>=4.0.1",
+    "tzdata>=2026.6",
+    "uvicorn>=0.58.0",
+    "watchfiles>=1.3.0",
+]
+
+[project.scripts]
+sitewatch-agent = "sitewatch.site_agent.app:main"
+sitewatch-console = "sitewatch.console.app:main"
+sitewatch-sim = "sitewatch.sim.cli:main"
+sitewatch-enricher = "sitewatch.enricher.app:main"
+sitewatch = "sitewatch.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sitewatch"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pyright]
+include = ["src"]
+typeCheckingMode = "strict"
+pythonVersion = "3.12"
+venvPath = "."
+venv = ".venv"
+
+[dependency-groups]
+dev = [
+    "pyright>=1.1.414",
+    "pytest>=9.2.0",
+    "pytest-playwright>=0.10.0",
+    "ruff>=0.17.8",
+]

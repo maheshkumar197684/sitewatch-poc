@@ -123,13 +123,16 @@ def test_verdict_order():
     assert max_verdict(Verdict.REVIEW, Verdict.DISMISSED) is Verdict.REVIEW
     assert [v.rank for v in (Verdict.DISMISSED, Verdict.REVIEW, Verdict.ALERT)] == [0, 1, 2]
 
+
 def test_incident_upsert_rejects_naive_datetime():
     with pytest.raises(ValidationError):
         IncidentUpsert(**valid_incident_kwargs(started_at=datetime(2026, 12, 21, 23, 0)))
 
+
 def test_incident_upsert_json_round_trip():
     inc = IncidentUpsert(**valid_incident_kwargs())
     assert IncidentUpsert.model_validate_json(inc.model_dump_json()) == inc
+
 
 def test_demo_clock_starts_at_requested_site_time():
     real = FakeClock(datetime(2026, 12, 21, 15, 0, tzinfo=UTC))
@@ -138,6 +141,7 @@ def test_demo_clock_starts_at_requested_site_time():
     real.advance(seconds=90)
     assert c.now().astimezone(ZoneInfo("America/Chicago")).time() == time(23, 1, 30)
     assert c.is_demo
+
 
 def test_redact_url_hides_credentials():
     assert redact_url("rtsp://admin:s3cret@10.0.0.5:554/s1") == "rtsp://***:***@10.0.0.5:554/s1"
@@ -176,34 +180,45 @@ def test_redact_url_hides_credentials():
 CHI = ZoneInfo("America/Chicago")
 NIGHT = Schedule(windows=[TimeWindow(start=time(18), end=time(6))])
 
-@pytest.mark.parametrize("local,expected", [
-    (datetime(2026, 12, 21, 23, 0, tzinfo=CHI), True),
-    (datetime(2026, 12, 22, 2, 0, tzinfo=CHI), True),
-    (datetime(2026, 12, 22, 6, 0, tzinfo=CHI), False),
-    (datetime(2026, 12, 22, 12, 0, tzinfo=CHI), False),
-    (datetime(2026, 3, 8, 3, 30, tzinfo=CHI), True),    # spring-forward night
-    (datetime(2026, 11, 1, 1, 30, tzinfo=CHI, fold=1), True),  # fall-back repeated hour
-])
+
+@pytest.mark.parametrize(
+    "local,expected",
+    [
+        (datetime(2026, 12, 21, 23, 0, tzinfo=CHI), True),
+        (datetime(2026, 12, 22, 2, 0, tzinfo=CHI), True),
+        (datetime(2026, 12, 22, 6, 0, tzinfo=CHI), False),
+        (datetime(2026, 12, 22, 12, 0, tzinfo=CHI), False),
+        (datetime(2026, 3, 8, 3, 30, tzinfo=CHI), True),  # spring-forward night
+        (datetime(2026, 11, 1, 1, 30, tzinfo=CHI, fold=1), True),  # fall-back repeated hour
+    ],
+)
 def test_overnight_schedule(local, expected):
     assert NIGHT.is_active(local) is expected
 
+
 def test_overnight_window_belongs_to_start_day():
     fri_night = Schedule(windows=[TimeWindow(days={"fri"}, start=time(22), end=time(4))])
-    assert fri_night.is_active(datetime(2026, 12, 26, 2, 0, tzinfo=CHI))      # Sat 02:00
+    assert fri_night.is_active(datetime(2026, 12, 26, 2, 0, tzinfo=CHI))  # Sat 02:00
     assert not fri_night.is_active(datetime(2026, 12, 27, 2, 0, tzinfo=CHI))  # Sun 02:00
 
+
 def test_load_sites_resolves_template_and_overrides(tmp_path):
-    sites = load_sites(write_demo_config(tmp_path, overrides={"CON-01": {"min_duration_s": 10}}), TEMPLATES)
+    sites = load_sites(
+        write_demo_config(tmp_path, overrides={"CON-01": {"min_duration_s": 10}}), TEMPLATES
+    )
     rule = next(r for r in sites["construction-b"].rules if r.id == "CON-01")
     assert rule.min_duration_s == 10 and rule.zones == ["perimeter", "equipment_yard"]
+
 
 def test_rule_zone_must_exist_on_camera(tmp_path):
     with pytest.raises(ConfigError, match="unknown zone 'roof'"):
         load_sites(write_demo_config(tmp_path, extra_zone_in_rule="roof"), TEMPLATES)
 
+
 def test_invalid_timezone_rejected(tmp_path):
     with pytest.raises(ConfigError, match="timezone"):
         load_sites(write_demo_config(tmp_path, timezone="Mars/Olympus"), TEMPLATES)
+
 
 def test_repo_demo_config_loads():
     sites = load_sites(Path("config/sites"), Path("config/rules/templates"))
@@ -238,20 +253,27 @@ def test_parses_new_person():
     assert (u.type, u.camera, u.label) == ("new", "con_yard", "person")
     assert u.start_time.tzinfo is not None and 0 <= u.top_score <= 1
 
+
 def test_update_carries_zones():
-    assert parse_event_message(fixture("event_update_person_zone.json")).current_zones == ["equipment_yard"]
+    assert parse_event_message(fixture("event_update_person_zone.json")).current_zones == [
+        "equipment_yard"
+    ]
+
 
 def test_missing_zones_and_null_score_tolerated():
     u = parse_event_message(fixture("event_missing_zones.json"))
     assert u.current_zones == [] and u.score == u.top_score
 
+
 def test_future_fields_ignored():
     assert parse_event_message(fixture("event_future_fields.json")) is not None
+
 
 @pytest.mark.parametrize("payload", [b"", b"not json", b'{"after": {}}', b'{"type":"new"}', b"[]"])
 def test_garbage_returns_none(payload, caplog):
     assert parse_event_message(payload) is None
     assert "skipping" in caplog.text.lower()
+
 
 def test_parse_motion():
     assert parse_motion("frigate/wh_dock/motion", b"ON") == MotionSignal("wh_dock", True)
@@ -293,37 +315,50 @@ def test_person_in_yard_long_enough_alerts():
     e = evaluate(person(zones={"equipment_yard"}, score=0.91, in_zone_s=12), SITE, NIGHT)
     assert e.verdict is Verdict.ALERT and e.rule_ids == ("CON-01",) and e.priority == "high"
 
+
 def test_person_not_long_enough_is_review_not_dismissed():
     e = evaluate(person(zones={"equipment_yard"}, score=0.91, in_zone_s=2), SITE, NIGHT)
     assert e.verdict is Verdict.REVIEW and "2 s < 5 s" in e.reasons[0]
 
+
 def test_low_score_person_is_review():
-    assert evaluate(person(zones={"perimeter"}, score=0.62, in_zone_s=30), SITE, NIGHT).verdict is Verdict.REVIEW
+    assert (
+        evaluate(person(zones={"perimeter"}, score=0.62, in_zone_s=30), SITE, NIGHT).verdict
+        is Verdict.REVIEW
+    )
+
 
 def test_person_with_no_matching_rule_during_monitoring_is_review():
     e = evaluate(person(zones=set(), score=0.9, in_zone_s=0), SITE, NIGHT)
     assert e.verdict is Verdict.REVIEW and e.reasons == ("person, no matching rule",)
 
+
 def test_person_in_daytime_is_dismissed_with_reason():
     e = evaluate(person(zones={"perimeter"}, score=0.95, in_zone_s=60), SITE, DAY_NOON)
     assert e.verdict is Verdict.DISMISSED and e.reasons == ("outside monitoring schedule",)
 
+
 def test_bird_is_dismissed():
     e = evaluate(obj("bird", score=0.8), SITE, NIGHT)
     assert e.verdict is Verdict.DISMISSED and e.reasons == ("bird not monitored",)
+
 
 def test_allow_rule_suppresses_person():
     site = with_rules(SITE, allow_rule("SHIFT-1", zones=["perimeter"]))
     e = evaluate(person(zones={"perimeter"}, score=0.95, in_zone_s=60), site, NIGHT)
     assert e.verdict is Verdict.DISMISSED and e.reasons == ("allowed by SHIFT-1",)
 
+
 def test_highest_verdict_wins_and_all_rules_listed():
     site = with_rules(SITE, review_rule("CON-R", zones=["perimeter"]))
     e = evaluate(person(zones={"perimeter"}, score=0.95, in_zone_s=60), site, NIGHT)
     assert e.verdict is Verdict.ALERT and set(e.rule_ids) == {"CON-01", "CON-R"}
 
+
 def test_unconfirmed_person_is_review_never_alert():
-    e = evaluate(person(zones={"perimeter"}, score=0.9, in_zone_s=60, false_positive=True), SITE, NIGHT)
+    e = evaluate(
+        person(zones={"perimeter"}, score=0.9, in_zone_s=60, false_positive=True), SITE, NIGHT
+    )
     assert e.verdict is Verdict.REVIEW
 ```
 
@@ -359,36 +394,51 @@ def test_review_upgrades_to_alert_when_duration_met(clock):
     assert first[0].verdict is Verdict.REVIEW and first[0].seq == 1
     clock.advance(6)
     up = t.tick()
-    assert up[0].verdict is Verdict.ALERT and up[0].seq == 2 and up[0].incident_id == first[0].incident_id
+    assert (
+        up[0].verdict is Verdict.ALERT
+        and up[0].seq == 2
+        and up[0].incident_id == first[0].incident_id
+    )
+
 
 def test_verdict_never_downgrades(clock):
     t = IncidentTracker(SITE, clock)
-    t.on_object(upd("e1", zones=["equipment_yard"], score=0.9)); clock.advance(6); t.tick()
-    out = t.on_object(upd("e1", zones=[], score=0.9))      # walked out of the zone
+    t.on_object(upd("e1", zones=["equipment_yard"], score=0.9))
+    clock.advance(6)
+    t.tick()
+    out = t.on_object(upd("e1", zones=[], score=0.9))  # walked out of the zone
     assert all(u.verdict is Verdict.ALERT for u in out + t.tick())
+
 
 def test_objects_within_60s_group_into_one_incident(clock):
     t = IncidentTracker(SITE, clock)
-    a = t.on_object(upd("e1")); t.on_object(end("e1")); clock.advance(40)
+    a = t.on_object(upd("e1"))
+    t.on_object(end("e1"))
+    clock.advance(40)
     b = t.on_object(upd("e2"))
     assert b[0].incident_id == a[0].incident_id and b[0].frigate_event_ids == ["e1", "e2"]
 
+
 def test_gap_over_60s_starts_new_incident(clock): ...  # advance(61) → different incident_id
+
 
 def test_stale_object_closes_incident(clock):
     t = IncidentTracker(SITE, clock)
     t.on_object(upd("e1"))
-    clock.advance(301); t.tick(); clock.advance(61)
+    clock.advance(301)
+    t.tick()
+    clock.advance(61)
     closed = t.tick()
     assert closed[0].ended_at is not None
+
 
 def test_rearm_window():
     m = MotionTriggerCounter(rearm_s=30)
     t0 = datetime(2026, 12, 21, tzinfo=UTC)
     assert m.on_motion("c", True, t0)
-    assert not m.on_motion("c", True, t0 + timedelta(seconds=5))           # still ON
+    assert not m.on_motion("c", True, t0 + timedelta(seconds=5))  # still ON
     m.on_motion("c", False, t0 + timedelta(seconds=6))
-    assert not m.on_motion("c", True, t0 + timedelta(seconds=20))          # within re-arm
+    assert not m.on_motion("c", True, t0 + timedelta(seconds=20))  # within re-arm
     m.on_motion("c", False, t0 + timedelta(seconds=21))
     assert m.on_motion("c", True, t0 + timedelta(seconds=31))
 ```
@@ -423,8 +473,10 @@ def test_outage_then_replay_preserves_order(tmp_path, clock):
     for i in range(1, 4):
         ob.enqueue("incident", f"inc{i}", body(i), "application/json", seq=1)
     assert fw.run_once() == 0 and ob.pending_count() == 3
-    central.down = False; clock.advance(600)
+    central.down = False
+    clock.advance(600)
     assert fw.run_once() == 3 and central.received_keys == ["inc1", "inc2", "inc3"]
+
 
 def test_newer_seq_replaces_pending_older(tmp_path):
     ob = Outbox(tmp_path / "o.db")
@@ -433,7 +485,9 @@ def test_newer_seq_replaces_pending_older(tmp_path):
     ob.enqueue("incident", "inc1", b"stale", "application/json", seq=1)
     assert [i.body for i in ob.due(NOW)] == [b"v2"]
 
-def test_backoff_caps_at_60s(tmp_path, clock): ...   # after 10 failures, item due again ≤ 60 s later
+
+def test_backoff_caps_at_60s(tmp_path, clock): ...  # after 10 failures, item due again ≤ 60 s later
+
 
 def test_outbox_survives_restart(tmp_path):
     Outbox(tmp_path / "o.db").enqueue("incident", "x", b"1", "application/json", seq=1)
@@ -472,24 +526,34 @@ def test_outbox_survives_restart(tmp_path):
 def test_upsert_requires_site_key(client):
     assert client.put(f"/api/v1/ingest/incidents/{IID}", json=inc_json()).status_code == 401
 
+
 def test_site_cannot_write_other_sites_incident(client):
-    r = client.put(f"/api/v1/ingest/incidents/{IID}", json=inc_json(site_id="retail-c"), headers=KEY["construction-b"])
+    r = client.put(
+        f"/api/v1/ingest/incidents/{IID}",
+        json=inc_json(site_id="retail-c"),
+        headers=KEY["construction-b"],
+    )
     assert r.status_code == 403
+
 
 def test_older_seq_ignored_and_verdict_never_lowered(client, repo):
     put(client, inc_json(seq=2, verdict="ALERT"))
     r = put(client, inc_json(seq=1, verdict="REVIEW"))
     assert r.json() == {"applied": False} and repo.get_incident(IID).verdict == "ALERT"
-    put(client, inc_json(seq=3, verdict="REVIEW"))           # newer but lower
+    put(client, inc_json(seq=3, verdict="REVIEW"))  # newer but lower
     assert repo.get_incident(IID).verdict == "ALERT"
 
+
 def test_duplicate_delivery_is_idempotent(client, repo):
-    put(client, inc_json(seq=1)); put(client, inc_json(seq=1))
+    put(client, inc_json(seq=1))
+    put(client, inc_json(seq=1))
     assert len(repo.list_incidents()) == 1
+
 
 def test_snapshot_rejects_non_jpeg_and_oversize(client):
     assert put_snapshot(client, b"GIF89a...").status_code == 415
     assert put_snapshot(client, b"\xff\xd8\xff" + b"0" * (2 * 1024 * 1024)).status_code == 413
+
 
 def test_noise_metrics_counts_motion_only(repo):
     seed(repo, motion_at=["23:00:00", "23:05:00"], incidents=[("23:05:03", "ALERT")])
@@ -528,13 +592,17 @@ def test_noise_metrics_counts_motion_only(repo):
 def test_api_requires_login(client):
     assert client.get("/api/v1/incidents").status_code == 401
 
+
 def test_login_rate_limited(client):
-    for _ in range(5): client.post("/login", data={"user": "op", "password": "bad"})
+    for _ in range(5):
+        client.post("/login", data={"user": "op", "password": "bad"})
     assert client.post("/login", data={"user": "op", "password": "bad"}).status_code == 429
+
 
 def test_queue_orders_alert_before_review(authed, seeded):
     verdicts = [i["verdict"] for i in authed.get("/api/v1/incidents?status=open").json()]
     assert verdicts == sorted(verdicts, key=lambda v: v != "ALERT")
+
 
 def test_false_alarm_requires_reason_and_is_audited(authed, seeded):
     assert act(authed, "false_alarm").status_code == 422
@@ -542,13 +610,18 @@ def test_false_alarm_requires_reason_and_is_audited(authed, seeded):
     audit = authed.get("/api/v1/audit").json()
     assert audit[0]["action"] == "false_alarm" and audit[0]["actor"] == "op"
 
+
 def test_site_offline_after_90s(authed, repo, clock):
-    repo.record_heartbeat(hb("retail-c"), clock.now()); clock.advance(91)
+    repo.record_heartbeat(hb("retail-c"), clock.now())
+    clock.advance(91)
     assert site(authed, "retail-c")["online"] is False
 
+
 def test_config_change_creates_audit_entry(authed, ingest):
-    ingest.heartbeat("care-d", config_version="aaa"); ingest.heartbeat("care-d", config_version="bbb")
+    ingest.heartbeat("care-d", config_version="aaa")
+    ingest.heartbeat("care-d", config_version="bbb")
     assert any(a["action"] == "rules updated" for a in authed.get("/api/v1/audit").json())
+
 
 def test_post_with_foreign_origin_rejected(authed, seeded):
     assert act(authed, "acknowledge", headers={"Origin": "https://evil.example"}).status_code == 403
@@ -583,20 +656,27 @@ def test_person_event_becomes_outboxed_incident_and_snapshot(agent, outbox):
     kinds = [i.kind for i in outbox.due(NOW)]
     assert "incident" in kinds and "snapshot" in kinds
 
+
 def test_bad_yaml_keeps_last_good_config(agent, sites_dir):
     (sites_dir / "construction-b.yaml").write_text("template: [unclosed")
     agent.reload()
     hb = last_heartbeat(agent, "construction-b")
     assert hb.config_error and "construction-b.yaml" in hb.config_error
-    agent.handle_message("frigate/events", fixture("event_update_person_zone.json"))   # still works
+    agent.handle_message("frigate/events", fixture("event_update_person_zone.json"))  # still works
     assert any(i.kind == "incident" for i in agent.outbox.due(NOW))
+
 
 def test_unknown_camera_ignored(agent, outbox):
     agent.handle_message("frigate/events", event_for_camera("garage_cam"))
     assert outbox.pending_count() == 0
 
-def test_motion_batch_flushed(agent, outbox, clock): ...      # ON/OFF/ON(+31 s) → batch with 2 triggers after 10 s
-def test_camera_offline_when_fps_zero(agent): ...           # stats with camera_fps 0 → heartbeat camera "offline"
+
+def test_motion_batch_flushed(
+    agent, outbox, clock
+): ...  # ON/OFF/ON(+31 s) → batch with 2 triggers after 10 s
+def test_camera_offline_when_fps_zero(
+    agent,
+): ...  # stats with camera_fps 0 → heartbeat camera "offline"
 def test_clip_enqueued_on_alert_close(agent, outbox, clock): ...
 ```
 
@@ -632,15 +712,19 @@ def test_manifest_and_labels_valid():
         assert all(e.end_s > e.start_s for e in labels.events)
         assert all(e.alert_due_s is not None for e in labels.events if e.kind == "real")
 
+
 @pytest.mark.stack
 def test_person_clip_reaches_console_as_alert(stack):
     stack.play("con_yard_intruder.mp4")
     inc = stack.wait_for_incident(camera="con_yard", verdict="ALERT", timeout=60)
     assert inc["rule_ids"] == ["CON-01"]
 
+
 @pytest.mark.stack
 def test_ports_only_on_localhost():
-    out = subprocess.run(["docker", "compose", "ps", "--format", "json"], capture_output=True, text=True).stdout
+    out = subprocess.run(
+        ["docker", "compose", "ps", "--format", "json"], capture_output=True, text=True
+    ).stdout
     assert all(p.startswith("127.0.0.1:") for p in published_ports(out))
 ```
 
@@ -674,18 +758,27 @@ def test_new_alert_appears_live_without_reload(page, console_url, ingest):
     ingest.incident(verdict="ALERT", camera="con_yard")
     expect(page.get_by_test_id("queue-row").first).to_contain_text("con_yard", timeout=5000)
 
+
 def test_false_alarm_flow(page, console_url, seeded):
-    login(page, console_url); page.get_by_test_id("queue-row").first.click()
+    login(page, console_url)
+    page.get_by_test_id("queue-row").first.click()
     page.get_by_role("button", name="False alarm").click()
-    page.get_by_label("Reason").select_option("insect/spider"); page.get_by_role("button", name="Confirm").click()
+    page.get_by_label("Reason").select_option("insect/spider")
+    page.get_by_role("button", name="Confirm").click()
     expect(page.get_by_test_id("queue-row")).to_have_count(seeded.open_count - 1)
+
 
 def test_noise_header_numbers(page, console_url, seeded):
     login(page, console_url)
-    expect(page.get_by_test_id("noise-header")).to_have_text(re.compile(r"\d+ motion triggers → \d+ alerts"))
+    expect(page.get_by_test_id("noise-header")).to_have_text(
+        re.compile(r"\d+ motion triggers → \d+ alerts")
+    )
+
 
 def test_offline_site_and_config_error_visible(page, console_url, seeded_offline_with_error): ...
-def test_script_injection_in_note_is_escaped(page, console_url, seeded): ...  # note "<script>alert(1)</script>" renders as text
+def test_script_injection_in_note_is_escaped(
+    page, console_url, seeded
+): ...  # note "<script>alert(1)</script>" renders as text
 def test_unauthenticated_redirects_to_login(page, console_url): ...
 ```
 
@@ -713,19 +806,34 @@ def test_unauthenticated_redirects_to_login(page, console_url): ...
 
 ```python
 def test_caught_missed_and_false_alert():
-    r = score(RUN, LABELS, incidents=[alert(cam="con_yard", at=+12), alert(cam="wh_dock", at=+300)], noise=noise(412))
+    r = score(
+        RUN,
+        LABELS,
+        incidents=[alert(cam="con_yard", at=+12), alert(cam="wh_dock", at=+300)],
+        noise=noise(412),
+    )
     assert r.caught == 1 and r.missed == ["ret-loiter-1"] and r.false_alerts == 1
+
 
 def test_review_does_not_satisfy_expected_alert():
     r = score(RUN, LABELS, incidents=[review(cam="con_yard", at=+12)], noise=noise(10))
     assert "con-intruder-1" in r.missed
 
+
 def test_latency_measured_from_alert_due():
-    r = score(RUN, LABELS, incidents=[alert(cam="con_yard", at=+12, first_alert_received=+14.5)], noise=noise(1))
+    r = score(
+        RUN,
+        LABELS,
+        incidents=[alert(cam="con_yard", at=+12, first_alert_received=+14.5)],
+        noise=noise(1),
+    )
     assert r.latency_max_s == pytest.approx(14.5 - LABELS_DUE["con-intruder-1"])
 
+
 def test_reduction():
-    assert score(RUN, LABELS, incidents=[alert(...)] * 5, noise=noise(412)).reduction == pytest.approx(1 - 5 / 412)
+    assert score(
+        RUN, LABELS, incidents=[alert(...)] * 5, noise=noise(412)
+    ).reduction == pytest.approx(1 - 5 / 412)
 ```
 
 - [ ] **Step 2:** Run the tests. Expected: FAIL.
@@ -748,7 +856,7 @@ def test_reduction():
 - [ ] **Step 1: Write the failing tests**
 
 ```python
-def test_description_requires_service_key(client): ...            # 401 without, 200 with
+def test_description_requires_service_key(client): ...  # 401 without, 200 with
 def test_enricher_skips_dismissed_and_already_described(fake_console, fake_ollama): ...
 def test_enricher_timeout_does_not_crash_and_retries_max_3(fake_console, slow_ollama): ...
 def test_prompt_forbids_identity_guessing():
@@ -773,9 +881,12 @@ def test_prompt_forbids_identity_guessing():
 ```python
 @pytest.mark.stack
 def test_central_outage_loses_nothing(stack):
-    stack.stop("console"); stack.play("con_yard_intruder.mp4"); time.sleep(600)
+    stack.stop("console")
+    stack.play("con_yard_intruder.mp4")
+    time.sleep(600)
     stack.start("console")
     assert stack.wait_for_incident(camera="con_yard", verdict="ALERT", timeout=120)
+
 
 @pytest.mark.stack
 def test_camera_disconnect_shows_offline_then_recovers(stack):
@@ -783,6 +894,7 @@ def test_camera_disconnect_shows_offline_then_recovers(stack):
     assert stack.wait_site_camera("retail-c", "ret_entrance", "offline", timeout=120)
     stack.resume_stream("ret_entrance")
     assert stack.wait_site_camera("retail-c", "ret_entrance", "online", timeout=120)
+
 
 @pytest.mark.stack
 def test_no_credentials_in_logs(stack):

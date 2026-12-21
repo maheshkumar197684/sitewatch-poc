@@ -1,0 +1,13 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+*.db
+/data/
+.superpowers/
+config/console/sites.yaml
+.pytest_cache/
+.ruff_cache/
+test-results/
+playwright-report/
+blob-report/
