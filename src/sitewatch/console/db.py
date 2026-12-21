@@ -6,6 +6,7 @@ import threading
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +63,12 @@ def _dt(value: str) -> datetime:
 
 def _dt_opt(value: str | None) -> datetime | None:
     return None if value is None else _dt(value)
+
+
+class UpsertResult(StrEnum):
+    APPLIED = "applied"
+    STALE = "stale"
+    FORBIDDEN = "forbidden"
 
 
 @dataclass(frozen=True)
@@ -200,7 +207,9 @@ class Repository:
         )
 
     # --- incidents ---------------------------------------------------------
-    def upsert_incident(self, inc: IncidentUpsert, received_at: datetime | None = None) -> bool:
+    def upsert_incident(
+        self, inc: IncidentUpsert, received_at: datetime | None = None
+    ) -> UpsertResult:
         received_at = received_at if received_at is not None else self._clock.now()
         values: dict[str, Any] = {
             "site_id": inc.site_id,
@@ -222,10 +231,13 @@ class Repository:
         }
         with self._lock, self._conn:
             row = self._conn.execute(
-                "SELECT seq, verdict, status, first_alert_received_at FROM incidents "
+                "SELECT seq, verdict, status, first_alert_received_at, site_id FROM incidents "
                 "WHERE incident_id=?",
                 (inc.incident_id,),
             ).fetchone()
+            owner = row["site_id"] if row is not None else self._media_owner_locked(inc.incident_id)
+            if owner is not None and owner != inc.site_id:
+                return UpsertResult.FORBIDDEN
             if row is None:
                 verdict = inc.verdict
                 status = "auto_closed" if verdict is Verdict.DISMISSED else "open"
@@ -239,9 +251,9 @@ class Repository:
                     f"VALUES ({','.join('?' * len(cols))})",
                     vals,
                 )
-                return True
+                return UpsertResult.APPLIED
             if inc.seq <= row["seq"]:
-                return False
+                return UpsertResult.STALE
             verdict = max_verdict(Verdict(row["verdict"]), inc.verdict)
             status = row["status"]
             if status == "auto_closed" and verdict is not Verdict.DISMISSED:
@@ -249,6 +261,7 @@ class Repository:
             first_alert = row["first_alert_received_at"]
             if first_alert is None and verdict is Verdict.ALERT:
                 first_alert = _ts(received_at)
+            values.pop("site_id")  # ownership is immutable
             sets = ["verdict", "status", "received_at", "first_alert_received_at", *values]
             params: list[Any] = [verdict.value, status, _ts(received_at), first_alert]
             params += list(values.values())
@@ -256,7 +269,7 @@ class Repository:
                 f"UPDATE incidents SET {', '.join(f'{c}=?' for c in sets)} WHERE incident_id=?",
                 [*params, inc.incident_id],
             )
-            return True
+            return UpsertResult.APPLIED
 
     def get_incident(self, incident_id: str) -> StoredIncident | None:
         with self._lock:
@@ -286,14 +299,28 @@ class Repository:
         return [_row_to_incident(r) for r in rows]
 
     # --- media -------------------------------------------------------------
-    def save_media(self, incident_id: str, site_id: str, kind: str, path: str, nbytes: int) -> None:
+    def save_media(self, incident_id: str, site_id: str, kind: str, path: str, nbytes: int) -> bool:
+        """Claim ownership and record media atomically. False if another site owns the id."""
         with self._lock, self._conn:
+            inc = self._conn.execute(
+                "SELECT site_id FROM incidents WHERE incident_id=?", (incident_id,)
+            ).fetchone()
+            owner = inc["site_id"] if inc is not None else self._media_owner_locked(incident_id)
+            if owner is not None and owner != site_id:
+                return False
             self._conn.execute(
                 "INSERT INTO incident_media (incident_id, kind, site_id, path, bytes) "
                 "VALUES (?,?,?,?,?) ON CONFLICT(incident_id, kind) DO UPDATE SET "
-                "site_id=excluded.site_id, path=excluded.path, bytes=excluded.bytes",
+                "path=excluded.path, bytes=excluded.bytes WHERE site_id=excluded.site_id",
                 (incident_id, kind, site_id, path, nbytes),
             )
+            return True
+
+    def _media_owner_locked(self, incident_id: str) -> str | None:
+        r = self._conn.execute(
+            "SELECT site_id FROM incident_media WHERE incident_id=? LIMIT 1", (incident_id,)
+        ).fetchone()
+        return None if r is None else r["site_id"]
 
     def get_media(self, incident_id: str, kind: str) -> StoredMedia | None:
         with self._lock:

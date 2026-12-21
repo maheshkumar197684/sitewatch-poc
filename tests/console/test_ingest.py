@@ -210,7 +210,7 @@ def test_snapshot_stored_before_incident_and_replaced(
     client: TestClient, hdr, repo: Repository, settings
 ) -> None:
     assert put_media(client, hdr, "snapshot", JPEG).status_code == 200
-    path = Path(settings.data_dir) / "media" / IID / "snapshot.jpg"
+    path = Path(settings.data_dir) / "media" / SITE / IID / "snapshot.jpg"
     assert path.read_bytes() == JPEG
     new = JPEG + b"zz"
     assert put_media(client, hdr, "snapshot", new).status_code == 200
@@ -233,7 +233,7 @@ def test_clip_checks(client: TestClient, hdr, settings) -> None:
     assert put_media(client, hdr, "clip", b"\x00\x00\x00\x18xxxxmp42").status_code == 415
     assert put_media(client, hdr, "clip", MP4, ctype="image/jpeg").status_code == 415
     assert put_media(client, hdr, "clip", MP4).status_code == 200
-    assert (Path(settings.data_dir) / "media" / IID / "clip.mp4").read_bytes() == MP4
+    assert (Path(settings.data_dir) / "media" / SITE / IID / "clip.mp4").read_bytes() == MP4
 
 
 def test_size_cap_enforced_while_streaming(client: TestClient, hdr) -> None:
@@ -333,3 +333,66 @@ def test_binary_body_to_json_route_is_4xx_not_500(client: TestClient, hdr) -> No
         headers={**hdr(SITE), "Content-Type": "application/json"},
     )
     assert r.status_code in (400, 422)
+
+
+BAD_IDS = ["C:", "D:..", "a:b", "con", "NUL.txt", ".hidden", "lpt1", "Com9.mp4"]
+
+
+@pytest.mark.parametrize("bad", BAD_IDS)
+def test_unsafe_ids_422_on_every_route(client: TestClient, hdr, bad: str) -> None:
+    from urllib.parse import quote
+
+    q = quote(bad, safe="")
+    body = {**inc_json(), "incident_id": bad}
+    assert (
+        client.put(f"/api/v1/ingest/incidents/{q}", json=body, headers=hdr(SITE)).status_code == 422
+    )
+    for kind, data, ct in (("snapshot", JPEG, "image/jpeg"), ("clip", MP4, "video/mp4")):
+        r = client.put(
+            f"/api/v1/ingest/incidents/{q}/{kind}",
+            content=data,
+            headers={**hdr(SITE), "Content-Type": ct},
+        )
+        assert r.status_code == 422
+
+
+def test_uuid_id_still_works(client: TestClient, hdr) -> None:
+    import uuid
+
+    i = str(uuid.uuid4())
+    body = {**inc_json(), "incident_id": i}
+    assert put(client, hdr, body, iid=i).status_code == 200
+
+
+def test_media_namespaced_by_site(client: TestClient, hdr, settings) -> None:
+    assert put_media(client, hdr, "snapshot", JPEG).status_code == 200
+    assert (settings.data_dir / "media" / SITE / IID / "snapshot.jpg").exists()
+
+
+def test_store_media_rejects_escape(tmp_path: Path) -> None:
+    from fastapi import HTTPException
+
+    from sitewatch.console.media import store_media
+
+    with pytest.raises(HTTPException):
+        store_media(tmp_path, "s", "..", "x.jpg", b"x")
+
+
+def test_repo_cross_site_claims_forbidden(client: TestClient, hdr, repo: Repository) -> None:
+    from sitewatch.console.db import UpsertResult
+    from sitewatch.contracts import IncidentUpsert
+
+    def mk(site: str, seq: int) -> IncidentUpsert:
+        return IncidentUpsert(**valid_incident_kwargs(incident_id="race", site_id=site, seq=seq))
+
+    assert repo.upsert_incident(mk("retail-c", 1)) is UpsertResult.APPLIED
+    assert repo.upsert_incident(mk("care-d", 9)) is UpsertResult.FORBIDDEN
+    s = repo.get_incident("race")
+    assert s is not None and s.site_id == "retail-c" and s.seq == 1
+    # media claimed first blocks another site's incident
+    assert repo.save_media("m1", "retail-c", "snapshot", "p", 1)
+    assert not repo.save_media("m1", "care-d", "snapshot", "q", 2)
+    inc = IncidentUpsert(**valid_incident_kwargs(incident_id="m1", site_id="care-d"))
+    assert repo.upsert_incident(inc) is UpsertResult.FORBIDDEN
+    m = repo.get_media("m1", "snapshot")
+    assert m is not None and m.site_id == "retail-c" and m.path == "p"

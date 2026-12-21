@@ -1,7 +1,6 @@
 """Forwards outbox items to the central console's ingest API."""
 
 import logging
-import re
 import sqlite3
 from collections.abc import Mapping
 from urllib.parse import quote
@@ -9,6 +8,7 @@ from urllib.parse import quote
 import httpx
 
 from sitewatch.clock import Clock
+from sitewatch.contracts import is_valid_incident_id
 from sitewatch.logging_utils import redact_url
 from sitewatch.site_agent.outbox import Outbox, OutboxItem
 
@@ -27,9 +27,6 @@ class CentralRejected(Exception):
         self.status_code = status_code
 
 
-_KEY_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
-
-
 class CentralClient:
     def __init__(self, base_url: str, site_id: str, api_key: str, http: httpx.Client) -> None:
         self._base = base_url.rstrip("/")
@@ -41,7 +38,7 @@ class CentralClient:
         base = f"{self._base}/api/v1/ingest"
         key = ""
         if item.kind in ("incident", "snapshot", "clip"):
-            if not _KEY_RE.match(item.key):
+            if not is_valid_incident_id(item.key):
                 raise CentralRejected(f"invalid incident key for {item.kind}")
             key = quote(item.key, safe="")
         match item.kind:

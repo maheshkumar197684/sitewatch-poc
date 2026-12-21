@@ -334,3 +334,12 @@ def test_frigate_rejects_path_injection() -> None:
     fm2, seen2 = frigate(content=MP4)
     assert fm2.clip("a/b", s, s) is None
     assert seen == [] and seen2 == []
+
+
+@pytest.mark.parametrize("bad", ["C:", "D:..", "a:b", "con", "NUL.txt", ".hidden"])
+def test_unsafe_incident_ids_rejected_by_agent(bad: str) -> None:
+    central = FakeCentral()
+    for kind in ("incident", "snapshot", "clip"):
+        with pytest.raises(CentralRejected):
+            central.client().send(item(kind, key=bad))
+    assert central.requests == []

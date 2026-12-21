@@ -1,19 +1,19 @@
 """Safe media upload helpers: capped streaming read, magic checks, atomic store."""
 
 import os
-import re
 import tempfile
 from pathlib import Path
 
 from fastapi import HTTPException, Request
 
-INCIDENT_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+from sitewatch.contracts import is_valid_incident_id
+
 SNAPSHOT_MAX = 2 * 1024 * 1024
 CLIP_MAX = 25 * 1024 * 1024
 
 
 def validate_incident_id(incident_id: str) -> str:
-    if incident_id in (".", "..") or not INCIDENT_ID_RE.match(incident_id):
+    if not is_valid_incident_id(incident_id):
         raise HTTPException(status_code=422, detail="invalid incident id")
     return incident_id
 
@@ -39,9 +39,14 @@ def is_mp4(data: bytes) -> bool:
     return data[4:8] == b"ftyp"
 
 
-def store_media(media_dir: Path, incident_id: str, filename: str, data: bytes) -> Path:
-    """Write atomically (temp file + os.replace); re-upload replaces."""
-    target_dir = media_dir / incident_id
+def store_media(
+    media_dir: Path, site_id: str, incident_id: str, filename: str, data: bytes
+) -> Path:
+    """Write atomically under media/<site_id>/<incident_id>/ (temp file + os.replace)."""
+    root = media_dir.resolve()
+    target_dir = (root / site_id / incident_id).resolve()
+    if not target_dir.is_relative_to(root) or target_dir == root:
+        raise HTTPException(status_code=422, detail="invalid media path")
     target_dir.mkdir(parents=True, exist_ok=True)
     target = target_dir / filename
     fd, tmp = tempfile.mkstemp(dir=target_dir, suffix=".tmp")

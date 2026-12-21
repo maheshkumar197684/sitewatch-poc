@@ -7,7 +7,7 @@ from fastapi.concurrency import run_in_threadpool
 
 from sitewatch.clock import Clock
 from sitewatch.console.auth import require_site
-from sitewatch.console.db import Repository
+from sitewatch.console.db import Repository, UpsertResult
 from sitewatch.console.events import EventBus
 from sitewatch.console.media import (
     CLIP_MAX,
@@ -46,13 +46,10 @@ def put_incident(
     if body.site_id != site_id:
         raise HTTPException(status_code=403, detail="site mismatch")
     repo = _repo(request)
-    existing = repo.get_incident(incident_id)
-    if existing is not None and existing.site_id != site_id:
+    result = repo.upsert_incident(body, _clock(request).now())
+    if result is UpsertResult.FORBIDDEN:
         raise HTTPException(status_code=403, detail="incident belongs to another site")
-    owner = repo.media_owner(incident_id)
-    if owner is not None and owner != site_id:
-        raise HTTPException(status_code=403, detail="incident belongs to another site")
-    applied = repo.upsert_incident(body, _clock(request).now())
+    applied = result is UpsertResult.APPLIED
     if applied:
         stored = repo.get_incident(incident_id)
         _bus(request).publish(
@@ -91,8 +88,11 @@ async def _put_media(
     if not ok:
         raise HTTPException(status_code=415, detail=f"not a valid {content_type} file")
     media_dir = request.app.state.media_dir
-    path = await run_in_threadpool(store_media, media_dir, incident_id, filename, data)
-    await run_in_threadpool(repo.save_media, incident_id, site_id, kind, str(path), len(data))
+    path = await run_in_threadpool(store_media, media_dir, site_id, incident_id, filename, data)
+    if not await run_in_threadpool(
+        repo.save_media, incident_id, site_id, kind, str(path), len(data)
+    ):
+        raise HTTPException(status_code=403, detail="incident belongs to another site")
     _bus(request).publish("media", {"incident_id": incident_id, "site_id": site_id, "kind": kind})
     return {"stored": True, "bytes": len(data)}
 
