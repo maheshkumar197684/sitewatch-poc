@@ -1,0 +1,23 @@
+# Copy to sites.yaml (git-ignored) and run `sitewatch new-site-key <site_id>`
+# to fill in each site's key_hash. A site with an empty key_hash cannot authenticate.
+sites:
+  - site_id: warehouse-a
+    name: Warehouse A
+    site_type: warehouse
+    timezone: America/Chicago
+    key_hash: ""
+  - site_id: construction-b
+    name: Construction B
+    site_type: construction
+    timezone: America/Denver
+    key_hash: ""
+  - site_id: retail-c
+    name: Retail C
+    site_type: retail
+    timezone: America/New_York
+    key_hash: ""
+  - site_id: care-d
+    name: Care D
+    site_type: care
+    timezone: America/Los_Angeles
+    key_hash: ""

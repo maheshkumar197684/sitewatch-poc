@@ -1,0 +1,335 @@
+import os
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from sitewatch.console import auth
+from sitewatch.console.db import Repository
+from tests.conftest import valid_incident_kwargs
+
+IID = "inc-1"
+SITE = "construction-b"
+JPEG = b"\xff\xd8\xff\xe0" + b"0" * 100
+MP4 = b"\x00\x00\x00\x18ftypmp42" + b"0" * 100
+
+
+def inc_json(**over: Any) -> dict[str, Any]:
+    kw = valid_incident_kwargs(**{"incident_id": IID, "site_id": SITE, **over})
+    return {k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in kw.items()}
+
+
+def put(client: TestClient, hdr: Any, body: dict[str, Any], site: str = SITE, iid: str = IID):
+    return client.put(f"/api/v1/ingest/incidents/{iid}", json=body, headers=hdr(site))
+
+
+def test_upsert_requires_site_key(client: TestClient) -> None:
+    assert client.put(f"/api/v1/ingest/incidents/{IID}", json=inc_json()).status_code == 401
+
+
+@pytest.mark.parametrize("key", ["", "nodot", ".x", "x.", "unknown.secret", "construction-b.bad"])
+def test_malformed_or_wrong_keys_401(client: TestClient, key: str) -> None:
+    r = client.put(f"/api/v1/ingest/incidents/{IID}", json=inc_json(), headers={"X-Site-Key": key})
+    assert r.status_code == 401
+
+
+def test_site_with_empty_key_hash_cannot_authenticate(client: TestClient) -> None:
+    r = client.post(
+        "/api/v1/ingest/motion",
+        json={"site_id": "care-d", "camera": "c", "trigger_times": []},
+        headers={"X-Site-Key": "care-d."},
+    )
+    assert r.status_code == 401
+    r = client.post(
+        "/api/v1/ingest/motion",
+        json={"site_id": "care-d", "camera": "c", "trigger_times": []},
+        headers={"X-Site-Key": "care-d.anything"},
+    )
+    assert r.status_code == 401
+
+
+def test_key_of_other_site_is_not_accepted_for_site_id_swap(client: TestClient, keys) -> None:
+    secret = keys["retail-c"].split(".", 1)[1]
+    r = client.put(
+        f"/api/v1/ingest/incidents/{IID}",
+        json=inc_json(),
+        headers={"X-Site-Key": f"construction-b.{secret}"},
+    )
+    assert r.status_code == 401
+
+
+def test_argon2_runs_once_per_key(client: TestClient, hdr, monkeypatch) -> None:
+    authn = client.app.state.authenticator  # type: ignore[attr-defined]
+    calls = 0
+    real = authn._hasher
+
+    class Counting:
+        def verify(self, *a: Any, **k: Any) -> bool:
+            nonlocal calls
+            calls += 1
+            return real.verify(*a, **k)
+
+    monkeypatch.setattr(authn, "_hasher", Counting())
+    for seq in (1, 2, 3):
+        assert put(client, hdr, inc_json(seq=seq)).status_code == 200
+    assert calls == 1
+
+
+def test_cache_is_bounded(key_hashes: dict[str, str]) -> None:
+    a = auth.SiteAuthenticator({"warehouse-a": key_hashes["warehouse-a"]})
+    assert a.authenticate("warehouse-a.secret-warehouse-a") == "warehouse-a"
+    for i in range(200):
+        assert a.authenticate(f"warehouse-a.wrong{i}") is None
+    assert len(a._cache) <= 64  # type: ignore[attr-defined]
+
+
+def test_site_cannot_write_other_sites_incident(client: TestClient, hdr) -> None:
+    r = put(client, hdr, inc_json(site_id="retail-c"))
+    assert r.status_code == 403
+
+
+def test_cannot_overwrite_incident_owned_by_other_site(client: TestClient, hdr) -> None:
+    assert put(client, hdr, inc_json()).status_code == 200
+    body = inc_json(site_id="retail-c", seq=5)
+    assert put(client, hdr, body, site="retail-c").status_code == 403
+
+
+def test_path_body_id_mismatch_422(client: TestClient, hdr) -> None:
+    assert put(client, hdr, inc_json(), iid="other").status_code == 422
+
+
+@pytest.mark.parametrize("bad", ["..", ".", "a b", "a%2Fb", "x" * 129])
+def test_bad_incident_ids_422(client: TestClient, hdr, bad: str) -> None:
+    r = client.put(
+        f"/api/v1/ingest/incidents/{bad}/snapshot",
+        content=JPEG,
+        headers={**hdr(SITE), "Content-Type": "image/jpeg"},
+    )
+    assert r.status_code in (404, 422)
+    r = client.put(
+        f"/api/v1/ingest/incidents/{bad}",
+        json={**inc_json(), "incident_id": bad},
+        headers=hdr(SITE),
+    )
+    assert r.status_code in (404, 422)
+
+
+def test_dotdot_snapshot_422(client: TestClient, hdr) -> None:
+    # httpx normalises "/../" so hit the handler through a literal id
+    r = client.put(
+        "/api/v1/ingest/incidents/..%2f/snapshot",
+        content=JPEG,
+        headers={**hdr(SITE), "Content-Type": "image/jpeg"},
+    )
+    assert r.status_code in (404, 422)
+
+
+def test_older_seq_ignored_and_verdict_never_lowered(
+    client: TestClient, hdr, repo: Repository
+) -> None:
+    put(client, hdr, inc_json(seq=2, verdict="ALERT"))
+    r = put(client, hdr, inc_json(seq=1, verdict="REVIEW"))
+    stored = repo.get_incident(IID)
+    assert stored is not None
+    assert r.json() == {"applied": False} and stored.verdict == "ALERT"
+    put(client, hdr, inc_json(seq=3, verdict="REVIEW"))
+    stored = repo.get_incident(IID)
+    assert stored is not None and stored.verdict == "ALERT"
+
+
+def test_duplicate_delivery_is_idempotent(client: TestClient, hdr, repo: Repository) -> None:
+    assert put(client, hdr, inc_json(seq=1)).json() == {"applied": True}
+    assert put(client, hdr, inc_json(seq=1)).json() == {"applied": False}
+    assert len(repo.list_incidents()) == 1
+
+
+def test_first_alert_received_at_set_once(client: TestClient, hdr, repo: Repository, clock) -> None:
+    put(client, hdr, inc_json(seq=1, verdict="REVIEW"))
+    s = repo.get_incident(IID)
+    assert s is not None and s.first_alert_received_at is None
+    clock.advance(30)
+    put(client, hdr, inc_json(seq=2, verdict="ALERT"))
+    s = repo.get_incident(IID)
+    assert s is not None and s.first_alert_received_at == datetime(
+        2026, 12, 21, 23, 0, 30, tzinfo=UTC
+    )
+    clock.advance(30)
+    put(client, hdr, inc_json(seq=3, verdict="ALERT"))
+    s2 = repo.get_incident(IID)
+    assert s2 is not None and s2.first_alert_received_at == s.first_alert_received_at
+    assert s2.received_at > s.received_at
+
+
+def test_status_transitions(client: TestClient, hdr, repo: Repository) -> None:
+    put(client, hdr, inc_json(seq=1, verdict="DISMISSED"))
+    s = repo.get_incident(IID)
+    assert s is not None and s.status == "auto_closed"
+    put(client, hdr, inc_json(seq=2, verdict="REVIEW"))
+    s = repo.get_incident(IID)
+    assert s is not None and s.status == "open"
+    # new REVIEW incident starts open
+    put(client, hdr, {**inc_json(), "incident_id": "i2", "verdict": "ALERT"}, iid="i2")
+    s = repo.get_incident("i2")
+    assert s is not None and s.status == "open"
+
+
+def test_guard_status_not_overwritten(client: TestClient, hdr, repo: Repository) -> None:
+    put(client, hdr, inc_json(seq=1, verdict="ALERT"))
+    repo._conn.execute("UPDATE incidents SET status='acknowledged'")  # type: ignore[attr-defined]
+    put(client, hdr, inc_json(seq=2, verdict="ALERT"))
+    s = repo.get_incident(IID)
+    assert s is not None and s.status == "acknowledged"
+
+
+# ---- media -------------------------------------------------------------
+def put_media(client: TestClient, hdr, kind: str, data: bytes, ctype: str | None = None, **kw):
+    default = "image/jpeg" if kind == "snapshot" else "video/mp4"
+    return client.put(
+        f"/api/v1/ingest/incidents/{kw.get('iid', IID)}/{kind}",
+        content=data,
+        headers={**hdr(kw.get("site", SITE)), "Content-Type": ctype or default},
+    )
+
+
+def test_snapshot_rejects_non_jpeg_and_oversize(client: TestClient, hdr) -> None:
+    assert put_media(client, hdr, "snapshot", b"GIF89a...").status_code == 415
+    big = b"\xff\xd8\xff" + b"0" * (2 * 1024 * 1024)
+    assert put_media(client, hdr, "snapshot", big).status_code == 413
+
+
+def test_snapshot_wrong_content_type_415(client: TestClient, hdr) -> None:
+    assert put_media(client, hdr, "snapshot", JPEG, ctype="image/png").status_code == 415
+    assert (
+        put_media(client, hdr, "snapshot", JPEG, ctype="image/jpeg; charset=x").status_code == 415
+    )
+
+
+def test_snapshot_stored_before_incident_and_replaced(
+    client: TestClient, hdr, repo: Repository, settings
+) -> None:
+    assert put_media(client, hdr, "snapshot", JPEG).status_code == 200
+    path = Path(settings.data_dir) / "media" / IID / "snapshot.jpg"
+    assert path.read_bytes() == JPEG
+    new = JPEG + b"zz"
+    assert put_media(client, hdr, "snapshot", new).status_code == 200
+    assert path.read_bytes() == new
+    assert [p.name for p in path.parent.iterdir()] == ["snapshot.jpg"]
+    m = repo.get_media(IID, "snapshot")
+    assert m is not None and m.site_id == SITE and m.bytes == len(new)
+    # incident arrives later, still fine; another site cannot touch it
+    assert put(client, hdr, inc_json()).status_code == 200
+    assert put_media(client, hdr, "snapshot", JPEG, site="retail-c").status_code == 403
+
+
+def test_media_before_incident_other_site_forbidden(client: TestClient, hdr) -> None:
+    assert put_media(client, hdr, "snapshot", JPEG).status_code == 200
+    assert put_media(client, hdr, "clip", MP4, site="retail-c").status_code == 403
+    assert put(client, hdr, inc_json(site_id="retail-c"), site="retail-c").status_code == 403
+
+
+def test_clip_checks(client: TestClient, hdr, settings) -> None:
+    assert put_media(client, hdr, "clip", b"\x00\x00\x00\x18xxxxmp42").status_code == 415
+    assert put_media(client, hdr, "clip", MP4, ctype="image/jpeg").status_code == 415
+    assert put_media(client, hdr, "clip", MP4).status_code == 200
+    assert (Path(settings.data_dir) / "media" / IID / "clip.mp4").read_bytes() == MP4
+
+
+def test_size_cap_enforced_while_streaming(client: TestClient, hdr) -> None:
+    def gen():
+        yield b"\xff\xd8\xff"
+        for _ in range(3):
+            yield b"0" * (1024 * 1024)
+
+    r = client.put(
+        f"/api/v1/ingest/incidents/{IID}/snapshot",
+        content=gen(),  # chunked, no Content-Length
+        headers={**hdr(SITE), "Content-Type": "image/jpeg"},
+    )
+    assert r.status_code == 413
+
+
+def test_media_requires_key(client: TestClient) -> None:
+    r = client.put(
+        f"/api/v1/ingest/incidents/{IID}/snapshot",
+        content=JPEG,
+        headers={"Content-Type": "image/jpeg"},
+    )
+    assert r.status_code == 401
+
+
+# ---- heartbeat / motion ------------------------------------------------
+def test_heartbeat_stored_with_server_time(
+    client: TestClient, hdr, repo: Repository, clock
+) -> None:
+    body = {
+        "site_id": SITE,
+        "sent_at": "2020-01-01T00:00:00+00:00",
+        "cameras": {"front": "online"},
+        "config_version": "v1",
+        "config_error": None,
+    }
+    assert client.post("/api/v1/ingest/heartbeats", json=body, headers=hdr(SITE)).status_code == 200
+    site = next(s for s in repo.list_sites() if s["site_id"] == SITE)
+    assert site["last_heartbeat_at"] == clock.now()
+    assert site["cameras"] == {"front": "online"} and site["config_version"] == "v1"
+    bad = {**body, "site_id": "retail-c"}
+    assert client.post("/api/v1/ingest/heartbeats", json=bad, headers=hdr(SITE)).status_code == 403
+
+
+def test_heartbeat_reports_config_change(repo: Repository, clock) -> None:
+    from sitewatch.contracts import Heartbeat
+
+    repo.upsert_sites([])
+    hb = Heartbeat(
+        site_id="x", sent_at=clock.now(), cameras={}, config_version="v1", config_error=None
+    )
+    from sitewatch.console.settings import SiteRecord
+
+    repo.upsert_sites([SiteRecord("x", "X", "retail", "UTC", "")])
+    r1 = repo.record_heartbeat(hb, clock.now())
+    assert r1.config_version_changed
+    r2 = repo.record_heartbeat(hb, clock.now())
+    assert not r2.config_version_changed and not r2.config_error_changed
+    r3 = repo.record_heartbeat(hb.model_copy(update={"config_error": "boom"}), clock.now())
+    assert r3.config_error_changed and r3.previous_config_error is None
+
+
+def test_motion_dedupe_and_site_check(client: TestClient, hdr, repo: Repository) -> None:
+    body = {
+        "site_id": SITE,
+        "camera": "front",
+        "trigger_times": ["2026-12-21T23:00:00+00:00", "2026-12-21T23:00:05+00:00"],
+    }
+    r = client.post("/api/v1/ingest/motion", json=body, headers=hdr(SITE))
+    assert r.json() == {"inserted": 2}
+    r = client.post("/api/v1/ingest/motion", json=body, headers=hdr(SITE))
+    assert r.json() == {"inserted": 0}
+    n = repo._conn.execute("SELECT count(*) FROM motion_triggers").fetchone()[0]  # type: ignore
+    assert n == 2
+    assert (
+        client.post(
+            "/api/v1/ingest/motion", json={**body, "site_id": "retail-c"}, headers=hdr(SITE)
+        ).status_code
+        == 403
+    )
+
+
+def test_sites_upserted_on_startup(repo: Repository) -> None:
+    assert [s["site_id"] for s in repo.list_sites()] == sorted(
+        ["warehouse-a", "construction-b", "retail-c", "care-d"]
+    )
+
+
+def test_db_path_and_wal(settings, app) -> None:
+    assert os.path.exists(settings.data_dir / "db" / "console.db")
+
+
+def test_binary_body_to_json_route_is_4xx_not_500(client: TestClient, hdr) -> None:
+    r = client.put(
+        f"/api/v1/ingest/incidents/{IID}",
+        content=b"\xff\xd8\xff\x00",
+        headers={**hdr(SITE), "Content-Type": "application/json"},
+    )
+    assert r.status_code in (400, 422)

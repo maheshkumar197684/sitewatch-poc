@@ -1,0 +1,395 @@
+"""SQLite storage for the central console."""
+
+import json
+import sqlite3
+import threading
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from sitewatch.clock import Clock
+from sitewatch.console.settings import SiteRecord
+from sitewatch.contracts import Heartbeat, IncidentUpsert, MotionTriggerBatch, Verdict, max_verdict
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS sites (
+    site_id TEXT PRIMARY KEY, name TEXT NOT NULL, site_type TEXT NOT NULL,
+    timezone TEXT NOT NULL, last_heartbeat_at TEXT, cameras_json TEXT,
+    config_version TEXT, config_error TEXT
+);
+CREATE TABLE IF NOT EXISTS incidents (
+    incident_id TEXT PRIMARY KEY, site_id TEXT NOT NULL, camera TEXT NOT NULL,
+    seq INTEGER NOT NULL, verdict TEXT NOT NULL, priority TEXT NOT NULL,
+    labels_json TEXT NOT NULL, top_score REAL NOT NULL, rule_ids_json TEXT NOT NULL,
+    reasons_json TEXT NOT NULL, frigate_event_ids_json TEXT NOT NULL,
+    started_at TEXT NOT NULL, updated_at TEXT NOT NULL, ended_at TEXT,
+    condition_met_at TEXT, received_at TEXT NOT NULL, first_alert_received_at TEXT,
+    demo_time INTEGER NOT NULL,
+    status TEXT NOT NULL CHECK (status IN
+        ('open','acknowledged','escalated','false_alarm','auto_closed')),
+    description TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_incidents_started ON incidents(started_at);
+CREATE INDEX IF NOT EXISTS idx_incidents_site ON incidents(site_id, camera, started_at);
+CREATE TABLE IF NOT EXISTS incident_media (
+    incident_id TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('snapshot','clip')),
+    site_id TEXT NOT NULL, path TEXT NOT NULL, bytes INTEGER NOT NULL,
+    PRIMARY KEY (incident_id, kind)
+);
+CREATE TABLE IF NOT EXISTS motion_triggers (
+    site_id TEXT NOT NULL, camera TEXT NOT NULL, at TEXT NOT NULL,
+    UNIQUE (site_id, camera, at)
+);
+CREATE INDEX IF NOT EXISTS idx_motion_at ON motion_triggers(at);
+CREATE TABLE IF NOT EXISTS audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, actor TEXT NOT NULL,
+    action TEXT NOT NULL, incident_id TEXT, detail_json TEXT NOT NULL
+);
+"""
+
+_MOTION_WINDOW = timedelta(seconds=10)
+
+
+def _ts(value: datetime) -> str:
+    return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f+00:00")
+
+
+def _dt(value: str) -> datetime:
+    return datetime.fromisoformat(value).astimezone(UTC)
+
+
+def _dt_opt(value: str | None) -> datetime | None:
+    return None if value is None else _dt(value)
+
+
+@dataclass(frozen=True)
+class StoredIncident:
+    incident_id: str
+    site_id: str
+    camera: str
+    seq: int
+    verdict: Verdict
+    priority: str
+    labels: list[str]
+    top_score: float
+    rule_ids: list[str]
+    reasons: list[str]
+    frigate_event_ids: list[str]
+    started_at: datetime
+    updated_at: datetime
+    ended_at: datetime | None
+    condition_met_at: datetime | None
+    received_at: datetime
+    first_alert_received_at: datetime | None
+    demo_time: bool
+    status: str
+    description: str | None
+
+
+@dataclass(frozen=True)
+class StoredMedia:
+    incident_id: str
+    kind: str
+    site_id: str
+    path: str
+    bytes: int
+
+
+@dataclass(frozen=True)
+class HeartbeatResult:
+    previous_config_version: str | None
+    previous_config_error: str | None
+    config_version_changed: bool
+    config_error_changed: bool
+
+
+@dataclass
+class NoiseMetrics:
+    motion_triggers: int = 0
+    alerts: int = 0
+    reviews: int = 0
+    dismissed: int = 0
+    motion_only: int = 0
+    by_site: dict[str, "NoiseMetrics"] = field(default_factory=lambda: {})
+
+
+def _row_to_incident(r: sqlite3.Row) -> StoredIncident:
+    return StoredIncident(
+        incident_id=r["incident_id"],
+        site_id=r["site_id"],
+        camera=r["camera"],
+        seq=r["seq"],
+        verdict=Verdict(r["verdict"]),
+        priority=r["priority"],
+        labels=json.loads(r["labels_json"]),
+        top_score=r["top_score"],
+        rule_ids=json.loads(r["rule_ids_json"]),
+        reasons=json.loads(r["reasons_json"]),
+        frigate_event_ids=json.loads(r["frigate_event_ids_json"]),
+        started_at=_dt(r["started_at"]),
+        updated_at=_dt(r["updated_at"]),
+        ended_at=_dt_opt(r["ended_at"]),
+        condition_met_at=_dt_opt(r["condition_met_at"]),
+        received_at=_dt(r["received_at"]),
+        first_alert_received_at=_dt_opt(r["first_alert_received_at"]),
+        demo_time=bool(r["demo_time"]),
+        status=r["status"],
+        description=r["description"],
+    )
+
+
+class Repository:
+    def __init__(self, db_path: Path | str, clock: Clock) -> None:
+        self._clock = clock
+        if str(db_path) != ":memory:":
+            Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        self._conn = sqlite3.connect(str(db_path), check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        with self._lock:
+            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.execute("PRAGMA foreign_keys=ON")
+            self._conn.executescript(SCHEMA)
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
+    # --- sites -------------------------------------------------------------
+    def upsert_sites(self, sites: Iterable[SiteRecord]) -> None:
+        with self._lock, self._conn:
+            for s in sites:
+                self._conn.execute(
+                    "INSERT INTO sites (site_id, name, site_type, timezone) VALUES (?,?,?,?) "
+                    "ON CONFLICT(site_id) DO UPDATE SET name=excluded.name, "
+                    "site_type=excluded.site_type, timezone=excluded.timezone",
+                    (s.site_id, s.name, s.site_type, s.timezone),
+                )
+
+    def list_sites(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM sites ORDER BY site_id").fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            d = dict(r)
+            d["last_heartbeat_at"] = _dt_opt(d["last_heartbeat_at"])
+            d["cameras"] = json.loads(d.pop("cameras_json") or "{}")
+            out.append(d)
+        return out
+
+    def record_heartbeat(self, hb: Heartbeat, at: datetime | None = None) -> HeartbeatResult:
+        at = at if at is not None else self._clock.now()
+        with self._lock, self._conn:
+            prev = self._conn.execute(
+                "SELECT config_version, config_error FROM sites WHERE site_id=?", (hb.site_id,)
+            ).fetchone()
+            pv = prev["config_version"] if prev else None
+            pe = prev["config_error"] if prev else None
+            self._conn.execute(
+                "UPDATE sites SET last_heartbeat_at=?, cameras_json=?, config_version=?, "
+                "config_error=? WHERE site_id=?",
+                (_ts(at), json.dumps(hb.cameras), hb.config_version, hb.config_error, hb.site_id),
+            )
+        return HeartbeatResult(
+            previous_config_version=pv,
+            previous_config_error=pe,
+            config_version_changed=pv != hb.config_version,
+            config_error_changed=pe != hb.config_error,
+        )
+
+    # --- incidents ---------------------------------------------------------
+    def upsert_incident(self, inc: IncidentUpsert, received_at: datetime | None = None) -> bool:
+        received_at = received_at if received_at is not None else self._clock.now()
+        values: dict[str, Any] = {
+            "site_id": inc.site_id,
+            "camera": inc.camera,
+            "seq": inc.seq,
+            "priority": inc.priority,
+            "labels_json": json.dumps(inc.labels),
+            "top_score": inc.top_score,
+            "rule_ids_json": json.dumps(inc.rule_ids),
+            "reasons_json": json.dumps(inc.reasons),
+            "frigate_event_ids_json": json.dumps(inc.frigate_event_ids),
+            "started_at": _ts(inc.started_at),
+            "updated_at": _ts(inc.updated_at),
+            "ended_at": None if inc.ended_at is None else _ts(inc.ended_at),
+            "condition_met_at": (
+                None if inc.condition_met_at is None else _ts(inc.condition_met_at)
+            ),
+            "demo_time": int(inc.demo_time),
+        }
+        with self._lock, self._conn:
+            row = self._conn.execute(
+                "SELECT seq, verdict, status, first_alert_received_at FROM incidents "
+                "WHERE incident_id=?",
+                (inc.incident_id,),
+            ).fetchone()
+            if row is None:
+                verdict = inc.verdict
+                status = "auto_closed" if verdict is Verdict.DISMISSED else "open"
+                first_alert = _ts(received_at) if verdict is Verdict.ALERT else None
+                cols = ["incident_id", "verdict", "status", "received_at"]
+                vals: list[Any] = [inc.incident_id, verdict.value, status, _ts(received_at)]
+                cols += ["first_alert_received_at", *values]
+                vals += [first_alert, *values.values()]
+                self._conn.execute(
+                    f"INSERT INTO incidents ({','.join(cols)}) "
+                    f"VALUES ({','.join('?' * len(cols))})",
+                    vals,
+                )
+                return True
+            if inc.seq <= row["seq"]:
+                return False
+            verdict = max_verdict(Verdict(row["verdict"]), inc.verdict)
+            status = row["status"]
+            if status == "auto_closed" and verdict is not Verdict.DISMISSED:
+                status = "open"
+            first_alert = row["first_alert_received_at"]
+            if first_alert is None and verdict is Verdict.ALERT:
+                first_alert = _ts(received_at)
+            sets = ["verdict", "status", "received_at", "first_alert_received_at", *values]
+            params: list[Any] = [verdict.value, status, _ts(received_at), first_alert]
+            params += list(values.values())
+            self._conn.execute(
+                f"UPDATE incidents SET {', '.join(f'{c}=?' for c in sets)} WHERE incident_id=?",
+                [*params, inc.incident_id],
+            )
+            return True
+
+    def get_incident(self, incident_id: str) -> StoredIncident | None:
+        with self._lock:
+            r = self._conn.execute(
+                "SELECT * FROM incidents WHERE incident_id=?", (incident_id,)
+            ).fetchone()
+        return None if r is None else _row_to_incident(r)
+
+    def list_incidents(
+        self,
+        site_id: str | None = None,
+        status: str | None = None,
+        limit: int = 200,
+    ) -> list[StoredIncident]:
+        sql = "SELECT * FROM incidents WHERE 1=1"
+        params: list[Any] = []
+        if site_id is not None:
+            sql += " AND site_id=?"
+            params.append(site_id)
+        if status is not None:
+            sql += " AND status=?"
+            params.append(status)
+        sql += " ORDER BY started_at DESC, incident_id LIMIT ?"
+        params.append(limit)
+        with self._lock:
+            rows = self._conn.execute(sql, params).fetchall()
+        return [_row_to_incident(r) for r in rows]
+
+    # --- media -------------------------------------------------------------
+    def save_media(self, incident_id: str, site_id: str, kind: str, path: str, nbytes: int) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT INTO incident_media (incident_id, kind, site_id, path, bytes) "
+                "VALUES (?,?,?,?,?) ON CONFLICT(incident_id, kind) DO UPDATE SET "
+                "site_id=excluded.site_id, path=excluded.path, bytes=excluded.bytes",
+                (incident_id, kind, site_id, path, nbytes),
+            )
+
+    def get_media(self, incident_id: str, kind: str) -> StoredMedia | None:
+        with self._lock:
+            r = self._conn.execute(
+                "SELECT * FROM incident_media WHERE incident_id=? AND kind=?",
+                (incident_id, kind),
+            ).fetchone()
+        if r is None:
+            return None
+        return StoredMedia(r["incident_id"], r["kind"], r["site_id"], r["path"], r["bytes"])
+
+    def media_owner(self, incident_id: str) -> str | None:
+        """Site that owns an incident's media (or None when nothing is stored yet)."""
+        with self._lock:
+            r = self._conn.execute(
+                "SELECT site_id FROM incident_media WHERE incident_id=? LIMIT 1", (incident_id,)
+            ).fetchone()
+        return None if r is None else r["site_id"]
+
+    # --- motion ------------------------------------------------------------
+    def add_motion(self, batch: MotionTriggerBatch) -> int:
+        """Insert triggers, ignoring duplicates. Returns the number newly inserted."""
+        with self._lock, self._conn:
+            before = self._conn.total_changes
+            self._conn.executemany(
+                "INSERT OR IGNORE INTO motion_triggers (site_id, camera, at) VALUES (?,?,?)",
+                [(batch.site_id, batch.camera, _ts(t)) for t in batch.trigger_times],
+            )
+            return self._conn.total_changes - before
+
+    # --- audit -------------------------------------------------------------
+    def add_audit(
+        self,
+        actor: str,
+        action: str,
+        incident_id: str | None = None,
+        detail: dict[str, Any] | None = None,
+        at: datetime | None = None,
+    ) -> None:
+        at = at if at is not None else self._clock.now()
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT INTO audit (at, actor, action, incident_id, detail_json) "
+                "VALUES (?,?,?,?,?)",
+                (_ts(at), actor, action, incident_id, json.dumps(detail or {})),
+            )
+
+    def list_audit(self, limit: int = 200) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM audit ORDER BY id DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [
+            {**dict(r), "at": _dt(r["at"]), "detail": json.loads(r["detail_json"])} for r in rows
+        ]
+
+    # --- metrics -----------------------------------------------------------
+    def noise_metrics(self, site_id: str | None, since: datetime, until: datetime) -> NoiseMetrics:
+        margin = _MOTION_WINDOW
+        site_clause = "" if site_id is None else " AND site_id=?"
+        site_params: list[Any] = [] if site_id is None else [site_id]
+        with self._lock:
+            incs = self._conn.execute(
+                "SELECT site_id, camera, verdict, started_at FROM incidents "
+                f"WHERE started_at >= ? AND started_at < ?{site_clause}",
+                [_ts(since - margin), _ts(until + margin), *site_params],
+            ).fetchall()
+            trigs = self._conn.execute(
+                "SELECT site_id, camera, at FROM motion_triggers "
+                f"WHERE at >= ? AND at < ?{site_clause}",
+                [_ts(since), _ts(until), *site_params],
+            ).fetchall()
+        total = NoiseMetrics()
+        by_site: dict[str, NoiseMetrics] = {}
+
+        def bucket(sid: str) -> NoiseMetrics:
+            return by_site.setdefault(sid, NoiseMetrics())
+
+        times: dict[tuple[str, str], list[datetime]] = {}
+        lo, hi = _ts(since), _ts(until)
+        for r in incs:
+            times.setdefault((r["site_id"], r["camera"]), []).append(_dt(r["started_at"]))
+            if not (lo <= r["started_at"] < hi):
+                continue
+            field_name = {"ALERT": "alerts", "REVIEW": "reviews", "DISMISSED": "dismissed"}[
+                r["verdict"]
+            ]
+            for m in (total, bucket(r["site_id"])):
+                setattr(m, field_name, getattr(m, field_name) + 1)
+        for r in trigs:
+            at = _dt(r["at"])
+            near = any(abs(at - t) <= margin for t in times.get((r["site_id"], r["camera"]), []))
+            for m in (total, bucket(r["site_id"])):
+                m.motion_triggers += 1
+                if not near:
+                    m.motion_only += 1
+        if site_id is None:
+            total.by_site = by_site
+        return total
