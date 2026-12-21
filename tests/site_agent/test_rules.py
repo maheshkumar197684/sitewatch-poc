@@ -118,3 +118,17 @@ def test_ended_object_duration_stops_at_last_seen():
 def test_naive_now_rejected():
     with pytest.raises(ValueError):
         evaluate(person(zones=set(), score=0.9, in_zone_s=0), SITE, datetime(2026, 12, 21, 23))
+
+
+def test_non_person_duration_gated_rule_reports_duration_not_score():
+    rule = Rule(
+        id="CAR-D",
+        description="car lingering",
+        objects=["car"],
+        zones=["perimeter"],
+        min_duration_s=30,
+    )
+    site = with_rules(SITE, rule)
+    e = evaluate(obj("car", score=0.9, zones={"perimeter"}, in_zone_s=2), site, NIGHT)
+    assert e.verdict is Verdict.DISMISSED
+    assert e.reasons == ("CAR-D not yet met (present 2 s < 30 s)",)

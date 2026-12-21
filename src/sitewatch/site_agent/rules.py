@@ -87,6 +87,7 @@ def _dismissal_reason(
     site: SiteConfig,
     local: datetime,
     in_scope: list[Rule],
+    now: datetime,
 ) -> str:
     """First applicable reason for a dismissal.
 
@@ -113,6 +114,9 @@ def _dismissal_reason(
             return f"score {state.top_score:.2f} below {REVIEW_MIN_SCORE:.2f}"
         return "outside monitoring schedule"
     if in_scope:
+        timed_out = [r for r in in_scope if r.kind == "alert" and state.top_score >= r.min_score]
+        if timed_out:  # score passed, so the duration is what failed
+            return "; ".join(_unmet_reason(r, state, _duration_s(r, state, now)) for r in timed_out)
         lowest = min(r.min_score for r in in_scope)
         return f"score {state.top_score:.2f} below {lowest:.2f}"
     return f"{state.label} not in a monitored zone"
@@ -176,5 +180,5 @@ def evaluate(state: ObjectState, site: SiteConfig, now: datetime) -> Evaluation:
 
     # 6. dismissed.
     return Evaluation(
-        Verdict.DISMISSED, "low", (), (_dismissal_reason(state, site, local, in_scope),)
+        Verdict.DISMISSED, "low", (), (_dismissal_reason(state, site, local, in_scope, now),)
     )
