@@ -3,7 +3,7 @@
 import hashlib
 from datetime import datetime, time, tzinfo
 from pathlib import Path
-from typing import Any, Literal, Self
+from typing import Any, Literal, Self, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
@@ -35,6 +35,13 @@ class TimeWindow(_Model):
     days: set[Day] = Field(default_factory=lambda: set(_DAYS))
     start: time
     end: time
+
+    @field_validator("start", "end", mode="before")
+    @classmethod
+    def _time_must_be_quoted(cls, value: object) -> object:
+        if isinstance(value, int):
+            raise ValueError('times must be quoted strings, e.g. start: "18:00"')
+        return value
 
     @model_validator(mode="after")
     def _start_differs_from_end(self) -> Self:
@@ -100,7 +107,7 @@ class SiteConfig(_Model):
     def _known_timezone(cls, value: str) -> str:
         try:
             ZoneInfo(value)
-        except (ZoneInfoNotFoundError, ValueError) as exc:
+        except (ZoneInfoNotFoundError, ValueError, OSError) as exc:
             raise ValueError(f"unknown timezone '{value}'") from exc
         return value
 
@@ -144,28 +151,56 @@ def _describe(exc: ValidationError) -> str:
     )
 
 
+def _is_list_of(value: object, item_type: type) -> bool:
+    return isinstance(value, list) and all(isinstance(i, item_type) for i in cast(list[Any], value))
+
+
+def _is_mapping_of_mappings(value: object) -> bool:
+    if not isinstance(value, dict):
+        return False
+    return all(
+        isinstance(k, str) and isinstance(v, dict) for k, v in cast(dict[Any, Any], value).items()
+    )
+
+
 def _load_site(path: Path, templates_dir: Path) -> SiteConfig:
     data, site_bytes = _read_yaml(path)
     template_name = data.pop("template", None)
-    overrides: dict[str, dict[str, Any]] = data.pop("overrides", None) or {}
-    extra_rules: list[dict[str, Any]] = data.pop("extra_rules", None) or []
-    disabled: list[str] = data.pop("disabled_rules", None) or []
+    overrides: object = data.pop("overrides", None) or {}
+    extra_rules: object = data.pop("extra_rules", None) or []
+    disabled: object = data.pop("disabled_rules", None) or []
     if not isinstance(template_name, str):
         raise ConfigError(path, "missing 'template'")
+    if not _is_mapping_of_mappings(overrides):
+        raise ConfigError(path, "'overrides' must be a mapping of rule id to a mapping of fields")
+    if not _is_list_of(disabled, str):
+        raise ConfigError(path, "'disabled_rules' must be a list of rule ids")
+    if not _is_list_of(extra_rules, dict):
+        raise ConfigError(path, "'extra_rules' must be a list of rule mappings")
 
     template_path = templates_dir / f"{template_name}.yaml"
     if not template_path.is_file():
         raise ConfigError(path, f"unknown template '{template_name}'")
     template, template_bytes = _read_yaml(template_path)
-    template_rules: list[dict[str, Any]] = template.get("rules") or []
-    template_ids = {r.get("id") for r in template_rules}
+    template_rules: object = template.get("rules") or []
+    if not _is_list_of(template_rules, dict) or not all(
+        isinstance(r.get("id"), str) for r in cast(list[dict[str, Any]], template_rules)
+    ):
+        raise ConfigError(
+            template_path, "'rules' must be a list of mappings, each with a string 'id'"
+        )
+    rule_overrides = cast(dict[str, dict[str, Any]], overrides)
+    disabled_ids = cast(list[str], disabled)
+    extra = cast(list[dict[str, Any]], extra_rules)
+    base_rules = cast(list[dict[str, Any]], template_rules)
+    template_ids = {r["id"] for r in base_rules}
 
-    for rule_id in [*overrides, *disabled]:
+    for rule_id in [*rule_overrides, *disabled_ids]:
         if rule_id not in template_ids:
             raise ConfigError(path, f"unknown rule id '{rule_id}' in overrides/disabled_rules")
 
     raw_rules = [
-        {**r, **overrides.get(r["id"], {})} for r in template_rules if r["id"] not in disabled
+        {**r, **rule_overrides.get(r["id"], {})} for r in base_rules if r["id"] not in disabled_ids
     ]
     version = hashlib.sha256(site_bytes + template_bytes).hexdigest()[:12]
     try:
@@ -173,7 +208,7 @@ def _load_site(path: Path, templates_dir: Path) -> SiteConfig:
             {
                 **data,
                 "site_type": template.get("site_type"),
-                "rules": [*raw_rules, *extra_rules],
+                "rules": [*raw_rules, *extra],
                 "config_version": version,
             }
         )
@@ -185,7 +220,12 @@ def load_sites(sites_dir: Path, templates_dir: Path) -> dict[str, SiteConfig]:
     """Load every `*.yaml` in `sites_dir`, resolving templates, overrides and extra rules."""
     sites: dict[str, SiteConfig] = {}
     for path in sorted(sites_dir.glob("*.yaml")):
-        site = _load_site(path, templates_dir)
+        try:
+            site = _load_site(path, templates_dir)
+        except ConfigError:
+            raise
+        except Exception as exc:  # defence in depth: a reload must never crash on bad config
+            raise ConfigError(path, f"unexpected {type(exc).__name__}: {exc}") from exc
         if site.site_id in sites:
             raise ConfigError(path, f"duplicate site_id '{site.site_id}'")
         sites[site.site_id] = site

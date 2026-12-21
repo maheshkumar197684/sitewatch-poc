@@ -119,3 +119,48 @@ def _sub(tmp_path: Path, name: str) -> Path:
     sub = tmp_path / name
     sub.mkdir()
     return sub
+
+
+def _edit_site(sites_dir: Path, text: str) -> None:
+    (sites_dir / "construction-b.yaml").write_text(
+        (sites_dir / "construction-b.yaml").read_text() + text, encoding="utf-8"
+    )
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "overrides: [CON-01]\n",
+        "overrides: {CON-01: 5}\n",
+        "disabled_rules: 5\n",
+        "disabled_rules: [[a]]\n",
+        "extra_rules: [5]\n",
+    ],
+)
+def test_malformed_sections_raise_config_error(tmp_path: Path, extra: str) -> None:
+    sites_dir = write_demo_config(tmp_path)
+    _edit_site(sites_dir, extra)
+    with pytest.raises(ConfigError, match="construction-b.yaml"):
+        load_sites(sites_dir, TEMPLATES)
+
+
+def test_malformed_template_raises_config_error(tmp_path: Path) -> None:
+    templates = tmp_path / "templates"
+    templates.mkdir()
+    (templates / "construction.yaml").write_text("site_type: construction\nrules: [5]\n")
+    with pytest.raises(ConfigError, match="construction.yaml"):
+        load_sites(write_demo_config(tmp_path), templates)
+
+
+def test_directory_like_timezone_raises_config_error(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="timezone"):
+        load_sites(write_demo_config(tmp_path, timezone="America"), TEMPLATES)
+
+
+def test_unquoted_time_rejected_with_hint(tmp_path: Path) -> None:
+    sites_dir = write_demo_config(tmp_path)
+    path = sites_dir / "construction-b.yaml"
+    path.write_text(path.read_text().replace("'18:00'", "18:00"), encoding="utf-8")
+    assert "start: 18:00" in path.read_text()
+    with pytest.raises(ConfigError, match='quoted strings, e.g. start: "18:00"'):
+        load_sites(sites_dir, TEMPLATES)
