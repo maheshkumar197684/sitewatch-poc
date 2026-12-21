@@ -1,0 +1,11 @@
+site_id: warehouse-a
+name: Warehouse A
+template: warehouse
+timezone: America/Chicago
+monitoring_schedule:
+  windows:
+    - start: "18:00"
+      end: "06:00"
+cameras:
+  - name: wh_dock
+    zones: [loading_dock, door]

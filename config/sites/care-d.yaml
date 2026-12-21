@@ -1,0 +1,11 @@
+site_id: care-d
+name: Care D
+template: care
+timezone: America/Los_Angeles
+monitoring_schedule:
+  windows:
+    - start: "18:00"
+      end: "06:00"
+cameras:
+  - name: care_exit
+    zones: [exit_door]

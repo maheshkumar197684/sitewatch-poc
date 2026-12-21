@@ -1,0 +1,10 @@
+site_type: care
+rules:
+  - id: CARE-01
+    description: Person at the exit door overnight
+    objects: [person]
+    zones: [exit_door]
+    schedule:
+      windows:
+        - start: "21:00"
+          end: "07:00"

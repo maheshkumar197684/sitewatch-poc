@@ -1,0 +1,10 @@
+site_type: retail
+rules:
+  - id: RET-01
+    description: Person inside the store after close
+    objects: [person]
+  - id: RET-02
+    description: Person lingering at the entrance
+    objects: [person]
+    zones: [entrance]
+    min_duration_s: 120

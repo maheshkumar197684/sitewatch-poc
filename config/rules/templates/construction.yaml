@@ -1,0 +1,11 @@
+site_type: construction
+rules:
+  - id: CON-01
+    description: After-hours person in perimeter or equipment yard
+    objects: [person]
+    zones: [perimeter, equipment_yard]
+    min_duration_s: 5
+  - id: CON-02
+    description: After-hours vehicle in equipment yard
+    objects: [car, truck]
+    zones: [equipment_yard]

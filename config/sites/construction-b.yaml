@@ -1,0 +1,11 @@
+site_id: construction-b
+name: Construction B
+template: construction
+timezone: America/Denver
+monitoring_schedule:
+  windows:
+    - start: "18:00"
+      end: "06:00"
+cameras:
+  - name: con_yard
+    zones: [perimeter, equipment_yard]

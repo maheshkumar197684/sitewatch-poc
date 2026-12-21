@@ -1,0 +1,14 @@
+site_type: warehouse
+rules:
+  - id: WH-01
+    description: After-hours person on site
+    objects: [person]
+  - id: WH-02
+    description: Vehicle at the loading dock
+    objects: [car, truck]
+    zones: [loading_dock]
+  - id: WH-03
+    description: Person lingering at the door
+    objects: [person]
+    zones: [door]
+    min_duration_s: 60
