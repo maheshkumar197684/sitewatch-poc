@@ -1,9 +1,10 @@
 """Guard-facing API: queue, incident detail/media, actions, audit, metrics, SSE stream."""
 
+import asyncio
 import dataclasses
 import json
 import re
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -17,7 +18,7 @@ from sitewatch.clock import Clock
 from sitewatch.console.db import Outcome, Repository, StoredIncident
 from sitewatch.console.events import EventBus
 from sitewatch.console.media import validate_incident_id
-from sitewatch.console.session import csrf_guard, require_operator
+from sitewatch.console.session import COOKIE_NAME, SessionManager, csrf_guard, require_operator
 from sitewatch.contracts import Verdict
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_operator)])
@@ -27,6 +28,7 @@ Limit = Annotated[int, Query(ge=1, le=500)]
 ONLINE_WINDOW = timedelta(seconds=90)
 NOISE_DEFAULT_WINDOW = timedelta(hours=12)
 SSE_PING_SECONDS = 15
+SSE_TICK_SECONDS = 15.0
 FALSE_ALARM_REASONS = (
     "insect/spider",
     "animal",
@@ -270,12 +272,23 @@ def noise(
 # --- live stream ----------------------------------------------------------------------
 
 
-async def event_stream(bus: EventBus) -> AsyncGenerator[dict[str, str]]:
-    """SSE payloads. The subscription is closed from inside this generator (see Task 8 review:
-    Subscription.close() cannot wake an iterator waiting in another task)."""
+async def event_stream(
+    bus: EventBus, still_valid: Callable[[], bool], tick: float = SSE_TICK_SECONDS
+) -> AsyncGenerator[dict[str, str]]:
+    """SSE payloads. Re-verifies the session on every event and every `tick` seconds and ends
+    the stream once it is invalid. The subscription is closed from inside this generator (see
+    Task 8 review: Subscription.close() cannot wake an iterator waiting in another task)."""
     sub = bus.subscribe()
     try:
-        async for ev in sub:
+        while still_valid():
+            try:
+                ev = await asyncio.wait_for(sub.__anext__(), timeout=tick)
+            except TimeoutError:
+                continue
+            except StopAsyncIteration:
+                return
+            if not still_valid():
+                return
             yield {"event": ev.kind, "data": json.dumps(ev.data)}
     finally:
         sub.close()
@@ -284,4 +297,11 @@ async def event_stream(bus: EventBus) -> AsyncGenerator[dict[str, str]]:
 @router.get("/stream")
 async def stream(request: Request) -> EventSourceResponse:
     bus: EventBus = request.app.state.bus
-    return EventSourceResponse(event_stream(bus), ping=SSE_PING_SECONDS)
+    sessions: SessionManager = request.app.state.sessions
+    token = request.cookies.get(COOKIE_NAME)
+    user = request.app.state.settings.operator_user
+
+    def still_valid() -> bool:
+        return sessions.verify(token) == user
+
+    return EventSourceResponse(event_stream(bus, still_valid), ping=SSE_PING_SECONDS)

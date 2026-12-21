@@ -332,8 +332,11 @@ class Repository:
         old_verdict = Verdict(row["verdict"])
         verdict = max_verdict(old_verdict, inc.verdict)
         status = row["status"]
+        reopened_from: str | None = None
         if status == "auto_closed" and verdict is not Verdict.DISMISSED:
             status = "open"
+        elif verdict.rank > old_verdict.rank and status in ("acknowledged", "false_alarm"):
+            reopened_from, status = status, "open"
         first_alert = row["first_alert_received_at"]
         if first_alert is None and verdict is Verdict.ALERT:
             first_alert = _ts(received_at)
@@ -345,6 +348,21 @@ class Repository:
             f"UPDATE incidents SET {', '.join(f'{c}=?' for c in sets)} WHERE incident_id=?",
             [*params, inc.incident_id],
         )
+        if reopened_from is not None:
+            detail = {
+                "previous_status": reopened_from,
+                "old_verdict": old_verdict.value,
+                "new_verdict": verdict.value,
+            }
+            entries.append(
+                self._audit_locked(
+                    f"system:{inc.site_id}",
+                    "incident reopened",
+                    inc.incident_id,
+                    detail,
+                    received_at,
+                )
+            )
         if verdict is not old_verdict:
             detail = {"from": old_verdict.value, "to": verdict.value}
             entries.append(
@@ -457,7 +475,7 @@ class Repository:
         at = self._clock.now()
         with self._lock, self._conn:
             row = self._conn.execute(
-                "SELECT status FROM incidents WHERE incident_id=?", (incident_id,)
+                "SELECT status, verdict FROM incidents WHERE incident_id=?", (incident_id,)
             ).fetchone()
             if row is None:
                 return Outcome.NOT_FOUND, None
@@ -467,7 +485,12 @@ class Repository:
             self._conn.execute(
                 "UPDATE incidents SET status=? WHERE incident_id=?", (new_status, incident_id)
             )
-            detail = {"note": note, "reason": reason, "previous_status": previous}
+            detail = {
+                "note": note,
+                "reason": reason,
+                "previous_status": previous,
+                "verdict": row["verdict"],
+            }
             entry = self._audit_locked(actor, action, incident_id, detail, at)
         self._notify([entry])
         return Outcome.OK, previous

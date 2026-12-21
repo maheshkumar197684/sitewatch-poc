@@ -551,7 +551,7 @@ def test_event_stream_yields_and_unsubscribes() -> None:
     async def run() -> None:
         bus = EventBus()
         bus.bind_loop(asyncio.get_running_loop())
-        gen = event_stream(bus)
+        gen = event_stream(bus, lambda: True)
         task = asyncio.ensure_future(gen.__anext__())
         await asyncio.sleep(0)
         assert len(bus._subs) == 1  # pyright: ignore[reportPrivateUsage]
@@ -568,12 +568,154 @@ def test_event_stream_cancel_closes_subscription() -> None:
     async def run() -> None:
         bus = EventBus()
         bus.bind_loop(asyncio.get_running_loop())
-        task = asyncio.ensure_future(event_stream(bus).__anext__())
+        task = asyncio.ensure_future(event_stream(bus, lambda: True).__anext__())
         await asyncio.sleep(0)
         assert len(bus._subs) == 1  # pyright: ignore[reportPrivateUsage]
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
         assert bus._subs == []  # pyright: ignore[reportPrivateUsage]
+
+    asyncio.run(run())
+
+
+# --- fix round 1 ---------------------------------------------------------------------
+
+
+def _status(c: TestClient, iid: str) -> str:
+    return c.get(f"/api/v1/incidents/{iid}").json()["status"]
+
+
+@pytest.mark.parametrize(
+    ("action", "reason", "expected"),
+    [
+        ("false_alarm", "animal", "open"),
+        ("acknowledge", None, "open"),
+        ("escalate", None, "escalated"),
+    ],
+)
+def test_verdict_raise_reopens_actioned_incident(
+    authed: TestClient, ingest: Ingest, action: str, reason: str | None, expected: str
+) -> None:
+    ingest.incident("r1", verdict="REVIEW", seq=1)
+    assert act(authed, action, iid="r1", reason=reason).status_code == 200
+    ingest.incident("r1", verdict="ALERT", seq=2)
+    assert _status(authed, "r1") == expected
+    queue = [i["incident_id"] for i in authed.get("/api/v1/incidents?status=open").json()]
+    assert ("r1" in queue) is (expected == "open")
+    reopened = [a for a in authed.get("/api/v1/audit").json() if a["action"] == "incident reopened"]
+    if expected == "open":
+        assert reopened[0]["actor"] == "system:warehouse-a"
+        assert reopened[0]["detail"] == {
+            "previous_status": "acknowledged" if action == "acknowledge" else "false_alarm",
+            "old_verdict": "REVIEW",
+            "new_verdict": "ALERT",
+        }
+    else:
+        assert reopened == []
+
+
+def test_same_verdict_update_does_not_reopen(authed: TestClient, ingest: Ingest) -> None:
+    ingest.incident("r2", verdict="ALERT", seq=1)
+    assert act(authed, "acknowledge", iid="r2").status_code == 200
+    ingest.incident("r2", verdict="ALERT", seq=2)
+    assert _status(authed, "r2") == "acknowledged"
+    assert "incident reopened" not in audit_actions(authed)
+
+
+def test_guard_action_audit_includes_verdict(authed: TestClient, seeded: None) -> None:
+    assert act(authed, "acknowledge").status_code == 200
+    assert authed.get("/api/v1/audit").json()[0]["detail"]["verdict"] == "ALERT"
+
+
+def test_limiter_reserves_atomically_and_caps_inflight(clock: FakeClock) -> None:
+    from sitewatch.console.session import LoginRateLimiter
+
+    lim = LoginRateLimiter(clock)
+    assert lim.try_acquire("ip") and lim.try_acquire("ip")
+    assert lim.try_acquire("ip") is False  # in-flight cap 2
+    assert lim.try_acquire("other") is True
+    lim.record_failure("ip")
+    lim.record_failure("ip")
+    for _ in range(3):
+        assert lim.try_acquire("ip")
+        lim.record_failure("ip")
+    assert lim.try_acquire("ip") is False  # 5 failures in window
+    lim.release("other")
+
+
+def test_parallel_wrong_logins_are_limited(app: FastAPI) -> None:
+    import threading
+
+    checked: list[int] = []
+    real = app.state.credentials.check
+
+    def slow(user: str, password: str) -> bool:
+        import time
+
+        checked.append(1)
+        time.sleep(0.2)
+        return real(user, password)
+
+    app.state.credentials.check = slow
+    client = TestClient(app)
+    codes: list[int] = []
+
+    def go() -> None:
+        codes.append(login(client, "bad").status_code)
+
+    threads = [threading.Thread(target=go) for _ in range(10)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(checked) <= 5
+    assert codes.count(429) >= 5 and len(codes) == 10
+
+
+def test_successful_login_releases_reservation(client: TestClient) -> None:
+    for _ in range(4):
+        assert login(client).status_code == 303  # successes never accumulate
+    assert login(client).status_code == 303
+
+
+def test_token_unusable_after_logout(authed: TestClient, app: FastAPI) -> None:
+    token = authed.cookies["sitewatch_session"]
+    assert authed.post("/logout", follow_redirects=False).status_code == 303
+    other = TestClient(app)
+    other.cookies.set("sitewatch_session", token)
+    assert other.get("/api/v1/incidents").status_code == 401
+
+
+def test_session_store_is_bounded(clock: FakeClock) -> None:
+    from sitewatch.console.session import SessionManager
+
+    sm = SessionManager("s" * 40, clock, max_sessions=3)
+    tokens = [sm.issue("op") for _ in range(5)]
+    assert [sm.verify(t) for t in tokens] == [None, None, "op", "op", "op"]
+
+
+def test_event_stream_ends_when_session_revoked_or_expired(clock: FakeClock) -> None:
+    from sitewatch.console.session import SessionManager
+
+    async def run() -> None:
+        for kill in ("revoke", "expire"):
+            sm = SessionManager("s" * 40, clock)
+            token = sm.issue("op")
+            bus = EventBus()
+            bus.bind_loop(asyncio.get_running_loop())
+            gen = event_stream(bus, lambda sm=sm, token=token: sm.verify(token) == "op", tick=0.05)
+            task = asyncio.ensure_future(gen.__anext__())
+            await asyncio.sleep(0.01)
+            bus.publish("incident", {"n": 1})
+            assert (await asyncio.wait_for(task, 2))["event"] == "incident"
+            task = asyncio.ensure_future(gen.__anext__())
+            if kill == "revoke":
+                sm.revoke(token)
+            else:
+                clock.advance(12 * 3600 + 1)
+            with pytest.raises(StopAsyncIteration):
+                await asyncio.wait_for(task, 2)
+            assert bus._subs == []  # pyright: ignore[reportPrivateUsage]
 
     asyncio.run(run())

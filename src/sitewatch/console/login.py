@@ -27,16 +27,22 @@ def _redirect(location: str) -> Response:
 async def login(request: Request) -> Response:
     limiter: LoginRateLimiter = request.app.state.login_limiter
     ip = request.client.host if request.client else "unknown"
-    if limiter.blocked(ip):
+    if not limiter.try_acquire(ip):
         raise HTTPException(status_code=429, detail="too many failed attempts")
-    raw = await request.body()
-    form = parse_qs(raw[:_FORM_MAX].decode("utf-8", errors="replace"), keep_blank_values=True)
-    user = form.get("user", [""])[0]
-    password = form.get("password", [""])[0]
-    checker: CredentialChecker = request.app.state.credentials
-    ok = await run_in_threadpool(checker.check, user, password)
+    ok = False
+    try:
+        raw = await request.body()
+        form = parse_qs(raw[:_FORM_MAX].decode("utf-8", errors="replace"), keep_blank_values=True)
+        user = form.get("user", [""])[0]
+        password = form.get("password", [""])[0]
+        checker: CredentialChecker = request.app.state.credentials
+        ok = await run_in_threadpool(checker.check, user, password)
+    finally:
+        if ok:
+            limiter.release(ip)
+        else:
+            limiter.record_failure(ip)
     if not ok:
-        limiter.record_failure(ip)
         raise HTTPException(status_code=401, detail="invalid credentials")
     sessions: SessionManager = request.app.state.sessions
     response = _redirect("/")
@@ -54,6 +60,8 @@ async def login(request: Request) -> Response:
 
 @router.post("/logout")
 def logout(request: Request) -> Response:
+    sessions: SessionManager = request.app.state.sessions
+    sessions.revoke(request.cookies.get(COOKIE_NAME))
     response = _redirect("/login")
     response.delete_cookie(
         COOKIE_NAME, path="/", httponly=True, samesite="strict",
