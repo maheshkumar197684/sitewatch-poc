@@ -1,0 +1,135 @@
+{
+  "type": "update",
+  "before": {
+    "id": "1766300000.123456-abc123",
+    "camera": "con_yard",
+    "frame_time": 1766300001.5,
+    "snapshot": {
+      "frame_time": 1766300001.5,
+      "box": [
+        410,
+        220,
+        470,
+        360
+      ],
+      "area": 8400,
+      "region": [
+        350,
+        160,
+        530,
+        340
+      ],
+      "score": 0.81,
+      "attributes": [],
+      "current_estimated_speed": 0,
+      "velocity_angle": 0,
+      "path_data": []
+    },
+    "label": "person",
+    "sub_label": null,
+    "top_score": 0.81,
+    "false_positive": false,
+    "start_time": 1766300000.123456,
+    "end_time": null,
+    "score": 0.78,
+    "box": [
+      410,
+      220,
+      470,
+      360
+    ],
+    "area": 8400,
+    "ratio": 0.43,
+    "region": [
+      350,
+      160,
+      530,
+      340
+    ],
+    "current_zones": [],
+    "entered_zones": [],
+    "thumbnail": null,
+    "has_snapshot": false,
+    "has_clip": false,
+    "active": true,
+    "stationary": false,
+    "motionless_count": 0,
+    "position_changes": 1,
+    "attributes": {},
+    "current_attributes": []
+  },
+  "after": {
+    "id": "1766300000.123456-abc123",
+    "camera": "con_yard",
+    "frame_time": 1766300005.0,
+    "snapshot": {
+      "frame_time": 1766300001.5,
+      "box": [
+        410,
+        220,
+        470,
+        360
+      ],
+      "area": 8400,
+      "region": [
+        350,
+        160,
+        530,
+        340
+      ],
+      "score": 0.81,
+      "attributes": [],
+      "current_estimated_speed": 0,
+      "velocity_angle": 0,
+      "path_data": []
+    },
+    "label": "person",
+    "sub_label": null,
+    "top_score": 0.87,
+    "false_positive": false,
+    "start_time": 1766300000.123456,
+    "end_time": null,
+    "score": 0.85,
+    "box": [
+      410,
+      220,
+      470,
+      360
+    ],
+    "area": 8400,
+    "ratio": 0.43,
+    "region": [
+      350,
+      160,
+      530,
+      340
+    ],
+    "current_zones": [
+      "equipment_yard"
+    ],
+    "entered_zones": [
+      "perimeter",
+      "equipment_yard"
+    ],
+    "thumbnail": null,
+    "has_snapshot": true,
+    "has_clip": false,
+    "active": true,
+    "stationary": false,
+    "motionless_count": 0,
+    "position_changes": 4,
+    "attributes": {},
+    "current_attributes": [],
+    "new_after_field": {
+      "nested": [
+        1,
+        2
+      ]
+    },
+    "future_flag": true
+  },
+  "frigate_version": "0.19.0",
+  "extra": {
+    "k": "v"
+  }
+}
