@@ -98,7 +98,8 @@ def test_backoff_caps_at_60s(tmp_path, clock: FakeClock) -> None:
     ob = Outbox(tmp_path / "o.db")
     enq(ob, "incident", "inc1", seq=1)
     for _ in range(10):
-        ob.mark_failed(ob.due(clock.now() + timedelta(days=1))[0].id, clock.now())
+        d = ob.due(clock.now() + timedelta(days=1))[0]
+        ob.mark_failed(d.id, d.version, clock.now())
     assert ob.due(clock.now()) == []
     clock.advance(60)
     assert len(ob.due(clock.now())) == 1
@@ -107,7 +108,8 @@ def test_backoff_caps_at_60s(tmp_path, clock: FakeClock) -> None:
 def test_first_failure_backs_off_2s(tmp_path, clock: FakeClock) -> None:
     ob = Outbox(tmp_path / "o.db")
     enq(ob, "incident", "inc1", seq=1)
-    ob.mark_failed(ob.due(clock.now())[0].id, clock.now())
+    d = ob.due(clock.now())[0]
+    ob.mark_failed(d.id, d.version, clock.now())
     clock.advance(1)
     assert ob.due(clock.now()) == []
     clock.advance(1)
@@ -229,3 +231,106 @@ def test_clip_window_and_validation() -> None:
     assert seen[1].url.path == f"/api/con_yard/start/{t - 10}/end/{t + 20}/clip.mp4"
     assert frigate(content=JPEG)[0].clip("c", s, e) is None
     assert frigate(raises=True)[0].clip("c", s, e) is None
+
+
+def test_inflight_incident_replacement_not_lost(tmp_path) -> None:
+    ob = Outbox(tmp_path / "o.db")
+    enq(ob, "incident", "inc1", b"v2", seq=2)
+    it = ob.due(NOW)[0]
+    enq(ob, "incident", "inc1", b"v3", seq=3)
+    ob.mark_sent(it.id, it.version)
+    assert ob.pending_count() == 1
+    assert ob.due(NOW)[0].body == b"v3"
+
+
+def test_inflight_heartbeat_replacement_not_lost(tmp_path) -> None:
+    ob = Outbox(tmp_path / "o.db")
+    enq(ob, "heartbeat", SITE, b"h1")
+    it = ob.due(NOW)[0]
+    enq(ob, "heartbeat", SITE, b"h2")
+    ob.mark_sent(it.id, it.version)
+    assert [i.body for i in ob.due(NOW)] == [b"h2"]
+
+
+def test_mark_failed_stale_version_leaves_new_due(tmp_path, clock: FakeClock) -> None:
+    ob = Outbox(tmp_path / "o.db")
+    enq(ob, "incident", "inc1", b"v2", seq=2)
+    it = ob.due(clock.now())[0]
+    enq(ob, "incident", "inc1", b"v3", seq=3)
+    ob.mark_failed(it.id, it.version, clock.now())
+    due = ob.due(clock.now())
+    assert [i.body for i in due] == [b"v3"] and due[0].attempts == 0
+
+
+def test_forwarder_replacement_during_send(tmp_path, clock: FakeClock) -> None:
+    ob = Outbox(tmp_path / "o.db")
+    enq(ob, "incident", "inc1", b"v2", seq=2)
+    bodies: list[bytes] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        bodies.append(request.content)
+        if len(bodies) == 1:
+            enq(ob, "incident", "inc1", b"v3", seq=3)
+        return httpx.Response(200)
+
+    http = httpx.Client(transport=httpx.MockTransport(handle))
+    fw = Forwarder(ob, {SITE: CentralClient("http://c", SITE, "k", http)}, clock)
+    assert fw.run_once() == 1
+    assert ob.pending_count() == 1
+    assert fw.run_once() == 1
+    assert bodies == [b"v2", b"v3"] and ob.pending_count() == 0
+
+
+@pytest.mark.parametrize("status", [401, 403, 408, 429])
+def test_retryable_4xx_is_unavailable(status: int) -> None:
+    with pytest.raises(CentralUnavailable):
+        FakeCentral(status=status).client().send(item("incident"))
+
+
+def test_auth_failure_logs_without_key(caplog: pytest.LogCaptureFixture) -> None:
+    with pytest.raises(CentralUnavailable):
+        FakeCentral(status=401).client().send(item("incident"))
+    assert "check SITE_API_KEYS" in caplog.text and "k3y" not in caplog.text
+
+
+def test_other_4xx_rejected() -> None:
+    with pytest.raises(CentralRejected):
+        FakeCentral(status=422).client().send(item("incident"))
+
+
+def test_forwarder_unexpected_exception_backs_off(tmp_path, clock: FakeClock) -> None:
+    ob = Outbox(tmp_path / "o.db")
+    enq(ob, "incident", "inc1", seq=1)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        raise RuntimeError("boom")
+
+    http = httpx.Client(transport=httpx.MockTransport(handle))
+    fw = Forwarder(ob, {SITE: CentralClient("http://c", SITE, "k", http)}, clock)
+    assert fw.run_once() == 0
+    assert ob.pending_count() == 1 and ob.due(clock.now()) == []
+
+
+def test_rejected_goes_to_dead_letter(tmp_path, clock: FakeClock) -> None:
+    ob = Outbox(tmp_path / "o.db")
+    enq(ob, "incident", "inc1", seq=1)
+    fw = Forwarder(ob, {SITE: FakeCentral(status=400).client()}, clock)
+    assert fw.run_once() == 0
+    assert ob.pending_count() == 0 and ob.dead_letter_count() == 1
+
+
+def test_invalid_key_rejected_without_request() -> None:
+    central = FakeCentral()
+    with pytest.raises(CentralRejected):
+        central.client().send(item("snapshot", key="../../admin"))
+    assert central.requests == []
+
+
+def test_frigate_rejects_path_injection() -> None:
+    fm, seen = frigate(content=JPEG)
+    s = datetime(2026, 12, 22, 6, 0, tzinfo=UTC)
+    assert fm.snapshot("../../api/config") is None
+    assert fm.snapshot("..") is None
+    fm2, seen2 = frigate(content=MP4)
+    assert fm2.clip("a/b", s, s) is None
+    assert seen == [] and seen2 == []
