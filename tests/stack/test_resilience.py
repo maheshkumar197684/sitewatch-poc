@@ -103,8 +103,12 @@ def test_no_credentials_in_logs(stack: Stack) -> None:
     env = dict(stack.env)
     env.setdefault("SITEWATCH_OPERATOR_PASSWORD", operator_password())
     secrets_by_name = secret_values(env)
-    assert "MQTT_PASSWORD" in secrets_by_name and "SITEWATCH_SESSION_SECRET" in secrets_by_name
+    # Assert on names only: a failing `in` would print the whole name -> value dict.
+    names = set(secrets_by_name)
+    assert {"MQTT_PASSWORD", "SITEWATCH_SESSION_SECRET"} <= names
     logs = stack.all_logs()
-    assert len(logs) > 1000, "no container logs collected"
+    # The length is computed first so a failure never shows (part of) the logs themselves.
+    log_chars = len(logs)
+    assert log_chars > 1000, "no container logs collected"
     leaked = leaked_secret_names(logs, secrets_by_name)
     assert leaked == [], f"secret values found in container logs: {leaked}"
