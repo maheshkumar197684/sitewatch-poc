@@ -398,7 +398,7 @@ def test_repo_cross_site_claims_forbidden(client: TestClient, hdr, repo: Reposit
     assert m is not None and m.site_id == "retail-c" and m.path == "p"
 
 
-# --- timestamp plausibility (R38) ------------------------------------------------------
+# --- timestamp plausibility (R38/R39): clamp, flag, audit; never reject -----------------
 # Console clock is START = 2026-12-21 23:00 UTC; window is [now - 30 days, now + 2 days].
 
 NOW = datetime(2026, 12, 21, 23, 0, tzinfo=UTC)
@@ -406,45 +406,77 @@ JUST_FUTURE = NOW + timedelta(days=2) - timedelta(minutes=1)
 TOO_FUTURE = NOW + timedelta(days=2) + timedelta(minutes=1)
 JUST_PAST = NOW - timedelta(days=30) + timedelta(minutes=1)
 TOO_PAST = NOW - timedelta(days=30) - timedelta(minutes=1)
+FIELDS = ["started_at", "updated_at", "ended_at", "condition_met_at"]
 
 
-@pytest.mark.parametrize("field", ["started_at", "updated_at", "ended_at", "condition_met_at"])
-def test_incident_times_too_far_in_future_rejected(client: TestClient, hdr, field: str) -> None:
-    r = put(client, hdr, inc_json(**{field: TOO_FUTURE}))
-    assert r.status_code == 422
-    assert r.json()["detail"] == f"{field} is more than 2 days in the future"
+def _skew_audits(repo: Repository) -> list[dict[str, Any]]:
+    return [a for a in repo.list_audit() if a["action"] == "clock skew corrected"]
 
 
-@pytest.mark.parametrize("field", ["started_at", "updated_at", "ended_at", "condition_met_at"])
-def test_incident_times_too_far_in_past_rejected(client: TestClient, hdr, field: str) -> None:
-    r = put(client, hdr, inc_json(**{field: TOO_PAST}))
-    assert r.status_code == 422
-    assert r.json()["detail"] == f"{field} is more than 30 days in the past"
+@pytest.mark.parametrize("bad", [TOO_FUTURE, TOO_PAST, datetime(9999, 12, 31, 23, 30, tzinfo=UTC)])
+@pytest.mark.parametrize("field", FIELDS)
+def test_implausible_incident_time_is_clamped_flagged_and_audited(
+    client: TestClient, hdr, repo: Repository, field: str, bad: datetime
+) -> None:
+    r = put(client, hdr, inc_json(**{field: bad}))
+    assert r.status_code == 200 and r.json() == {"applied": True}  # never dropped
+    stored = repo.get_incident(IID)
+    assert stored is not None and stored.clock_skew is True
+    assert getattr(stored, field) == NOW  # clamped to the receive time
+    (audit,) = _skew_audits(repo)
+    assert audit["actor"] == f"system:{SITE}" and audit["incident_id"] == IID
+    assert audit["detail"] == {"fields": [field], "original": {field: bad.isoformat()}}
 
 
-def test_incident_times_at_the_edges_accepted(client: TestClient, hdr) -> None:
-    future = inc_json(started_at=JUST_FUTURE, updated_at=JUST_FUTURE, ended_at=JUST_FUTURE)
-    assert put(client, hdr, future).status_code == 200
-    past = inc_json(incident_id="inc-2", started_at=JUST_PAST, updated_at=JUST_PAST)
-    assert put(client, hdr, past, iid="inc-2").status_code == 200
+def test_times_at_the_edges_are_kept(client: TestClient, hdr, repo: Repository) -> None:
+    body = inc_json(started_at=JUST_PAST, updated_at=JUST_FUTURE, ended_at=JUST_FUTURE)
+    assert put(client, hdr, body).status_code == 200
+    stored = repo.get_incident(IID)
+    assert stored is not None and stored.clock_skew is False
+    assert stored.started_at == JUST_PAST and stored.updated_at == JUST_FUTURE
+    assert _skew_audits(repo) == []
 
 
-def test_extreme_year_9999_rejected(client: TestClient, hdr) -> None:
-    far = datetime(9999, 12, 31, 23, 30, tzinfo=UTC)
-    r = put(client, hdr, inc_json(started_at=far, updated_at=far))
-    assert r.status_code == 422
+def test_clock_skew_flag_is_sticky_and_seq_semantics_unchanged(
+    client: TestClient, hdr, repo: Repository
+) -> None:
+    assert put(client, hdr, inc_json(seq=2, started_at=TOO_FUTURE)).json() == {"applied": True}
+    # Duplicate delivery of the same seq: stale, no second audit.
+    assert put(client, hdr, inc_json(seq=2, started_at=TOO_FUTURE)).json() == {"applied": False}
+    # Older seq still ignored.
+    assert put(client, hdr, inc_json(seq=1)).json() == {"applied": False}
+    # A later sane update keeps the flag (times came from the same skewed clock).
+    assert put(client, hdr, inc_json(seq=3)).json() == {"applied": True}
+    stored = repo.get_incident(IID)
+    assert stored is not None and stored.clock_skew is True and stored.seq == 3
+    assert len(_skew_audits(repo)) == 1
 
 
-def _motion(client: TestClient, hdr, when: datetime):
-    body = {"site_id": SITE, "camera": "yard", "trigger_times": [NOW.isoformat(), when.isoformat()]}
+def test_incident_json_carries_clock_skew(client: TestClient, hdr) -> None:
+    put(client, hdr, inc_json(started_at=TOO_FUTURE, updated_at=TOO_FUTURE))
+    assert client.post("/login", data={"user": "op", "password": "correct-horse"}).status_code
+    item = client.get(f"/api/v1/incidents/{IID}").json()
+    assert item["clock_skew"] is True and item["started_at"] == NOW.isoformat()
+    queue = client.get("/api/v1/incidents?status=open").json()
+    assert [i["incident_id"] for i in queue] == [IID]  # a skewed ALERT is still in the queue
+
+
+def _motion(client: TestClient, hdr, *times: datetime):
+    body = {"site_id": SITE, "camera": "yard", "trigger_times": [t.isoformat() for t in times]}
     return client.post("/api/v1/ingest/motion", json=body, headers=hdr(SITE))
 
 
-def test_motion_trigger_times_bounded(client: TestClient, hdr) -> None:
-    assert _motion(client, hdr, TOO_FUTURE).status_code == 422
-    r = _motion(client, hdr, TOO_PAST)
-    assert r.status_code == 422 and "30 days in the past" in r.json()["detail"]
-    assert _motion(client, hdr, JUST_PAST).json() == {"inserted": 2}
+def test_motion_batch_clamps_only_offending_times(
+    client: TestClient, hdr, repo: Repository
+) -> None:
+    ok = NOW - timedelta(minutes=5)
+    r = _motion(client, hdr, ok, TOO_FUTURE, JUST_PAST)
+    assert r.status_code == 200 and r.json() == {"inserted": 3}
+    stored = repo._conn.execute(  # pyright: ignore[reportPrivateUsage]
+        "SELECT at FROM motion_triggers ORDER BY at"
+    ).fetchall()
+    got = sorted(datetime.fromisoformat(row["at"]) for row in stored)
+    assert got == sorted([ok, NOW, JUST_PAST])
 
 
 def _heartbeat(client: TestClient, hdr, sent_at: datetime):
@@ -458,8 +490,18 @@ def _heartbeat(client: TestClient, hdr, sent_at: datetime):
     return client.post("/api/v1/ingest/heartbeats", json=body, headers=hdr(SITE))
 
 
-def test_heartbeat_sent_at_not_stored_so_not_bounded(client: TestClient, hdr) -> None:
-    # The console records heartbeats at its own clock; a skewed agent clock must not make the
-    # site look offline.
-    assert _heartbeat(client, hdr, TOO_FUTURE).status_code == 200
-    assert _heartbeat(client, hdr, TOO_PAST).status_code == 200
+def _site(client: TestClient) -> dict[str, Any]:
+    return next(s for s in client.get("/api/v1/sites").json() if s["site_id"] == SITE)
+
+
+def test_heartbeat_clock_skew_flag_on_and_off(client: TestClient, hdr) -> None:
+    client.post("/login", data={"user": "op", "password": "correct-horse"})
+    assert _heartbeat(client, hdr, NOW + timedelta(minutes=7)).status_code == 200
+    site = _site(client)
+    assert site["online"] is True and site["clock_skew"] is True
+    assert site["clock_skew_s"] == 420
+    assert _heartbeat(client, hdr, NOW - timedelta(minutes=4)).status_code == 200
+    site = _site(client)
+    assert site["clock_skew"] is False and site["clock_skew_s"] == -240
+    assert _heartbeat(client, hdr, TOO_PAST).status_code == 200  # never rejected
+    assert _site(client)["clock_skew"] is True

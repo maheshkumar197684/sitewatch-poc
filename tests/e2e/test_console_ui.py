@@ -1,11 +1,12 @@
 """Guard console UI, driven in a real browser against a live console fed by the ingest API."""
 
 import re
+from datetime import timedelta
 
 import pytest
 from playwright.sync_api import Page, Request, Route, expect
 
-from tests.e2e.support import OPERATOR_PASSWORD, OPERATOR_USER, Ingest, Seeded
+from tests.e2e.support import OPERATOR_PASSWORD, OPERATOR_USER, Ingest, LiveServer, Seeded
 
 pytestmark = pytest.mark.e2e
 
@@ -322,3 +323,31 @@ def test_conflict_on_dismissed_says_already_dismissed(
     page.route(re.compile(r".*/api/v1/incidents/[^/?]+$"), as_dismissed)
     page.get_by_role("button", name="Acknowledge").click()
     expect(page.get_by_test_id("action-feedback")).to_contain_text("Already dismissed by the site")
+
+
+# --- clock skew (R39) ----------------------------------------------------------------------
+
+
+def test_skewed_alert_still_reaches_queue_with_chip(
+    page: Page, console_url: str, ingest: Ingest, server: LiveServer
+) -> None:
+    login(page, console_url)
+    far = server.clock.now() + timedelta(days=400)  # site clock a year ahead
+    ingest.incident(verdict="ALERT", camera="skewcam", started_at=far, updated_at=far)
+    row = page.get_by_test_id("queue-row").filter(has_text="skewcam")
+    expect(row).to_contain_text("ALERT")
+    expect(row.get_by_test_id("clock-skew")).to_have_text("Clock skew — times approximate")
+    row.click()
+    expect(page.get_by_test_id("detail").get_by_test_id("clock-skew")).to_be_visible()
+    page.goto(f"{console_url}/audit?action=clock+skew+corrected")
+    expect(page.get_by_test_id("audit-row")).to_have_count(1)
+
+
+def test_site_clock_skew_badge_on_and_off(page: Page, console_url: str, ingest: Ingest) -> None:
+    ingest.heartbeat("retail-c", {"entrance": "online"}, skew_s=-900)
+    login(page, console_url)
+    retail = page.get_by_test_id("site-row").filter(has_text="Retail C")
+    expect(retail.get_by_test_id("site-clock-skew")).to_contain_text("site clock 15 min behind")
+    expect(retail).to_contain_text("Online")
+    ingest.heartbeat("retail-c", {"entrance": "online"}, skew_s=10)
+    expect(retail.get_by_test_id("site-clock-skew")).to_have_count(0)

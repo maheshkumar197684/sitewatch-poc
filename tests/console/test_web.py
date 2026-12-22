@@ -172,7 +172,7 @@ def test_local_time_falls_back_to_utc_on_overflow() -> None:
 
 
 def test_noise_page_renders_extreme_timestamp(authed: TestClient, repo, clock: FakeClock) -> None:
-    # Stored before the ingest bounds existed (or by any other path): must not 500 the page.
+    # Ingest clamps implausible times; a row stored by any other path must not 500 the page.
     from sitewatch.console.settings import SiteRecord
     from sitewatch.contracts import IncidentUpsert
 

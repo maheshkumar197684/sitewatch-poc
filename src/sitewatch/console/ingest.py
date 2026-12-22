@@ -1,6 +1,5 @@
 """Authenticated, idempotent ingest routes used by site agents."""
 
-from collections.abc import Iterable
 from datetime import datetime, timedelta
 from typing import Annotated, Any
 
@@ -27,20 +26,30 @@ Site = Annotated[str, Depends(require_site)]
 
 # Plausibility window for timestamps the console stores, relative to the console clock.
 # 2 days ahead covers a site agent on a DemoClock (shifted site time); 30 days back covers
-# outbox replay after a long outage. Anything else is a broken clock or hostile input, and it
-# would also break time-zone rendering (e.g. year 9999 shifted east overflows).
+# outbox replay after a long outage. Out-of-window values are NOT rejected (that could drop a
+# possible intruder because a site clock is wrong, R39): they are clamped to the receive time
+# and the incident is flagged `clock_skew` and audited.
 MAX_FUTURE = timedelta(days=2)
 MAX_PAST = timedelta(days=30)
+_INCIDENT_TIME_FIELDS = ("started_at", "updated_at", "ended_at", "condition_met_at")
 
 
-def check_times(now: datetime, fields: Iterable[tuple[str, datetime | None]]) -> None:
-    for name, value in fields:
-        if value is None:
-            continue
-        if value > now + MAX_FUTURE:
-            raise HTTPException(status_code=422, detail=f"{name} is more than 2 days in the future")
-        if value < now - MAX_PAST:
-            raise HTTPException(status_code=422, detail=f"{name} is more than 30 days in the past")
+def implausible(now: datetime, value: datetime) -> bool:
+    return value > now + MAX_FUTURE or value < now - MAX_PAST
+
+
+def clamp_incident_times(
+    body: IncidentUpsert, now: datetime
+) -> tuple[IncidentUpsert, dict[str, str]]:
+    """Returns the body with implausible times set to `now`, and {field: original ISO}."""
+    clamped: dict[str, str] = {}
+    for name in _INCIDENT_TIME_FIELDS:
+        value: datetime | None = getattr(body, name)
+        if value is not None and implausible(now, value):
+            clamped[name] = value.isoformat()
+    if not clamped:
+        return body, clamped
+    return body.model_copy(update=dict.fromkeys(clamped, now)), clamped
 
 
 def _repo(request: Request) -> Repository:
@@ -65,17 +74,9 @@ def put_incident(
     if body.site_id != site_id:
         raise HTTPException(status_code=403, detail="site mismatch")
     now = _clock(request).now()
-    check_times(
-        now,
-        [
-            ("started_at", body.started_at),
-            ("updated_at", body.updated_at),
-            ("ended_at", body.ended_at),
-            ("condition_met_at", body.condition_met_at),
-        ],
-    )
+    body, clamped = clamp_incident_times(body, now)
     repo = _repo(request)
-    result = repo.upsert_incident(body, now)
+    result = repo.upsert_incident(body, now, clamped=clamped)
     if result is UpsertResult.FORBIDDEN:
         raise HTTPException(status_code=403, detail="incident belongs to another site")
     applied = result is UpsertResult.APPLIED
@@ -156,8 +157,8 @@ async def put_clip(incident_id: str, site_id: Site, request: Request) -> dict[st
 def post_heartbeat(body: Heartbeat, site_id: Site, request: Request) -> dict[str, bool]:
     if body.site_id != site_id:
         raise HTTPException(status_code=403, detail="site mismatch")
-    # sent_at is not stored (last_heartbeat_at uses the console clock), so it is not bounded:
-    # a site agent with a skewed clock must still show as online.
+    # Never rejected for its clock: last_heartbeat_at uses the console clock (the site stays
+    # online) and the skew sent_at - now is stored and shown on the Sites panel.
     result = _repo(request).record_heartbeat(body, _clock(request).now())
     _bus(request).publish(
         "site",
@@ -176,7 +177,11 @@ def post_heartbeat(body: Heartbeat, site_id: Site, request: Request) -> dict[str
 def post_motion(body: MotionTriggerBatch, site_id: Site, request: Request) -> dict[str, int]:
     if body.site_id != site_id:
         raise HTTPException(status_code=403, detail="site mismatch")
-    check_times(_clock(request).now(), (("trigger_times", t) for t in body.trigger_times))
+    now = _clock(request).now()
+    # Never drop a batch for a skewed clock: only the implausible trigger times are clamped.
+    times = [now if implausible(now, t) else t for t in body.trigger_times]
+    if times != body.trigger_times:
+        body = body.model_copy(update={"trigger_times": times})
     inserted = _repo(request).add_motion(body)
     if inserted:
         _bus(request).publish("metrics", {"site_id": site_id, "motion_added": inserted})

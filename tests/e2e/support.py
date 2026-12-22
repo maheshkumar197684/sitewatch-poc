@@ -167,10 +167,11 @@ class Ingest:
         cameras: dict[str, str] | None = None,
         config_version: str = "v1",
         config_error: str | None = None,
+        skew_s: float = 0,
     ) -> None:
         body = {
             "site_id": site,
-            "sent_at": self._clock.now().isoformat(),
+            "sent_at": (self._clock.now() + timedelta(seconds=skew_s)).isoformat(),
             "cameras": cameras or {"yard": "online"},
             "config_version": config_version,
             "config_error": config_error,

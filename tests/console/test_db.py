@@ -64,3 +64,29 @@ def test_motion_near_incident_just_outside_range_counts_as_not_motion_only() -> 
     seed(repo, motion_at=["22:00:03"], incidents=[("21:59:58", "ALERT")])
     m = repo.noise_metrics(None, SINCE, UNTIL)
     assert m.motion_triggers == 1 and m.motion_only == 0 and m.alerts == 0
+
+
+def test_old_database_gets_clock_skew_columns(tmp_path) -> None:
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        "CREATE TABLE sites (site_id TEXT PRIMARY KEY, name TEXT NOT NULL, site_type TEXT NOT NULL,"
+        " timezone TEXT NOT NULL, last_heartbeat_at TEXT, cameras_json TEXT, config_version TEXT,"
+        " config_error TEXT);"
+        "CREATE TABLE incidents (incident_id TEXT PRIMARY KEY, site_id TEXT NOT NULL,"
+        " camera TEXT NOT NULL, seq INTEGER NOT NULL, verdict TEXT NOT NULL,"
+        " priority TEXT NOT NULL, labels_json TEXT NOT NULL, top_score REAL NOT NULL,"
+        " rule_ids_json TEXT NOT NULL, reasons_json TEXT NOT NULL,"
+        " frigate_event_ids_json TEXT NOT NULL, started_at TEXT NOT NULL,"
+        " updated_at TEXT NOT NULL, ended_at TEXT, condition_met_at TEXT,"
+        " received_at TEXT NOT NULL, first_alert_received_at TEXT, demo_time INTEGER NOT NULL,"
+        " status TEXT NOT NULL, description TEXT);"
+    )
+    conn.close()
+    repo = Repository(path, FakeClock(datetime(2026, 12, 21, 23, 0, tzinfo=UTC)))
+    cols = {r["name"] for r in repo._conn.execute("PRAGMA table_info(incidents)")}  # pyright: ignore[reportPrivateUsage]
+    site_cols = {r["name"] for r in repo._conn.execute("PRAGMA table_info(sites)")}  # pyright: ignore[reportPrivateUsage]
+    assert "clock_skew" in cols and "clock_skew_s" in site_cols
+    repo.close()

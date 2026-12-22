@@ -224,6 +224,13 @@ label {
   border: 1px solid var(--alert-line);
   letter-spacing: 0.02em;
 }
+.badge-skew {
+  margin-right: 0.5rem;
+  color: #ffe2b0;
+  border: 1px solid var(--review-line);
+  background: var(--review-bg);
+  letter-spacing: 0.03em;
+}
 .badge-mockup {
   color: #1b1300;
   background: var(--review);

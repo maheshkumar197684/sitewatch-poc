@@ -211,6 +211,21 @@
     renderSites();
   }
 
+  function skewText(seconds) {
+    const min = Math.round(Math.abs(seconds) / 60);
+    const amount = min >= 120 ? Math.round(min / 60) + " h" : min + " min";
+    return "site clock " + amount + (seconds > 0 ? " ahead" : " behind");
+  }
+
+  function skewChip() {
+    return el("span", {
+      cls: "badge badge-skew badge-xs",
+      data: { testid: "clock-skew" },
+      text: "Clock skew — times approximate",
+      attrs: { title: "The site's clock was implausible; times were replaced by the console's receive time" },
+    });
+  }
+
   function renderSites() {
     const list = $("sites");
     const items = [];
@@ -233,6 +248,12 @@
                 })
               : null,
           ]),
+          s.clock_skew
+            ? el("span", { cls: "config-error", data: { testid: "site-clock-skew" } }, [
+                el("span", { cls: "badge badge-error", text: "Clock skew" }),
+                el("span", { cls: "config-error-text", text: skewText(s.clock_skew_s) }),
+              ])
+            : null,
           s.config_error
             ? el("span", { cls: "config-error", attrs: { title: s.config_error } }, [
                 el("span", { cls: "badge badge-error", text: "Config error" }),
@@ -316,7 +337,7 @@
             ]),
             whenNode(inc),
           ]),
-          el("span", { cls: "qrow-sub", text: summary(inc) }),
+          el("span", { cls: "qrow-sub" }, [inc.clock_skew ? skewChip() : null, summary(inc)]),
         ]
       );
       applyFlash(row, inc.incident_id);
@@ -481,6 +502,7 @@
         ]),
         el("span", { cls: "status status-" + inc.status, text: STATUS_LABEL[inc.status] || inc.status }),
         inc.demo_time ? el("span", { cls: "badge badge-demo badge-xs", text: "DEMO TIME" }) : null,
+        inc.clock_skew ? skewChip() : null,
       ]),
       meta,
     ]);

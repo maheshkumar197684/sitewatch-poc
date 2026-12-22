@@ -26,6 +26,7 @@ Operator = Annotated[str, Depends(require_operator)]
 Limit = Annotated[int, Query(ge=1, le=500)]
 
 ONLINE_WINDOW = timedelta(seconds=90)
+CLOCK_SKEW_LIMIT_S = 300.0  # a site clock more than 5 min off is flagged on the Sites panel
 NOISE_DEFAULT_WINDOW = timedelta(hours=12)
 SSE_PING_SECONDS = 15
 SSE_TICK_SECONDS = 15.0
@@ -121,6 +122,9 @@ def list_sites(request: Request) -> list[dict[str, Any]]:
                 "cameras": s["cameras"],
                 "config_version": s["config_version"],
                 "config_error": s["config_error"],
+                "clock_skew_s": s["clock_skew_s"],
+                "clock_skew": s["clock_skew_s"] is not None
+                and abs(s["clock_skew_s"]) > CLOCK_SKEW_LIMIT_S,
                 "open_incidents": counts.get(s["site_id"], 0),
             }
         )

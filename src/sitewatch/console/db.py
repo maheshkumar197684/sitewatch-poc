@@ -18,7 +18,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS sites (
     site_id TEXT PRIMARY KEY, name TEXT NOT NULL, site_type TEXT NOT NULL,
     timezone TEXT NOT NULL, last_heartbeat_at TEXT, cameras_json TEXT,
-    config_version TEXT, config_error TEXT
+    config_version TEXT, config_error TEXT, clock_skew_s REAL
 );
 CREATE TABLE IF NOT EXISTS incidents (
     incident_id TEXT PRIMARY KEY, site_id TEXT NOT NULL, camera TEXT NOT NULL,
@@ -30,7 +30,8 @@ CREATE TABLE IF NOT EXISTS incidents (
     demo_time INTEGER NOT NULL,
     status TEXT NOT NULL CHECK (status IN
         ('open','acknowledged','escalated','false_alarm','auto_closed')),
-    description TEXT
+    description TEXT,
+    clock_skew INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_incidents_started ON incidents(started_at);
 CREATE INDEX IF NOT EXISTS idx_incidents_site ON incidents(site_id, camera, started_at);
@@ -51,6 +52,11 @@ CREATE TABLE IF NOT EXISTS audit (
 """
 
 _MOTION_WINDOW = timedelta(seconds=10)
+# Columns added after the first schema; ensured on open for existing databases.
+_MIGRATIONS = (
+    ("incidents", "clock_skew", "INTEGER NOT NULL DEFAULT 0"),
+    ("sites", "clock_skew_s", "REAL"),
+)
 
 
 def _ts(value: datetime) -> str:
@@ -99,6 +105,7 @@ class StoredIncident:
     demo_time: bool
     status: str
     description: str | None
+    clock_skew: bool = False
 
 
 @dataclass(frozen=True)
@@ -150,6 +157,7 @@ def _row_to_incident(r: sqlite3.Row) -> StoredIncident:
         demo_time=bool(r["demo_time"]),
         status=r["status"],
         description=r["description"],
+        clock_skew=bool(r["clock_skew"]),
     )
 
 
@@ -166,6 +174,10 @@ class Repository:
             self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.execute("PRAGMA foreign_keys=ON")
             self._conn.executescript(SCHEMA)
+            for table, column, decl in _MIGRATIONS:
+                cols = {r["name"] for r in self._conn.execute(f"PRAGMA table_info({table})")}
+                if column not in cols:
+                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
 
     def close(self) -> None:
         with self._lock:
@@ -233,10 +245,18 @@ class Repository:
             ).fetchone()
             pv = prev["config_version"] if prev else None
             pe = prev["config_error"] if prev else None
+            skew = (hb.sent_at - at).total_seconds()  # site clock minus console clock
             self._conn.execute(
                 "UPDATE sites SET last_heartbeat_at=?, cameras_json=?, config_version=?, "
-                "config_error=? WHERE site_id=?",
-                (_ts(at), json.dumps(hb.cameras), hb.config_version, hb.config_error, hb.site_id),
+                "config_error=?, clock_skew_s=? WHERE site_id=?",
+                (
+                    _ts(at),
+                    json.dumps(hb.cameras),
+                    hb.config_version,
+                    hb.config_error,
+                    skew,
+                    hb.site_id,
+                ),
             )
             if prev is not None and pv is not None and pv != hb.config_version:
                 detail = {"from": pv, "to": hb.config_version}
@@ -259,8 +279,12 @@ class Repository:
 
     # --- incidents ---------------------------------------------------------
     def upsert_incident(
-        self, inc: IncidentUpsert, received_at: datetime | None = None
+        self,
+        inc: IncidentUpsert,
+        received_at: datetime | None = None,
+        clamped: dict[str, str] | None = None,
     ) -> UpsertResult:
+        """`clamped` = {field: original ISO} for times the ingest clamped (clock skew)."""
         received_at = received_at if received_at is not None else self._clock.now()
         values: dict[str, Any] = {
             "site_id": inc.site_id,
@@ -284,13 +308,15 @@ class Repository:
         actor = f"system:{inc.site_id}"
         with self._lock, self._conn:
             row = self._conn.execute(
-                "SELECT seq, verdict, status, first_alert_received_at, site_id FROM incidents "
-                "WHERE incident_id=?",
+                "SELECT seq, verdict, status, first_alert_received_at, site_id, clock_skew "
+                "FROM incidents WHERE incident_id=?",
                 (inc.incident_id,),
             ).fetchone()
             owner = row["site_id"] if row is not None else self._media_owner_locked(inc.incident_id)
             if owner is not None and owner != inc.site_id:
                 return UpsertResult.FORBIDDEN
+            # Sticky: once any time of this incident was clamped, its times stay "approximate".
+            values["clock_skew"] = int(bool(clamped) or (row is not None and row["clock_skew"]))
             if row is None:
                 verdict = inc.verdict
                 status = "auto_closed" if verdict is Verdict.DISMISSED else "open"
@@ -318,6 +344,13 @@ class Repository:
                 return UpsertResult.STALE
             else:
                 result = self._update_incident_locked(inc, row, values, received_at, entries)
+            if clamped:
+                detail = {"fields": sorted(clamped), "original": clamped}
+                entries.append(
+                    self._audit_locked(
+                        actor, "clock skew corrected", inc.incident_id, detail, received_at
+                    )
+                )
         self._notify(entries)
         return result
 
