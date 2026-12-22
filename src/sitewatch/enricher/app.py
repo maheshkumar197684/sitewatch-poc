@@ -3,8 +3,9 @@ to describe REVIEW/ALERT snapshots and posts the text to the console.
 
 It is a premium add-on and never on the alert path: the console stores and pushes incidents
 without it, and a slow, missing or broken model only means "no description". One incident at a
-time, oldest first; at most 3 attempts per incident, counted by the console (so a restarted
-enricher does not start again from zero). The service key is never logged.
+time, in the console's order (ALERT first, newest first, recent only: R44); at most 3 attempts
+per incident, counted by the console (so a restarted enricher does not start again from zero).
+The service key is never logged.
 """
 
 import base64
@@ -36,8 +37,11 @@ PROMPT = (
     "open doors or gates. Describe actions and positions only. Do not guess anyone's identity, "
     "name, age, gender, ethnicity or any other appearance-based trait, and do not describe "
     "faces. If you are unsure what something is, say that you are unsure. If nothing of that "
-    "kind is visible, say so. Plain sentences only, no lists or headings."
+    "kind is visible, say so. Ignore boxes, labels and numbers drawn on the image by the "
+    "detector. Plain sentences only, no lists or headings."
 )
+PUT_RETRIES = 2  # extra tries for the description PUT on a console 5xx / connection error
+PUT_RETRY_DELAY_S = 2.0
 _THINK = re.compile(r"<think>.*?(</think>|$)", re.IGNORECASE | re.DOTALL)
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 _MARKUP = re.compile(r"[*#`_]{1,3}")
@@ -91,11 +95,13 @@ class Enricher:
         console: httpx.Client,
         ollama: httpx.Client,
         monotonic: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self.settings = settings
         self._console = console
         self._ollama = ollama
         self._now = monotonic
+        self._sleep = sleep
         self._hdr = {"X-Service-Key": settings.key}
         self._not_before: dict[str, float] = {}  # incident -> retry time after a failure
         self._model_warned = False
@@ -118,11 +124,10 @@ class Enricher:
             log.warning("console refused the pending list: HTTP %s", r.status_code)
             return None
         now = self._now()
-        candidates = [
-            str(row["incident_id"])
-            for row in cast("list[dict[str, Any]]", r.json())
-            if self._not_before.get(str(row["incident_id"]), 0.0) <= now
-        ]
+        pending = [str(row["incident_id"]) for row in cast("list[dict[str, Any]]", r.json())]
+        # Forget back-offs of incidents that are no longer pending (described, aged out, ...).
+        self._not_before = {k: v for k, v in self._not_before.items() if k in pending}
+        candidates = [iid for iid in pending if self._not_before.get(iid, 0.0) <= now]
         if not candidates or not self._model_ready():
             return None
         iid = candidates[0]
@@ -136,8 +141,10 @@ class Enricher:
         except httpx.TimeoutException:
             log.warning("incident %s: model timed out (attempt %d of 3)", iid, attempt)
             self._not_before[iid] = self._now() + self.settings.retry_backoff_s
-        except (httpx.HTTPError, ValueError, KeyError) as exc:
-            log.warning("incident %s: attempt %d of 3 failed: %s", iid, attempt, exc)
+        except Exception as exc:  # any failure (incl. odd response shapes) backs off
+            log.warning(
+                "incident %s: attempt %d of 3 failed: %s: %s", iid, attempt, type(exc).__name__, exc
+            )
             self._not_before[iid] = self._now() + self.settings.retry_backoff_s
         else:
             self._not_before.pop(iid, None)
@@ -181,16 +188,33 @@ class Enricher:
         took = time.monotonic() - started
         if not text:
             raise ValueError("empty description")
-        put = self._console.put(
-            f"/api/v1/incidents/{iid}/description",
-            json={"text": text, "model": self.settings.model},
-            headers=self._hdr,
-        )
+        put = self._put_description(iid, text)
         if put.status_code == 409:
             log.info("incident %s already described", iid)
             return
         put.raise_for_status()
         log.info("incident %s described in %.1f s (attempt %d)", iid, took, attempt)
+
+    def _put_description(self, iid: str, text: str) -> httpx.Response:
+        """The description is the expensive part: retry the PUT (up to PUT_RETRIES more times,
+        short back-off) on a console 5xx or connection error instead of throwing it away."""
+        for retry in range(PUT_RETRIES + 1):
+            last = retry == PUT_RETRIES
+            try:
+                put = self._console.put(
+                    f"/api/v1/incidents/{iid}/description",
+                    json={"text": text, "model": self.settings.model},
+                    headers=self._hdr,
+                )
+            except httpx.TransportError:
+                if last:
+                    raise
+            else:
+                if put.status_code < 500 or last:
+                    return put
+            log.info("incident %s: console unavailable, retrying the description", iid)
+            self._sleep(PUT_RETRY_DELAY_S * (retry + 1))
+        raise AssertionError("unreachable")
 
     # --- loop ---------------------------------------------------------------------------
     def run_forever(self, stop: threading.Event) -> None:

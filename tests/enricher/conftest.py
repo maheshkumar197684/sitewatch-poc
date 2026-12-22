@@ -18,7 +18,7 @@ from tests.conftest import FakeClock, valid_incident_kwargs
 
 _FAST = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
 SITE_KEY = "warehouse-a.enricher-test-site-key"
-ENRICHER_KEY = "enricher-test-service-key-0123456789"
+ENRICHER_KEY = "enricher-test-service-key-" + "x" * 17  # 43 chars, as generated
 MODEL = "qwen3-vl:2b-instruct"
 JPEG = b"\xff\xd8\xff\xe0" + b"snapshot-bytes" * 8
 

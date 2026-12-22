@@ -73,17 +73,31 @@ Example output (person at the yard fence):
 - **Service key, not the operator login.** The console accepts `X-Service-Key` (argon2 hash
   in `SITEWATCH_ENRICHER_KEY_HASH`) on four routes only: `GET /api/v1/enricher/pending`
   (incident id, verdict, start time, attempts), `POST /api/v1/enricher/incidents/{id}/attempt`,
-  `GET /api/v1/enricher/incidents/{id}/snapshot` (REVIEW/ALERT only) and
+  `GET /api/v1/enricher/incidents/{id}/snapshot` (only while the incident still waits for a
+  description) and
   `PUT /api/v1/incidents/{id}/description` (once per incident: a second one is 409). Operator
   routes refuse the service key; these routes refuse an operator session. Each description is
-  audited as `ai description added` (actor `service:enricher`, model name).
+  audited as `ai description added` (actor `service:enricher`, model name). A key that is not
+  43 characters long (the generated length) is refused before any argon2 work.
+- **Order and age (R44)**: ALERTs before REVIEWs, then newest first, and only incidents the
+  console received in the last `ENRICH_MAX_AGE_H` hours (default 6). At ~95 s per image (~38 an
+  hour) a backlog of old REVIEWs would otherwise starve a fresh demo ALERT. Age and recency use
+  the console's receive time, because `started_at` can be on a site's demo clock.
 - **At most 3 attempts per incident**, counted in the console database, so restarting the
   enricher does not reset them. A failed incident waits 60 s before its next attempt, and
-  other incidents go first meanwhile. Timeouts (`OLLAMA_TIMEOUT_S`, default 120) are logged
-  and the loop carries on.
+  other incidents go first meanwhile. Timeouts (`OLLAMA_TIMEOUT_S`: program default 120;
+  `.env.example` and compose use 180 for this laptop) are logged and the loop carries on. A
+  finished description is not thrown away on a console hiccup: the PUT is retried twice
+  (2 s, 4 s) on a 5xx or connection error. The enricher healthcheck allows
+  `OLLAMA_TIMEOUT_S + 180` seconds between loop cycles.
 - **Prompt**: people, vehicles, actions, open doors/gates, at most 3 sentences; do not guess
   identity, age, gender, ethnicity or other appearance-based traits, do not describe faces,
-  say when unsure. The enricher also cuts the reply to 3 sentences / 1000 characters and
-  strips control characters; the console strips them again.
+  say when unsure; ignore the detector's boxes, labels and numbers drawn on the snapshot. The
+  enricher also cuts the reply to 3 sentences / 1000 characters and strips control characters;
+  the console strips them again.
+- **The identity guard is prompt-only.** Nothing on the server checks the text for identity,
+  age, ethnicity or appearance claims; a model can ignore its instructions. That is why the text
+  is labelled "AI description — verify visually" and is never used for a verdict, a push or
+  any decision.
 - **Ollama is not published** to the host (compose network only) and runs as uid 1000 (a
   one-shot `ollama-init` container hands it the models volume; the image defaults to root).

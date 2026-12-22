@@ -171,6 +171,8 @@ services:
       NTFY_ATTACH_SNAPSHOT: ${NTFY_ATTACH_SNAPSHOT:-true}
       # argon2 hash of the enricher's X-Service-Key (profile enrich). Empty = service key off.
       SITEWATCH_ENRICHER_KEY_HASH: ${SITEWATCH_ENRICHER_KEY_HASH:-}
+      # The enricher only sees incidents received in the last N hours (ALERT first, newest first).
+      ENRICH_MAX_AGE_H: ${ENRICH_MAX_AGE_H:-6}
     volumes:
       # Must exist on the host first (`uv run sitewatch new-site-key <site>`), or Docker
       # creates a directory in its place.
@@ -336,7 +338,8 @@ services:
       ENRICHER_KEY: ${ENRICHER_KEY:-}
       OLLAMA_URL: http://ollama:11434
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3-vl:2b-instruct}
-      OLLAMA_TIMEOUT_S: ${OLLAMA_TIMEOUT_S:-120}
+      # 180 on the demo laptop (~95 s per image on CPU); the program's own default is 120.
+      OLLAMA_TIMEOUT_S: ${OLLAMA_TIMEOUT_S:-180}
       ENRICHER_HEARTBEAT_FILE: /tmp/enricher.alive
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     depends_on:
@@ -345,7 +348,9 @@ services:
       ollama:
         condition: service_healthy
     healthcheck:
-      # The loop touches the file every cycle; one cycle can wait OLLAMA_TIMEOUT_S on the model.
+      # The loop touches the file every cycle. One cycle can take OLLAMA_TIMEOUT_S on the model
+      # plus up to ~120 s of console calls (snapshot, description PUT with 2 retries), so the
+      # allowed age is derived from the timeout.
       test:
         - CMD
         - python
@@ -353,7 +358,8 @@ services:
         - |
           import os, sys, time
           p = "/tmp/enricher.alive"
-          sys.exit(0 if os.path.exists(p) and time.time() - os.path.getmtime(p) < 300 else 1)
+          limit = float(os.environ.get("OLLAMA_TIMEOUT_S") or 120) + 180
+          sys.exit(0 if os.path.exists(p) and time.time() - os.path.getmtime(p) < limit else 1)
       interval: 30s
       timeout: 5s
       retries: 3

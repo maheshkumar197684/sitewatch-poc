@@ -23,7 +23,7 @@ from tests.conftest import FakeClock
 SESSION_SECRET = "e2e-session-secret-0123456789-abcdefghijklmnop"
 OPERATOR_USER = "guard"
 OPERATOR_PASSWORD = "correct-horse-e2e"
-ENRICHER_KEY = "e2e-enricher-service-key-0123456789"
+ENRICHER_KEY = "e2e-enricher-service-key-" + "x" * 18  # 43 chars, as generated
 # Mirrors config/console/sites.example.yaml. care-d has no key, so it never sends heartbeats.
 SITES = [
     ("warehouse-a", "Warehouse A", "warehouse", "America/Chicago"),

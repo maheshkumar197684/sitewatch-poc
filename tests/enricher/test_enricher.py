@@ -1,5 +1,6 @@
 import base64
 import logging
+from typing import Any
 
 import httpx
 import pytest
@@ -18,7 +19,13 @@ def make(
     settings: EnricherSettings, console: FakeConsole, ollama: FakeOllama, now: list[float] | None
 ) -> Enricher:
     clock = (lambda: now[0]) if now is not None else (lambda: 0.0)
-    return Enricher(settings, console=console.client, ollama=ollama.client(), monotonic=clock)
+    return Enricher(
+        settings,
+        console=console.client,
+        ollama=ollama.client(),
+        monotonic=clock,
+        sleep=lambda _s: None,
+    )
 
 
 def drain(enricher: Enricher, limit: int = 20) -> list[str]:
@@ -36,19 +43,21 @@ def test_prompt_forbids_identity_guessing() -> None:
     assert "do not" in p and "identity" in p
     for word in ("age", "ethnicity", "face", "3 sentences", "door", "gate", "vehicle", "unsure"):
         assert word in p, word
+    assert "ignore boxes, labels and numbers" in p
 
 
-def test_enricher_describes_oldest_first_and_posts_to_console(
+def test_enricher_describes_alert_first_then_newest_and_posts_to_console(
     fake_console: FakeConsole, fake_ollama: FakeOllama, enricher_settings: EnricherSettings
 ) -> None:
-    fake_console.add("newer", "ALERT", minute=30)
-    fake_console.add("older", "REVIEW", minute=5)
+    fake_console.add("old-alert", "ALERT", minute=5)
+    fake_console.add("new-review", "REVIEW", minute=40)
+    fake_console.add("new-alert", "ALERT", minute=30)
     enricher = make(enricher_settings, fake_console, fake_ollama, None)
-    assert drain(enricher) == ["older", "newer"]
+    assert drain(enricher) == ["new-alert", "old-alert", "new-review"]
     first = fake_ollama.calls[0]
     assert first["model"] == MODEL and first["prompt"] == PROMPT and first["stream"] is False
-    assert base64.b64decode(first["images"][0]) == JPEG + b"older"
-    assert fake_console.description("older") == (
+    assert base64.b64decode(first["images"][0]) == JPEG + b"new-alert"
+    assert fake_console.description("new-alert") == (
         "One person walks along the fence. The gate is open. Nothing else moves."
     )
     audit = [e for e in fake_console.repo.list_audit() if e["action"] == "ai description added"]
@@ -109,8 +118,8 @@ def test_failed_incident_backs_off_and_does_not_block_others(
         return httpx.Response(200, json={"response": "A car is parked."})
 
     ollama = FakeOllama(respond)
-    fake_console.add("bad", "ALERT", minute=1)
-    fake_console.add("good", "ALERT", minute=2)
+    fake_console.add("bad", "ALERT", minute=2)  # newer: tried first
+    fake_console.add("good", "ALERT", minute=1)
     now = [0.0]
     settings = EnricherSettings(**{**enricher_settings.__dict__, "retry_backoff_s": 60.0})
     enricher = make(settings, fake_console, ollama, now)
@@ -180,3 +189,80 @@ def test_settings_from_env_defaults_and_repr_hides_key() -> None:
     assert "secret-value-123" not in repr(s)
     with pytest.raises(ValueError, match="ENRICHER_KEY"):
         EnricherSettings.from_env({})
+
+
+def test_description_put_is_retried_on_console_errors(
+    fake_console: FakeConsole, fake_ollama: FakeOllama, enricher_settings: EnricherSettings
+) -> None:
+    fake_console.add("inc-1")
+    real_put = fake_console.client.put
+    failures: list[str] = ["503", "connect"]
+    sleeps: list[float] = []
+
+    def flaky_put(url: str, **kw: Any) -> httpx.Response:
+        if failures:
+            kind = failures.pop(0)
+            if kind == "connect":
+                raise httpx.ConnectError("console restarting")
+            return httpx.Response(503)
+        return real_put(url, **kw)
+
+    fake_console.client.put = flaky_put  # type: ignore[method-assign]
+    enricher = Enricher(
+        enricher_settings,
+        console=fake_console.client,
+        ollama=fake_ollama.client(),
+        sleep=sleeps.append,
+    )
+    assert enricher.run_once() == "inc-1"
+    assert fake_console.description("inc-1") is not None
+    assert len(fake_ollama.calls) == 1 and len(sleeps) == 2
+
+
+def test_description_put_gives_up_after_two_retries(
+    fake_console: FakeConsole, fake_ollama: FakeOllama, enricher_settings: EnricherSettings
+) -> None:
+    fake_console.add("inc-1")
+    puts: list[str] = []
+
+    def down_put(url: str, **_kw: Any) -> httpx.Response:
+        puts.append(url)
+        return httpx.Response(502)
+
+    fake_console.client.put = down_put  # type: ignore[method-assign]
+    enricher = make(enricher_settings, fake_console, fake_ollama, None)
+    assert enricher.run_once() == "inc-1"  # failed attempt, backed off, no crash
+    assert len(puts) == 3
+    assert fake_console.description("inc-1") is None
+
+
+def test_unexpected_response_shape_backs_off(
+    fake_console: FakeConsole, enricher_settings: EnricherSettings
+) -> None:
+    ollama = FakeOllama(lambda _b: httpx.Response(200, json=["not", "an", "object"]))
+    fake_console.add("inc-1")
+    now = [0.0]
+    settings = EnricherSettings(**{**enricher_settings.__dict__, "retry_backoff_s": 60.0})
+    enricher = make(settings, fake_console, ollama, now)
+    assert enricher.run_once() == "inc-1"
+    assert enricher.run_once() is None  # backing off, not hammering
+    assert len(ollama.calls) == 1
+
+
+def test_backoffs_are_pruned_when_no_longer_pending(
+    fake_console: FakeConsole, enricher_settings: EnricherSettings
+) -> None:
+    ollama = FakeOllama(lambda _b: httpx.Response(500))
+    fake_console.add("inc-1")
+    settings = EnricherSettings(**{**enricher_settings.__dict__, "retry_backoff_s": 60.0})
+    enricher = make(settings, fake_console, ollama, [0.0])
+    assert enricher.run_once() == "inc-1"
+    assert "inc-1" in enricher._not_before  # pyright: ignore[reportPrivateUsage]
+    r = fake_console.client.put(
+        "/api/v1/incidents/inc-1/description",
+        json={"text": "Described elsewhere.", "model": "m"},
+        headers={"X-Service-Key": ENRICHER_KEY},
+    )
+    assert r.status_code == 200
+    assert enricher.run_once() is None
+    assert enricher._not_before == {}  # pyright: ignore[reportPrivateUsage]

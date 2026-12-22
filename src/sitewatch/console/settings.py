@@ -193,6 +193,8 @@ class ConsoleSettings:
     notify: NotifySettings = field(default_factory=NotifySettings)
     # argon2 hash of the optional enricher's X-Service-Key (Task 14). Empty = no service key.
     enricher_key_hash: str = ""
+    # The enricher only sees incidents received within this many hours (R44).
+    enrich_max_age_h: float = 6.0
 
     @classmethod
     def from_env(cls) -> "ConsoleSettings":
@@ -205,6 +207,7 @@ class ConsoleSettings:
             operator_password_hash=env.get("SITEWATCH_OPERATOR_PASSWORD_HASH", ""),
             notify=NotifySettings.from_env(env),
             enricher_key_hash=env.get("SITEWATCH_ENRICHER_KEY_HASH", "").strip(),
+            enrich_max_age_h=float(env.get("ENRICH_MAX_AGE_H", "").strip() or 6),
         )
 
     @property

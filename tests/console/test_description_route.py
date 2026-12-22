@@ -1,6 +1,7 @@
 """Service-key routes for the optional AI enricher (Task 14)."""
 
 from dataclasses import replace
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -14,7 +15,7 @@ from sitewatch.console.settings import ConsoleSettings
 from tests.conftest import FakeClock
 from tests.console.test_operator_api import JPEG, Ingest, login
 
-ENRICHER_KEY = "enricher-test-key-0123456789"
+ENRICHER_KEY = "enricher-route-test-key-" + "x" * 19  # 43 chars, as generated
 
 
 @pytest.fixture(scope="session")
@@ -131,25 +132,74 @@ def test_no_hash_configured_refuses_every_key(settings: ConsoleSettings, clock: 
     assert c.get("/api/v1/enricher/pending", headers={"X-Service-Key": "x"}).status_code == 401
 
 
-def test_pending_lists_only_eligible_oldest_first(
-    client: TestClient, ingest: Ingest, svc: dict[str, str], clock: FakeClock
+def _at(h: int, m: int = 0) -> datetime:
+    return datetime(2026, 12, 21, h, m, tzinfo=UTC)
+
+
+def test_pending_lists_only_eligible_alert_first_then_newest(
+    client: TestClient, ingest: Ingest, svc: dict[str, str]
 ) -> None:
-    seed(ingest, "new-alert", verdict="ALERT", seq=1)
-    seed(ingest, "old-review", verdict="REVIEW", seq=2, camera="back")
-    seed(ingest, "dismissed", verdict="DISMISSED", seq=3, camera="gate")
-    seed(ingest, "no-snap", verdict="ALERT", snapshot=False, seq=4, camera="yard")
-    seed(ingest, "described", verdict="ALERT", seq=5, camera="dock")
+    seed(ingest, "old-alert", verdict="ALERT", seq=1, started_at=_at(22, 10))
+    seed(ingest, "new-alert", verdict="ALERT", seq=2, camera="c2", started_at=_at(22, 50))
+    seed(ingest, "newest-review", verdict="REVIEW", seq=3, camera="back", started_at=_at(22, 55))
+    seed(ingest, "old-review", verdict="REVIEW", seq=4, camera="b2", started_at=_at(22, 0))
+    seed(ingest, "dismissed", verdict="DISMISSED", seq=5, camera="gate")
+    seed(ingest, "no-snap", verdict="ALERT", snapshot=False, seq=6, camera="yard")
+    seed(ingest, "described", verdict="ALERT", seq=7, camera="dock")
     assert put_desc(client, "described", svc).status_code == 200
-    # make old-review the oldest
-    client.app.state.repo._conn.execute(  # type: ignore[attr-defined]
-        "UPDATE incidents SET started_at='2026-12-21T22:00:00+00:00' WHERE incident_id=?",
-        ("old-review",),
-    )
     r = client.get("/api/v1/enricher/pending", headers=svc)
     assert r.status_code == 200
     rows = r.json()
-    assert [x["incident_id"] for x in rows] == ["old-review", "new-alert"]
+    # ALERT beats an older or newer REVIEW; a newer ALERT beats an older ALERT.
+    assert [x["incident_id"] for x in rows] == [
+        "new-alert",
+        "old-alert",
+        "newest-review",
+        "old-review",
+    ]
     assert set(rows[0]) == {"incident_id", "verdict", "started_at", "attempts"}
+
+
+def test_pending_newest_received_first_and_aged_out_excluded(
+    client: TestClient, ingest: Ingest, svc: dict[str, str], clock: FakeClock
+) -> None:
+    seed(ingest, "stale", verdict="ALERT", seq=1)
+    clock.advance(5 * 3600)
+    seed(ingest, "recent", verdict="ALERT", seq=2, camera="c2")
+    rows = client.get("/api/v1/enricher/pending", headers=svc).json()
+    assert [x["incident_id"] for x in rows] == ["recent", "stale"]
+    clock.advance(1.5 * 3600)  # "stale" was received 6.5 h ago: past ENRICH_MAX_AGE_H (6)
+    rows = client.get("/api/v1/enricher/pending", headers=svc).json()
+    assert [x["incident_id"] for x in rows] == ["recent"]
+
+
+def test_enrich_max_age_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ENRICH_MAX_AGE_H", "2.5")
+    assert ConsoleSettings.from_env().enrich_max_age_h == 2.5
+    monkeypatch.delenv("ENRICH_MAX_AGE_H")
+    assert ConsoleSettings.from_env().enrich_max_age_h == 6.0
+
+
+def test_wrong_length_key_refused_without_argon2(
+    app: FastAPI, client: TestClient, svc: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sitewatch.console.auth import SERVICE_KEY_LENGTH
+
+    auth = app.state.service_auth
+    calls: list[str] = []
+
+    class Spy:
+        def verify(self, _hash: str, key: str) -> None:
+            calls.append(key)
+
+    monkeypatch.setattr(auth, "_hasher", Spy())
+    for bad in ("x", "y" * (SERVICE_KEY_LENGTH + 1), "z" * 5000):
+        assert (
+            client.get("/api/v1/enricher/pending", headers={"X-Service-Key": bad}).status_code
+            == 401
+        )
+    assert calls == []
+    assert len(ENRICHER_KEY) == SERVICE_KEY_LENGTH
 
 
 def test_attempts_are_capped_and_pending_excludes_exhausted(
@@ -169,6 +219,11 @@ def test_enricher_snapshot(client: TestClient, ingest: Ingest, svc: dict[str, st
     seed(ingest, "inc-1")
     seed(ingest, "no-snap", snapshot=False, seq=2, camera="yard")
     seed(ingest, "dismissed", verdict="DISMISSED", seq=3, camera="gate")
+    seed(ingest, "described", seq=4, camera="dock")
+    assert put_desc(client, "described", svc).status_code == 200
+    assert (
+        client.get("/api/v1/enricher/incidents/described/snapshot", headers=svc).status_code == 404
+    )
     r = client.get("/api/v1/enricher/incidents/inc-1/snapshot", headers=svc)
     assert r.status_code == 200 and r.content == JPEG
     assert r.headers["content-type"] == "image/jpeg"

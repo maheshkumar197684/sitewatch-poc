@@ -691,15 +691,20 @@ class Repository:
         return Outcome.OK, previous
 
     # --- AI descriptions (Task 14) ------------------------------------------------
-    def enrichment_pending(self, limit: int, max_attempts: int) -> list[dict[str, Any]]:
-        """REVIEW/ALERT incidents with a snapshot, no description and attempts left; oldest
-        first."""
+    def enrichment_pending(
+        self, limit: int, max_attempts: int, received_since: datetime
+    ) -> list[dict[str, Any]]:
+        """REVIEW/ALERT incidents with a snapshot, no description and attempts left, received
+        since `received_since`. ALERT before REVIEW, then newest first (R44), so a backlog never
+        starves a fresh ALERT. Age and recency use received_at (the console's clock):
+        started_at can be on a site's demo clock, hours away from real time."""
         with self._lock:
             rows = self._conn.execute(
                 "SELECT incident_id, verdict, started_at, enrich_attempts FROM incidents "
-                f"WHERE {_ENRICHABLE} AND enrich_attempts < ? "
-                "ORDER BY started_at, incident_id LIMIT ?",
-                (max_attempts, limit),
+                f"WHERE {_ENRICHABLE} AND enrich_attempts < ? AND received_at >= ? "
+                "ORDER BY CASE verdict WHEN 'ALERT' THEN 0 ELSE 1 END, received_at DESC, "
+                "started_at DESC, incident_id LIMIT ?",
+                (max_attempts, _ts(received_since), limit),
             ).fetchall()
         return [
             {
@@ -710,6 +715,15 @@ class Repository:
             }
             for r in rows
         ]
+
+    def is_enrichable(self, incident_id: str) -> bool:
+        """The predicate claim_enrichment_attempt uses (attempt count aside): REVIEW/ALERT, a
+        snapshot, no description yet."""
+        with self._lock:
+            row = self._conn.execute(
+                f"SELECT 1 FROM incidents WHERE incident_id=? AND {_ENRICHABLE}", (incident_id,)
+            ).fetchone()
+        return row is not None
 
     def claim_enrichment_attempt(self, incident_id: str, max_attempts: int) -> tuple[Outcome, int]:
         """Count one enricher attempt. CONFLICT when the incident is no longer eligible or has

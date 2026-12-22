@@ -13,6 +13,9 @@ from fastapi import Header, HTTPException, Request
 log = logging.getLogger(__name__)
 _CACHE_MAX = 64
 SERVICE_ACTOR = "service:enricher"  # audit actor for writes made with the service key
+# `sitewatch new-enricher-key` makes secrets.token_urlsafe(32): always 43 characters. Any other
+# length is refused before argon2 (cheap pre-filter against hashing floods).
+SERVICE_KEY_LENGTH = 43
 
 
 class SiteAuthenticator:
@@ -59,8 +62,9 @@ def require_site(request: Request, x_site_key: str | None = Header(default=None)
 class ServiceAuthenticator:
     """The optional enricher's `X-Service-Key` (Task 14): one argon2 hash, no key id.
 
-    With no hash configured every key is refused, after the same argon2 work as a wrong key
-    (a dummy hash), so the answer and its timing say nothing about the configuration. A key
+    A key of the wrong length is refused at once (configured or not). With no hash configured
+    a well-formed key is refused after the same argon2 work as a wrong key (a dummy hash), so
+    the answer and its timing say nothing about the configuration. A key
     that verified once is cached by its SHA-256 (as for site keys) so polling stays cheap.
     """
 
@@ -73,8 +77,8 @@ class ServiceAuthenticator:
 
     def authenticate(self, key: str | None) -> bool:
         """Never logs the key."""
-        if not key or len(key) > 512:
-            return False
+        if not key or len(key) != SERVICE_KEY_LENGTH:
+            return False  # same answer whether or not a hash is configured
         digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
         with self._lock:
             verified = self._verified
