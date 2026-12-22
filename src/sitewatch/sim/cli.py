@@ -4,10 +4,13 @@
     sitewatch-sim synth --out <dir> [--seconds 60]
     sitewatch-sim zones-edit --profile demo-phone
     sitewatch-sim run [--loop] [--synth] [--clip NAME] --manifest ... --rtsp rtsp://mediamtx:8554
+    sitewatch-sim score --run results/run-<ts>.json --console http://localhost:8000
 
 Env defaults: SITEWATCH_CLIPS_DIR (else $SITEWATCH_DATA_DIR/clips), SITEWATCH_RESULTS_DIR
-(else $SITEWATCH_DATA_DIR/results), SIM_SKIP_CAMERAS (comma-separated cameras not
-published, e.g. care_exit while a phone is that camera), LOG_LEVEL.
+(else $SITEWATCH_DATA_DIR/results), SITEWATCH_OPERATOR_USER / SITEWATCH_OPERATOR_PASSWORD
+(for `score`; run with `uv run --env-file .env sitewatch-sim score ...`),
+SIM_SKIP_CAMERAS (comma-separated cameras not published, e.g. care_exit while a phone is
+that camera), LOG_LEVEL.
 """
 
 import argparse
@@ -19,13 +22,21 @@ import subprocess
 import sys
 import threading
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from sitewatch.logging_utils import setup_logging
 from sitewatch.sim.footage import FootageError, load_manifest
 from sitewatch.sim.prepare import SYNTH_SECONDS, prepare, synth
 from sitewatch.sim.run import SimError, parse_skip, plan, run_loop, run_once, write_run_file
+from sitewatch.sim.score import (
+    ScoreError,
+    fetch_console,
+    labels_for_run,
+    load_run,
+    score,
+    write_report,
+)
 
 log = logging.getLogger(__name__)
 
@@ -91,6 +102,19 @@ def build_parser(env: Mapping[str, str]) -> argparse.ArgumentParser:
     )
     r.add_argument("--health-file", type=Path, help="touched while every publisher is running")
 
+    c = sub.add_parser("score", help="score a run file against the labels, using the console")
+    c.add_argument("--run", type=Path, required=True, help="results/run-<ts>.json from `run`")
+    c.add_argument("--console", required=True, help="console base URL, e.g. http://localhost:8000")
+    c.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
+    c.add_argument(
+        "--until",
+        type=datetime.fromisoformat,
+        help="end of the scoring window, ISO-8601 with offset (default: now)",
+    )
+    c.add_argument(
+        "--results-dir", type=Path, default=_data_subdir(env, "SITEWATCH_RESULTS_DIR", "results")
+    )
+
     z = sub.add_parser("zones-edit", help="copy a Frigate profile to a writable file for the UI")
     z.add_argument("--profile", default="demo-phone")
     z.add_argument("--config-dir", type=Path, default=DEFAULT_FRIGATE_CONFIG_DIR)
@@ -136,6 +160,29 @@ def _run(args: argparse.Namespace) -> int:
     return 0
 
 
+def _score(args: argparse.Namespace, env: Mapping[str, str]) -> int:
+    user, password = env.get("SITEWATCH_OPERATOR_USER"), env.get("SITEWATCH_OPERATOR_PASSWORD")
+    if not user or not password:
+        log.error(
+            "SITEWATCH_OPERATOR_USER / SITEWATCH_OPERATOR_PASSWORD are not set; run with "
+            "`uv run --env-file .env sitewatch-sim score ...`"
+        )
+        return 2
+    run = load_run(args.run)
+    labels = labels_for_run(run, args.manifest)
+    now = args.until if args.until is not None else datetime.now(UTC)
+    if now.tzinfo is None:
+        raise ValueError("--until must include a UTC offset, e.g. 2026-12-22T06:00:00Z")
+    since = min(e.wall_start for e in run) - timedelta(seconds=5)
+    incidents, noise = fetch_console(args.console, user, password, since, now)
+    report = score(run, labels, incidents, noise, now=now)
+    json_path, md_path = write_report(report, args.results_dir)
+    print(report.sample_statement)
+    print(json_path)
+    print(md_path)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     env = os.environ
     setup_logging(env.get("LOG_LEVEL", "INFO"))
@@ -158,8 +205,17 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
             print(zones_edit(args.profile, args.config_dir, args.data_dir, force=args.force))
             return 0
+        if args.command == "score":
+            return _score(args, env)
         return _run(args)
-    except (FootageError, SimError, FileNotFoundError, FileExistsError, ValueError) as exc:
+    except (
+        FootageError,
+        SimError,
+        ScoreError,
+        FileNotFoundError,
+        FileExistsError,
+        ValueError,
+    ) as exc:
         log.error("%s", exc)
         return 2
     except subprocess.CalledProcessError as exc:

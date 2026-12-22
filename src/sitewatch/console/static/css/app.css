@@ -1612,3 +1612,33 @@ legend {
     overflow-x: auto;
   }
 }
+
+/* results report */
+.results-funnel {
+  grid-template-columns: repeat(4, 1fr);
+}
+.result-chip {
+  display: inline-block;
+  padding: 0.1rem 0.55rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.82rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  border: 1px solid var(--line-2);
+}
+.result-pass {
+  color: var(--ok);
+  border-color: rgba(60, 207, 142, 0.5);
+  background: var(--ok-bg);
+}
+.result-fail {
+  color: #ffd0cc;
+  border-color: var(--alert-line);
+  background: var(--alert-bg);
+}
+.result-insufficient_sample {
+  color: #ffe2b0;
+  border-color: var(--review-line);
+  background: var(--review-bg);
+}

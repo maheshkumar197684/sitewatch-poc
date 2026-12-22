@@ -139,6 +139,7 @@ def list_incidents(
     site_id: str | None = None,
     since: datetime | None = None,
     limit: Limit = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[dict[str, Any]]:
     if status is not None and status not in _STATUSES:
         raise HTTPException(status_code=422, detail="unknown status")
@@ -149,6 +150,7 @@ def list_incidents(
         site_id=site_id,
         since=_aware(since),
         limit=limit,
+        offset=offset,
     )
     return _incidents_json(repo, rows)
 

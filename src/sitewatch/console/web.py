@@ -20,6 +20,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from sitewatch.console.db import NoiseMetrics, Repository, StoredIncident
 from sitewatch.console.operator_api import FALSE_ALARM_REASONS, NOISE_DEFAULT_WINDOW
+from sitewatch.console.results import load_latest_report
 from sitewatch.console.session import COOKIE_NAME, SessionManager
 from sitewatch.contracts import Verdict
 
@@ -285,7 +286,22 @@ def results_page(request: Request) -> Response:
     user = _operator(request)
     if user is None:
         return _redirect("/login")
-    return _render("results.html", **_base(request, user, "results"))
+    state = load_latest_report(request.app.state.settings.data_dir / "results")
+    return _render(
+        "results.html",
+        **_base(request, user, "results"),
+        state=state,
+        pct=_pct,
+        secs=_secs,
+    )
+
+
+def _pct(value: float | None) -> str:
+    return "n/a" if value is None else f"{value * 100:.1f}%"
+
+
+def _secs(value: float | None) -> str:
+    return "n/a" if value is None else f"{value:.1f} s"
 
 
 @dataclass(frozen=True)

@@ -598,6 +598,7 @@ class Repository:
         site_id: str | None = None,
         since: datetime | None = None,
         limit: int = 100,
+        offset: int = 0,
     ) -> list[StoredIncident]:
         """Queue order: higher verdict rank first, then newest updated_at first."""
         sql = "SELECT * FROM incidents WHERE 1=1"
@@ -616,9 +617,9 @@ class Repository:
             params.append(_ts(since))
         sql += (
             " ORDER BY CASE verdict WHEN 'ALERT' THEN 2 WHEN 'REVIEW' THEN 1 ELSE 0 END DESC,"
-            " updated_at DESC, incident_id LIMIT ?"
+            " updated_at DESC, incident_id LIMIT ? OFFSET ?"
         )
-        params.append(limit)
+        params += [limit, offset]
         with self._lock:
             rows = self._conn.execute(sql, params).fetchall()
         return [_row_to_incident(r) for r in rows]

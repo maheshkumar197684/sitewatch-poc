@@ -263,6 +263,16 @@ def test_queue_filters(authed: TestClient, seeded: None) -> None:
     assert "dis-1" not in ids("?status=open")
 
 
+def test_queue_offset_pages_without_gaps(authed: TestClient, seeded: None) -> None:
+    pages = [
+        [i["incident_id"] for i in authed.get(f"/api/v1/incidents?limit=2&offset={o}").json()]
+        for o in (0, 2, 4)
+    ]
+    assert [len(p) for p in pages] == [2, 2, 0]
+    assert sorted(pages[0] + pages[1]) == ["alert-new", "alert-old", "dis-1", "rev-1"]
+    assert authed.get("/api/v1/incidents?offset=-1").status_code == 422
+
+
 @pytest.mark.parametrize(
     "q", ["verdict=BOGUS", "verdict=ALERT,NOPE", "status=weird", "limit=0", "limit=501"]
 )

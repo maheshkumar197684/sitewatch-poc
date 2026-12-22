@@ -10,11 +10,88 @@
     </div>
   </div>
 
+  {% if state.error %}
+  <section class="card empty-card" data-testid="results-error" role="alert">
+    <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="17" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M24 14v13M24 33v2" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>
+    <h2>Scoring report unreadable</h2>
+    <p class="muted">{{ state.error }} Run <code>sitewatch-sim score</code> again to write a fresh one.</p>
+  </section>
+  {% elif state.report is none %}
   <section class="card empty-card" data-testid="results-empty">
     <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="9" y="6" width="30" height="36" rx="3" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M16 16h16M16 23h16M16 30h9" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>
     <h2>No scoring report yet</h2>
     <p class="muted">Play the recorded scenario, then score the run. Staged events caught (with detection time), events missed, false alerts and detection latency will appear here.</p>
   </section>
+  {% else %}
+  {% set r = state.report %}
+  <p class="definition" data-testid="results-sample">{{ r.sample_statement }} Scored {{ r.generated_at.strftime("%Y-%m-%d %H:%M:%S") }} UTC.</p>
+
+  <section class="funnel results-funnel" aria-label="Headline numbers">
+    <div class="stat stat-reduction">
+      <span class="stat-label">Fewer to check</span>
+      <span class="stat-value" data-testid="results-reduction">{{ pct(r.to_check_reduction) }}</span>
+      <span class="stat-note">fewer items to check than raw motion triggers ({{ r.alerts + r.reviews }} alerts and reviews vs {{ r.motion_triggers }} triggers)</span>
+    </div>
+    <div class="stat stat-motion">
+      <span class="stat-label">Events caught</span>
+      <span class="stat-value" data-testid="results-caught">{{ r.caught }} / {{ r.real_events }}</span>
+      <span class="stat-note">staged real events, expected verdict or higher</span>
+    </div>
+    <div class="stat stat-alert">
+      <span class="stat-label">False alerts</span>
+      <span class="stat-value" data-testid="results-false-alerts">{{ r.false_alerts }}</span>
+      <span class="stat-note">{{ pct(r.false_alert_rate) }} of {{ r.alerts }} alerts</span>
+    </div>
+    <div class="stat stat-motion">
+      <span class="stat-label">Alert latency</span>
+      <span class="stat-value" data-testid="results-latency">{{ secs(r.latency_p50_s) }}</span>
+      <span class="stat-note">median; worst {{ secs(r.latency_max_s) }}</span>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="scorecard-title">
+    <h2 id="scorecard-title">Scorecard</h2>
+    <table class="table">
+      <thead><tr><th scope="col">Metric</th><th scope="col">Target</th><th scope="col">Measured</th><th scope="col">Result</th></tr></thead>
+      <tbody>
+        {% for key, t in r.targets.items() %}
+        <tr data-testid="target-{{ key }}">
+          <th scope="row">{{ t.label }}</th>
+          <td>{{ t.target }}</td>
+          <td>{{ t.value }}</td>
+          <td><span class="result-chip result-{{ t.status | replace('/', '') }}">{% if t.status == "pass" %}Pass{% elif t.status == "fail" %}Fail{% elif t.status == "insufficient_sample" %}Insufficient sample{% else %}n/a{% endif %}</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p class="muted table-caption">Reduction to ALERTs only (the spec's metric): {{ pct(r.reduction) }}. Fewer items to check, counting ALERTs and REVIEW: {{ pct(r.to_check_reduction) }}.</p>
+  </section>
+
+  <section class="card" aria-labelledby="events-title">
+    <h2 id="events-title">Staged events</h2>
+    <table class="table">
+      <thead><tr><th scope="col">Event</th><th scope="col">Camera</th><th scope="col">Expected</th><th scope="col">Outcome</th><th scope="col">Incident</th><th scope="col">Latency</th></tr></thead>
+      <tbody>
+        {% for e in r.per_event %}
+        <tr data-testid="result-event">
+          <th scope="row">{{ e.event_id }}<span class="muted"> · {{ e.description }}</span></th>
+          <td>{{ e.camera }}</td>
+          <td>{{ e.expected }}</td>
+          <td>{% if e.caught %}<span class="result-chip result-pass">Caught</span>{% else %}<span class="result-chip result-fail">Missed</span>{% endif %}</td>
+          <td>{{ e.incident_id or "–" }}</td>
+          <td>{% if e.times_approximate %}times approximate{% else %}{{ secs(e.latency_s) }}{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if r.false_alert_ids %}
+    <p class="table-caption" data-testid="false-alert-ids">False alerts: {{ r.false_alert_ids | join(", ") }}</p>
+    {% endif %}
+    {% if r.clock_skew_incident_ids %}
+    <p class="table-caption" data-testid="skew-note"><span class="badge badge-skew">TIMES APPROXIMATE</span>Site clock skew on {{ r.clock_skew_incident_ids | join(", ") }}; excluded from latency, still counted as caught or missed.</p>
+    {% endif %}
+  </section>
+  {% endif %}
 
   <section class="card" aria-labelledby="targets-title">
     <h2 id="targets-title">What the report is measured against</h2>
