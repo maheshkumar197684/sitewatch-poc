@@ -112,7 +112,7 @@ def test_cli_success_with_audio_note(
     assert "reachable: yes" in out
     assert "h264" in out and "1280x720" in out and "29.97" in out
     assert "audio: yes" in out and "stripped" in out
-    assert "s3cr" not in out and "***:***@192.168.1.50" in out
+    assert "s3cr" not in out and "rtsp://***@192.168.1.50:8554/live" in out
 
 
 def test_cli_failure_exits_nonzero_with_hints(
@@ -148,3 +148,31 @@ def test_cli_rejects_non_rtsp_value(
 def test_cli_has_no_url_argument() -> None:
     with pytest.raises(SystemExit):
         cli.main(["check-rtsp", URL])
+
+
+SLASH_URL = "rtsp://us%40er:pa/ss%23w@192.168.1.50:8554/secrettoken/live?k=v"
+
+
+def test_display_url_hides_credentials_and_path_tail() -> None:
+    assert rtsp_check.display_url(SLASH_URL) == "rtsp://***@192.168.1.50:8554/secrettoken/..."
+    assert rtsp_check.display_url("rtsp://u:p@h:1/live") == "rtsp://***@h:1/live"
+    assert rtsp_check.display_url("rtsp://u:p@h") == "rtsp://***@h"
+
+
+@pytest.mark.parametrize(
+    "echo",
+    [
+        SLASH_URL + ": Server returned 401",
+        "bad password pa/ss#w here",
+        "bad password pa/ss%23w here",
+        "login us@er:pa/ss#w@192.168.1.50 failed",
+        "userinfo us%40er:pa/ss%23w seen",
+    ],
+)
+def test_run_check_scrubs_every_form_of_the_secret(echo: str) -> None:
+    result = rtsp_check.run_check(SLASH_URL, FakeRunner(stderr=echo, code=1))
+    for leaked in ("pa/ss", "ss#w", "ss%23w", "us@er", "us%40er"):
+        assert leaked not in result.error, (leaked, result.error)
+    text = rtsp_check.format_result(SLASH_URL, result)
+    for leaked in ("pa/ss", "ss#w", "ss%23w", "us@er", "us%40er", "k=v"):
+        assert leaked not in text, (leaked, text)

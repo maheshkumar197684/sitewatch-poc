@@ -3,12 +3,14 @@
 import logging
 import re
 
-# Greedy up to the LAST "@" before the first "/": a password may itself contain "@".
-_URL_CREDENTIALS = re.compile(r"((?:rtsp|https?)://)[^/\s:@]+:[^/\s]+@", re.IGNORECASE)
+# Any scheme://...@ token: everything between "://" and the LAST "@" before whitespace is
+# credentials, whatever characters ("/", "#", "?", "@", ":") the password holds. Over-redacting
+# a later "@" in the same token is accepted (fail-safe).
+_URL_CREDENTIALS = re.compile(r"([a-z][a-z0-9+.-]*://)\S*@", re.IGNORECASE)
 
 
 def redact_url(text: str) -> str:
-    return _URL_CREDENTIALS.sub(r"\1***:***@", text)
+    return _URL_CREDENTIALS.sub(r"\1***@", text)
 
 
 class _RedactingFormatter(logging.Formatter):

@@ -94,7 +94,12 @@ def build_parser(env: Mapping[str, str]) -> argparse.ArgumentParser:
     z = sub.add_parser("zones-edit", help="copy a Frigate profile to a writable file for the UI")
     z.add_argument("--profile", default="demo-phone")
     z.add_argument("--config-dir", type=Path, default=DEFAULT_FRIGATE_CONFIG_DIR)
-    z.add_argument("--data-dir", type=Path, default=Path(env.get("SITEWATCH_DATA_DIR") or "data"))
+    z.add_argument(
+        "--data-dir",
+        type=Path,
+        default=Path(env["SITEWATCH_DATA_DIR"]) if env.get("SITEWATCH_DATA_DIR") else None,
+        help="default $SITEWATCH_DATA_DIR (required: the compose override mounts it)",
+    )
     z.add_argument("--force", action="store_true", help="overwrite an existing edit copy")
     return parser
 
@@ -145,6 +150,12 @@ def main(argv: list[str] | None = None) -> int:
                 print(out)
             return 0
         if args.command == "zones-edit":
+            if args.data_dir is None:
+                log.error(
+                    "SITEWATCH_DATA_DIR is not set and --data-dir not given; run with "
+                    "`uv run --env-file .env sitewatch-sim zones-edit ...`"
+                )
+                return 2
             print(zones_edit(args.profile, args.config_dir, args.data_dir, force=args.force))
             return 0
         return _run(args)

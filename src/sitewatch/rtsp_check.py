@@ -9,6 +9,7 @@ import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Final, cast
+from urllib.parse import unquote
 
 from sitewatch.logging_utils import redact_url
 
@@ -41,7 +42,43 @@ class CheckResult:
 
 
 def default_runner(args: list[str], **kwargs: Any) -> "subprocess.CompletedProcess[str]":
-    return subprocess.run(args, capture_output=True, text=True, check=False, **kwargs)
+    return subprocess.run(
+        args, capture_output=True, text=True, errors="replace", check=False, **kwargs
+    )
+
+
+def _secrets(url: str) -> list[str]:
+    """Literal strings to scrub from any output: the URL, its userinfo and password."""
+    rest = url.split("://", 1)[-1]
+    userinfo = rest.rpartition("@")[0] if "@" in rest else ""
+    found = {url}
+    if userinfo:
+        found.update({userinfo, unquote(userinfo)})
+        for part in (userinfo.partition(":")[2],):
+            found.update({part, unquote(part)})
+    return sorted((x for x in found if x), key=len, reverse=True)
+
+
+def scrub(text: str, url: str) -> str:
+    """Remove the known secrets, then any remaining URL credentials, from `text`."""
+    for secret in _secrets(url):
+        text = text.replace(secret, "***")
+    return redact_url(text)
+
+
+def display_url(url: str) -> str:
+    """rtsp://***@host:port/<first path segment>/... (later path tokens can be secrets)."""
+    scheme, sep, rest = url.partition("://")
+    if not sep:
+        return "***"
+    hostpath = rest.rpartition("@")[2]
+    host, slash, path = hostpath.partition("/")
+    shown = f"{scheme}://***@{host}"
+    if not slash:
+        return shown
+    first, more = path.split("/", 1)[0], "/" in path
+    first = first.split("?", 1)[0].split("#", 1)[0]
+    return f"{shown}/{first}" + ("/..." if more or first != path else "")
 
 
 def _rate(value: str | None) -> float:
@@ -91,7 +128,7 @@ def run_check(url: str, runner: Runner | None = None) -> CheckResult:
     except FileNotFoundError:
         return CheckResult(False, error="ffprobe not found on PATH (install ffmpeg)")
     if proc.returncode != 0:
-        detail = redact_url(proc.stderr or "").strip()[-600:]
+        detail = scrub(proc.stderr or "", url).strip()[-600:]
         return CheckResult(False, error=detail or f"ffprobe exited with {proc.returncode}")
     try:
         return CheckResult(True, info=parse_probe(proc.stdout))
@@ -100,7 +137,7 @@ def run_check(url: str, runner: Runner | None = None) -> CheckResult:
 
 
 def format_result(url: str, result: CheckResult) -> str:
-    lines = [f"url: {redact_url(url)}"]
+    lines = [f"url: {display_url(url)}"]
     if result.ok and result.info is not None:
         i = result.info
         lines += [
@@ -115,7 +152,7 @@ def format_result(url: str, result: CheckResult) -> str:
             lines.append("note: above 720p; lower the app's resolution if the CPU is high")
         return "\n".join(lines)
     lines.append("reachable: no")
-    lines.append(f"error: {result.error}")
+    lines.append(f"error: {scrub(result.error, url)}")
     lines.append("check:")
     lines += [f"  - {h}" for h in HINTS]
     return "\n".join(lines)

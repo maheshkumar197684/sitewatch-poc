@@ -13,10 +13,14 @@ laptop needs nothing extra beyond the stack (Docker, `uv`, `ffprobe`).
 In the app:
 - Join the **same Wi-Fi** as the laptop (not a guest network that isolates clients).
 - Set a username and password.
+- Hold or mount the phone in landscape.
 - Set the resolution to **720p** if the app allows (lower CPU on the laptop).
 - Start streaming and note the URL: `rtsp://user:password@<phone-ip>:<port>/<path>`.
 
 ## 2. Put the URL in `.env`
+
+URL-encode special characters in the password (`@` as `%40`, `/` as `%2F`), and avoid `$`
+(Compose interpolates it). Easiest: use a plain alphanumeric password.
 
 Edit `.env` yourself. Never paste the URL into chat or a commit. It is a secret.
 
@@ -54,7 +58,8 @@ The Frigate config is mounted read-only, so the UI cannot save zones by default.
 editable copy:
 
 1. `docker compose --profile demo down`
-2. `uv run sitewatch-sim zones-edit --profile demo-phone` (copies the profile to
+2. `uv run --env-file .env sitewatch-sim zones-edit --profile demo-phone` (needs
+   `SITEWATCH_DATA_DIR` from `.env`; copies the profile to
    `$SITEWATCH_DATA_DIR/frigate-edit/config.yml`; add `--force` to overwrite an earlier copy).
 3. `docker compose -f docker-compose.yml -f docker-compose.zones.yml --profile demo up -d`
 4. In the Frigate UI (Settings, Masks / Zones) draw `exit_door` on the phone's view and save.

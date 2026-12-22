@@ -279,3 +279,9 @@ def test_zones_edit_refuses_to_overwrite_edits_without_force(tmp_path: Path) -> 
         cli.zones_edit("demo", src, data)
     cli.zones_edit("demo", src, data, force=True)
     assert target.read_text(encoding="utf-8") == "a: 1\n"
+
+
+def test_zones_edit_needs_data_dir(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    monkeypatch.delenv("SITEWATCH_DATA_DIR", raising=False)
+    assert cli.main(["zones-edit", "--profile", "demo"]) == 2
+    assert "SITEWATCH_DATA_DIR" in capsys.readouterr().err
