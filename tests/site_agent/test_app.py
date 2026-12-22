@@ -3,6 +3,8 @@
 import json
 import logging
 import shutil
+import threading
+from collections.abc import Callable
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
@@ -15,7 +17,7 @@ from sitewatch.contracts import Heartbeat, IncidentUpsert, MotionTriggerBatch, V
 from sitewatch.site_agent.agent import SiteAgent
 from sitewatch.site_agent.config import load_sites
 from sitewatch.site_agent.outbox import Outbox, OutboxItem
-from tests.conftest import FakeClock
+from tests.conftest import FakeClock, valid_incident_kwargs
 from tests.site_agent.conftest import NIGHT
 
 FIXTURES = Path("tests/fixtures/frigate")
@@ -153,6 +155,8 @@ def test_person_event_becomes_outboxed_incident_and_snapshot(
 ) -> None:
     agent.handle_message("frigate/events", fixture("event_update_person_zone.json"))
     agent.tick()
+    assert media.snapshot_calls == []  # tick only decides; the media worker fetches
+    assert agent.process_pending_media(NOW) == 1
     kinds = [i.kind for i in outbox.due(NOW)]
     assert "incident" in kinds and "snapshot" in kinds
     assert media.snapshot_calls == [EVENT_ID]
@@ -222,6 +226,8 @@ def test_clip_enqueued_on_alert_close(
     agent: SiteAgent, outbox: Outbox, clock: FakeClock, media: FakeMedia
 ) -> None:
     raise_to_alert_and_close(agent, clock)
+    assert media.clip_calls == []  # tick only decides; the media worker fetches
+    agent.process_pending_media(NOW)
     final = incidents(outbox)[-1]
     assert final.verdict is Verdict.ALERT and final.ended_at is not None
     assert media.clip_calls == [("con_yard", final.started_at, final.ended_at)]
@@ -229,44 +235,50 @@ def test_clip_enqueued_on_alert_close(
     assert clip.key == final.incident_id and clip.body == MP4
     assert clip.content_type == "video/mp4"
     assert media.snapshot_calls == [EVENT_ID]  # one snapshot even though verdict was raised
+    [snap] = items(outbox, "snapshot")
+    assert snap.id < clip.id  # the snapshot always arrives first
     clock.advance(1)
     agent.tick()
+    assert agent.process_pending_media(NOW + timedelta(seconds=10)) == 0
     assert len(media.clip_calls) == 1
 
 
 # --- media capture -------------------------------------------------------------------
 
 
+def at(seconds: float) -> datetime:
+    """A real-time instant for the media worker, `seconds` after NOW."""
+    return NOW + timedelta(seconds=seconds)
+
+
 def test_snapshot_retried_then_given_up(
     agent: SiteAgent,
     outbox: Outbox,
-    clock: FakeClock,
     media: FakeMedia,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     media.snapshot_result = None
     agent.handle_message("frigate/events", fixture("event_update_person_zone.json"))
-    for _ in range(5):
-        agent.tick()
-        clock.advance(1)
+    assert agent.process_pending_media(at(0)) == 1
+    assert agent.process_pending_media(at(1)) == 0  # retry not due yet (~2 s backoff)
+    assert agent.process_pending_media(at(2)) == 1
+    assert agent.process_pending_media(at(4)) == 1  # third and last attempt
+    assert agent.process_pending_media(at(60)) == 0
     assert media.snapshot_calls == [EVENT_ID] * 3
     assert items(outbox, "snapshot") == []
     assert any(
-        r.levelno == logging.WARNING and "snapshot" in r.getMessage() for r in caplog.records
+        r.levelno == logging.WARNING and "giving up on snapshot" in r.getMessage()
+        for r in caplog.records
     )
 
 
-def test_snapshot_retry_succeeds(
-    agent: SiteAgent, outbox: Outbox, clock: FakeClock, media: FakeMedia
-) -> None:
+def test_snapshot_retry_succeeds(agent: SiteAgent, outbox: Outbox, media: FakeMedia) -> None:
     media.snapshot_result = None
     agent.handle_message("frigate/events", fixture("event_update_person_zone.json"))
-    agent.tick()
+    agent.process_pending_media(at(0))
     media.snapshot_result = JPEG
-    clock.advance(1)
-    agent.tick()
-    clock.advance(1)
-    agent.tick()
+    agent.process_pending_media(at(2))
+    agent.process_pending_media(at(10))
     assert len(media.snapshot_calls) == 2
     assert len(items(outbox, "snapshot")) == 1
 
@@ -276,11 +288,139 @@ def test_clip_retried_then_given_up(
 ) -> None:
     media.clip_result = None
     raise_to_alert_and_close(agent, clock)
-    for _ in range(4):
-        clock.advance(1)
-        agent.tick()
+    for second in range(0, 20, 2):
+        agent.process_pending_media(at(second))
     assert len(media.clip_calls) == 3
     assert items(outbox, "clip") == []
+    assert len(items(outbox, "snapshot")) == 1
+
+
+def test_clip_waits_until_snapshot_resolved(
+    agent: SiteAgent, outbox: Outbox, clock: FakeClock, media: FakeMedia
+) -> None:
+    media.snapshot_result = None
+    raise_to_alert_and_close(agent, clock)
+    agent.process_pending_media(at(0))
+    assert media.clip_calls == []  # snapshot failed once: the clip waits for it
+    media.snapshot_result = JPEG
+    agent.process_pending_media(at(2))
+    [snap] = items(outbox, "snapshot")
+    [clip] = items(outbox, "clip")
+    assert snap.id < clip.id
+
+
+def test_snapshot_first_when_first_visible_upsert_is_also_closing(
+    agent: SiteAgent, outbox: Outbox, media: FakeMedia, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    closing = IncidentUpsert(
+        **valid_incident_kwargs(
+            incident_id="inc-closing",
+            site_id="construction-b",
+            camera="con_yard",
+            frigate_event_ids=["evt-9"],
+            started_at=NOW - timedelta(seconds=90),
+            updated_at=NOW,
+            ended_at=NOW - timedelta(seconds=61),
+        )
+    )
+    tracker = agent._sites["construction-b"].tracker  # pyright: ignore[reportPrivateUsage]
+    monkeypatch.setattr(tracker, "tick", lambda: [closing])
+    agent.tick()
+    agent.process_pending_media(at(0))
+    assert media.snapshot_calls == ["evt-9"]
+    [snap] = items(outbox, "snapshot")
+    [clip] = items(outbox, "clip")
+    assert snap.id < clip.id
+
+
+def test_snapshot_targets_the_object_that_raised_the_verdict(
+    agent: SiteAgent, media: FakeMedia, clock: FakeClock
+) -> None:
+    car = json.loads(fixture("event_update_person_zone.json"))
+    car["after"].update(id="1766299990.5-car001", label="car", current_zones=[])
+    agent.handle_message("frigate/events", json.dumps(car).encode())  # DISMISSED
+    clock.advance(5)
+    agent.handle_message("frigate/events", fixture("event_update_person_zone.json"))
+    [first, *_] = incidents(agent.outbox)
+    assert first.frigate_event_ids == ["1766299990.5-car001", EVENT_ID]
+    agent.process_pending_media(at(0))
+    assert media.snapshot_calls == [EVENT_ID]
+
+
+def test_full_media_queue_drops_job_with_warning(
+    sites_dir: Path,
+    templates_dir: Path,
+    outbox: Outbox,
+    media: FakeMedia,
+    clock: FakeClock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    sites = load_sites(sites_dir, templates_dir)
+    agent = SiteAgent(
+        sites,
+        dict.fromkeys(sites, clock),
+        outbox,
+        media,
+        sites_dir=sites_dir,
+        templates_dir=templates_dir,
+        media_queue_size=1,
+    )
+    agent.handle_message("frigate/events", fixture("event_update_person_zone.json"))
+    with caplog.at_level(logging.WARNING):
+        agent.handle_message("frigate/events", event_for_camera("wh_dock"))
+    assert any("media queue full" in r.getMessage() for r in caplog.records)
+    agent.process_pending_media(at(0))
+    assert len(media.snapshot_calls) == 1
+    assert len(incidents(outbox)) == 2  # incidents themselves are never dropped
+
+
+class BlockingMedia(FakeMedia):
+    """A Frigate that hangs until released, to prove the agent lock is not held."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.entered = threading.Event()
+        self.release = threading.Event()
+
+    def snapshot(self, event_id: str) -> bytes | None:
+        self.entered.set()
+        self.release.wait(10)
+        return super().snapshot(event_id)
+
+
+def test_slow_frigate_does_not_block_messages_or_ticks(
+    sites_dir: Path, templates_dir: Path, outbox: Outbox, clock: FakeClock
+) -> None:
+    media = BlockingMedia()
+    agent = make_agent(sites_dir, templates_dir, outbox, media, clock)
+    stop = threading.Event()
+    worker = threading.Thread(target=agent.run_media_worker, args=(stop,), daemon=True)
+    worker.start()
+
+    def within(seconds: float, fn: Callable[[], None]) -> bool:
+        """Run fn on another thread (like paho's network thread); True if it finished."""
+        t = threading.Thread(target=fn, daemon=True)
+        t.start()
+        t.join(seconds)
+        return not t.is_alive()
+
+    try:
+        first = fixture("event_update_person_zone.json")
+        assert within(2, lambda: agent.handle_message("frigate/events", first))
+        assert media.entered.wait(5), "media worker never picked up the snapshot job"
+        # The worker is now stuck inside a Frigate fetch: the agent must stay responsive.
+        other = event_for_camera("wh_dock")
+        assert within(2, lambda: agent.handle_message("frigate/events", other)), (
+            "handle_message blocked behind a Frigate fetch"
+        )
+        assert within(2, agent.tick), "tick blocked behind a Frigate fetch"
+        assert len(incidents(outbox)) == 2
+    finally:
+        media.release.set()
+        stop.set()
+        worker.join(5)
+    assert not worker.is_alive()
+    assert len(items(outbox, "snapshot")) >= 1
 
 
 def test_no_media_for_dismissed_incident(
@@ -293,6 +433,7 @@ def test_no_media_for_dismissed_incident(
     agent.handle_message("frigate/events", json.dumps(data).encode())
     clock.advance(61)
     agent.tick()
+    assert agent.process_pending_media(at(0)) == 0
     final = incidents(outbox)[-1]
     assert final.verdict is Verdict.DISMISSED and final.ended_at is not None
     assert media.snapshot_calls == [] and media.clip_calls == []
@@ -313,6 +454,7 @@ def test_clip_window_uses_frigate_real_time_under_demo_clock(
     real_end = real.now()
     real.advance(61)
     agent.tick()
+    agent.process_pending_media(real.now())
     final = incidents(outbox)[-1]
     assert final.demo_time and final.ended_at is not None
     [(camera, start, end)] = media.clip_calls
@@ -473,6 +615,7 @@ def test_tick_and_handle_message_survive_internal_errors(
     monkeypatch.setattr(media, "snapshot", boom)
     agent.handle_message("frigate/events", fixture("event_update_person_zone.json"))
     agent.tick()  # must not raise
+    assert agent.process_pending_media(NOW) == 1  # the failure counts as an attempt
     assert last_heartbeat(agent, "warehouse-a")  # other sites still got their heartbeat
 
     def broken(*_a: object, **_k: object) -> None:
@@ -481,6 +624,7 @@ def test_tick_and_handle_message_survive_internal_errors(
     monkeypatch.setattr(outbox, "enqueue", broken)
     agent.handle_message("frigate/events", fixture("event_update_person_zone.json"))
     agent.tick()
+    agent.process_pending_media(NOW + timedelta(seconds=10))  # must not raise either
 
 
 def test_reload_never_raises(

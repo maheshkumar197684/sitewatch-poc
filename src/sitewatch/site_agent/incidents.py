@@ -54,6 +54,7 @@ class _Incident:
     reasons: list[str] = field(default_factory=list[str])
     top_score: float = 0.0
     condition_met_at: datetime | None = None
+    trigger_event_id: str | None = None  # object that first raised the verdict above DISMISSED
     ended_at: datetime | None = None
     seq: int = 0
     # What was last emitted, to decide whether there is a change worth emitting.
@@ -90,11 +91,23 @@ class IncidentTracker:
         self._objects: dict[str, ObjectState] = {}
         self._owner: dict[str, _Incident] = {}  # event_id -> incident
         self._incidents: dict[str, _Incident] = {}  # open incidents, in creation order
+        # incidents closed by the latest tick(), kept until the next tick so a caller can
+        # still read their trigger_event_id after receiving the closing upsert
+        self._just_closed: dict[str, _Incident] = {}
 
     @property
     def objects(self) -> Mapping[str, ObjectState]:
         """Read-only view of the tracked objects (for inspection and tests)."""
         return MappingProxyType(self._objects)
+
+    def trigger_event_id(self, incident_id: str) -> str | None:
+        """Event id of the object whose evaluation first raised the incident to REVIEW/ALERT.
+
+        None while the incident is DISMISSED or unknown. Readable for open incidents and for
+        incidents closed by the most recent `tick()` (until the next `tick()`).
+        """
+        incident = self._incidents.get(incident_id) or self._just_closed.get(incident_id)
+        return incident.trigger_event_id if incident is not None else None
 
     def update_site(self, site: SiteConfig) -> None:
         """Hot reload: live objects are re-evaluated with the new rules on the next tick.
@@ -161,6 +174,7 @@ class IncidentTracker:
 
     def tick(self) -> list[IncidentUpsert]:
         now = self._now()
+        self._just_closed.clear()
         out: list[IncidentUpsert] = []
         for incident in list(self._incidents.values()):
             states = [self._objects[e] for e in incident.event_ids]
@@ -212,6 +226,8 @@ class IncidentTracker:
     def _apply(self, incident: _Incident, state: ObjectState, now: datetime) -> None:
         ev: Evaluation = evaluate(state, self._site, now)
         if ev.verdict.rank > incident.verdict.rank:
+            if incident.trigger_event_id is None:
+                incident.trigger_event_id = state.event_id
             if ev.verdict is Verdict.ALERT or incident.condition_met_at is None:
                 incident.condition_met_at = now  # first REVIEW sets it, first ALERT resets it
             incident.verdict = ev.verdict
@@ -270,6 +286,7 @@ class IncidentTracker:
 
     def _forget(self, incident: _Incident) -> None:
         del self._incidents[incident.incident_id]
+        self._just_closed[incident.incident_id] = incident
         for event_id in incident.event_ids:
             self._objects.pop(event_id, None)
             self._owner.pop(event_id, None)

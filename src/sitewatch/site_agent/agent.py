@@ -2,8 +2,12 @@
 
 Everything is driven by `handle_message` (MQTT thread), `tick` (every second) and
 `reload` (file watcher). All three take an internal lock, so they can be called from
-different threads. None of them ever raises: a bad message, a failing Frigate fetch or a
-broken config file is logged and the agent keeps running.
+different threads. None of them ever raises: a bad message or a broken config file is
+logged and the agent keeps running.
+
+Media: the agent only decides snapshot/clip jobs and hands them to a MediaWorker without
+blocking. The worker fetches from Frigate on its own thread (`run_media_worker`) with no
+agent lock held, so a slow Frigate never delays MQTT handling or incident emission.
 
 Time: incident, motion and heartbeat timestamps come from each site's clock (a DemoClock
 in demo mode). Frigate's recordings are in real time, so clip windows are shifted back by
@@ -16,13 +20,19 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Final, Literal, Protocol
+from typing import Final, Literal
 
 from sitewatch.clock import Clock, SystemClock
 from sitewatch.contracts import Heartbeat, IncidentUpsert, MotionTriggerBatch, Verdict
 from sitewatch.site_agent.config import ConfigError, SiteConfig, load_sites
 from sitewatch.site_agent.frigate_adapter import parse_camera_fps, parse_event_message, parse_motion
 from sitewatch.site_agent.incidents import IncidentTracker
+from sitewatch.site_agent.media_worker import (
+    DEFAULT_QUEUE_SIZE,
+    MediaJob,
+    MediaSource,
+    MediaWorker,
+)
 from sitewatch.site_agent.motion import MotionTriggerCounter
 from sitewatch.site_agent.outbox import Outbox
 
@@ -32,16 +42,7 @@ TOPICS: Final = ("frigate/events", "frigate/+/motion", "frigate/stats", "frigate
 HEARTBEAT_INTERVAL: Final = timedelta(seconds=30)
 MOTION_FLUSH_INTERVAL: Final = timedelta(seconds=10)
 STATS_MAX_AGE: Final = timedelta(seconds=90)
-MAX_MEDIA_ATTEMPTS: Final = 3
 _JSON: Final = "application/json"
-
-
-class MediaSource(Protocol):
-    """What the agent needs from Frigate's HTTP API (FrigateMedia satisfies it)."""
-
-    def snapshot(self, event_id: str) -> bytes | None: ...
-
-    def clip(self, camera: str, start: datetime, end: datetime) -> bytes | None: ...
 
 
 class DuplicateCameraError(ValueError):
@@ -60,20 +61,6 @@ def camera_map(sites: Mapping[str, SiteConfig]) -> dict[str, str]:
                 )
             result[camera.name] = site_id
     return result
-
-
-@dataclass
-class _Media:
-    """Per-incident media capture state; evicted once snapshot and clip are both resolved."""
-
-    site_id: str
-    camera: str
-    snapshot_event: str | None
-    snapshot_attempts: int = 0
-    snapshot_resolved: bool = False
-    clip_window: tuple[datetime, datetime] | None = None
-    clip_attempts: int = 0
-    clip_resolved: bool = False
 
 
 @dataclass
@@ -100,13 +87,14 @@ class SiteAgent:
         sites_dir: Path,
         templates_dir: Path,
         real_clock: Clock | None = None,
+        media_queue_size: int = DEFAULT_QUEUE_SIZE,
     ) -> None:
         missing = set(sites) - set(clocks)
         if missing:
             raise ValueError(f"no clock for sites: {sorted(missing)}")
         self._cameras = camera_map(sites)  # raises DuplicateCameraError
         self.outbox = outbox
-        self._media_source = media
+        self._media_worker = MediaWorker(media, outbox, media_queue_size)
         self._sites_dir = sites_dir
         self._templates_dir = templates_dir
         self._real_clock: Clock = real_clock if real_clock is not None else SystemClock()
@@ -120,7 +108,8 @@ class SiteAgent:
             )
             for site_id, site in sites.items()
         }
-        self._media: dict[str, _Media] = {}
+        # incident_id -> snapshot job decided; evicted once the clip job is decided
+        self._media_decided: set[str] = set()
         self._frigate_available = True
         self._fps: dict[str, float] = {}
         self._unknown_cameras: set[str] = set()
@@ -202,7 +191,6 @@ class SiteAgent:
             for site_id, site in self._sites.items():
                 steps: tuple[tuple[str, Callable[[_Site], None]], ...] = (
                     ("incident tick", self._tick_incidents),
-                    ("media capture", self._capture_media),
                     ("heartbeat", self._maybe_heartbeat),
                     ("motion flush", self._maybe_flush_motion),
                 )
@@ -228,71 +216,31 @@ class SiteAgent:
         )
 
     def _note_media(self, site: _Site, upsert: IncidentUpsert) -> None:
+        """Decide media jobs for an emitted upsert (never fetches; never blocks)."""
         if upsert.verdict is Verdict.DISMISSED:
             return
-        media = self._media.get(upsert.incident_id)
-        if media is None:
-            event = upsert.frigate_event_ids[0] if upsert.frigate_event_ids else None
-            media = _Media(
-                site.config.site_id,
-                upsert.camera,
-                snapshot_event=event,
-                snapshot_resolved=event is None,
+        site_id, incident_id = site.config.site_id, upsert.incident_id
+        if incident_id not in self._media_decided:
+            self._media_decided.add(incident_id)
+            event_id = site.tracker.trigger_event_id(incident_id) or (
+                upsert.frigate_event_ids[0] if upsert.frigate_event_ids else None
             )
-            self._media[upsert.incident_id] = media
-        if upsert.ended_at is not None and media.clip_window is None:
-            media.clip_window = (upsert.started_at, upsert.ended_at)
+            if event_id is not None:
+                self._media_worker.submit(MediaJob("snapshot", site_id, incident_id, event_id))
+        if upsert.ended_at is not None:
+            self._media_decided.discard(incident_id)  # nothing more to decide
+            start = self._frigate_time(site.clock, upsert.started_at)
+            end = self._frigate_time(site.clock, upsert.ended_at)
+            job = MediaJob("clip", site_id, incident_id, camera=upsert.camera, start=start, end=end)
+            self._media_worker.submit(job)
 
-    def _capture_media(self, site: _Site) -> None:
-        site_id = site.config.site_id
-        for incident_id, media in list(self._media.items()):
-            if media.site_id != site_id:
-                continue
-            if not media.snapshot_resolved and media.snapshot_event is not None:
-                self._try_snapshot(site_id, incident_id, media, media.snapshot_event)
-            if media.clip_window is not None and not media.clip_resolved:
-                self._try_clip(site, incident_id, media, media.clip_window)
-            if media.snapshot_resolved and media.clip_resolved:
-                del self._media[incident_id]
+    def process_pending_media(self, now_real: datetime) -> int:
+        """Fetch every due media job now (no agent lock held); returns attempts made."""
+        return self._media_worker.process_pending(now_real)
 
-    def _try_snapshot(self, site_id: str, incident_id: str, media: _Media, event: str) -> None:
-        data = self._fetch("snapshot", lambda: self._media_source.snapshot(event))
-        if data is not None:
-            self.outbox.enqueue("snapshot", incident_id, data, "image/jpeg", site_id=site_id)
-            media.snapshot_resolved = True
-            return
-        media.snapshot_attempts += 1
-        if media.snapshot_attempts >= MAX_MEDIA_ATTEMPTS:
-            log.warning(
-                "giving up on snapshot for incident %s after %d tries",
-                incident_id,
-                MAX_MEDIA_ATTEMPTS,
-            )
-            media.snapshot_resolved = True
-
-    def _try_clip(
-        self, site: _Site, incident_id: str, media: _Media, window: tuple[datetime, datetime]
-    ) -> None:
-        start, end = (self._frigate_time(site.clock, t) for t in window)
-        data = self._fetch("clip", lambda: self._media_source.clip(media.camera, start, end))
-        if data is not None:
-            self.outbox.enqueue("clip", incident_id, data, "video/mp4", site_id=site.config.site_id)
-            media.clip_resolved = True
-            return
-        media.clip_attempts += 1
-        if media.clip_attempts >= MAX_MEDIA_ATTEMPTS:
-            log.warning(
-                "giving up on clip for incident %s after %d tries", incident_id, MAX_MEDIA_ATTEMPTS
-            )
-            media.clip_resolved = True
-
-    @staticmethod
-    def _fetch(kind: Literal["snapshot", "clip"], get: Callable[[], bytes | None]) -> bytes | None:
-        try:
-            return get()
-        except Exception:
-            log.exception("unexpected error fetching %s from frigate", kind)
-            return None
+    def run_media_worker(self, stop: threading.Event) -> None:
+        """Media worker loop for its own daemon thread; returns once `stop` is set."""
+        self._media_worker.run(stop, self._real_clock)
 
     def _frigate_time(self, clock: Clock, t: datetime) -> datetime:
         """Map a site-clock time to Frigate's real time (they differ only in demo mode)."""

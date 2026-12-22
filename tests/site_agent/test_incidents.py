@@ -308,3 +308,37 @@ def test_separate_cameras_get_separate_incidents(clock: FakeClock):
     a = t.on_object(upd("e1"))
     b = t.on_object(upd("e2", camera="gate"))
     assert a[0].incident_id != b[0].incident_id and b[0].camera == "gate"
+
+
+# --- trigger event id (snapshot target) ----------------------------------------------------
+
+
+def test_trigger_event_id_is_the_object_that_first_raised_the_verdict(clock: FakeClock):
+    t = IncidentTracker(SITE, clock)
+    car = t.on_object(upd("car-1", label="car", zones=[]))
+    assert car[0].verdict is Verdict.DISMISSED
+    assert t.trigger_event_id(car[0].incident_id) is None
+    clock.advance(5)
+    person = t.on_object(upd("person-1", zones=["equipment_yard"]))
+    assert person[0].incident_id == car[0].incident_id
+    assert person[0].verdict is Verdict.REVIEW
+    assert person[0].frigate_event_ids == ["car-1", "person-1"]
+    assert t.trigger_event_id(person[0].incident_id) == "person-1"
+    clock.advance(6)
+    t.on_object(upd("person-2", zones=["equipment_yard"]))
+    t.tick()  # raised to ALERT: the trigger stays the first REVIEW/ALERT object
+    assert t.trigger_event_id(person[0].incident_id) == "person-1"
+
+
+def test_trigger_event_id_readable_right_after_closing_tick(clock: FakeClock):
+    t = IncidentTracker(SITE, clock)
+    [first] = t.on_object(upd("e1", zones=["equipment_yard"]))
+    t.on_object(end("e1"))
+    clock.advance(61)
+    closing = t.tick()
+    assert closing[-1].ended_at is not None
+    assert t.trigger_event_id(first.incident_id) == "e1"  # still readable after eviction
+    clock.advance(1)
+    t.tick()
+    assert t.trigger_event_id(first.incident_id) is None  # forgotten on the next tick
+    assert t.trigger_event_id("no-such-incident") is None

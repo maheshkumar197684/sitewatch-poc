@@ -202,6 +202,9 @@ def main() -> None:
     client.loop_start()
     _every(1.0, stop, "ticker", agent.tick)
     _every(1.0, stop, "forwarder", forwarder.run_once)
+    threading.Thread(
+        target=agent.run_media_worker, args=(stop,), name="media-worker", daemon=True
+    ).start()
     dirs = [Path(env.get("SITES_DIR") or "config/sites")]
     dirs.append(Path(env.get("TEMPLATES_DIR") or "config/rules/templates"))
     _watch_config(agent, dirs, stop)
