@@ -2,7 +2,17 @@
 
 import json
 
-from tests.stack.helpers import play_commands, port_violations, published_ports, service_running
+from sitewatch.site_agent.frigate_adapter import parse_event_message
+from tests.stack.helpers import (
+    frigate_event,
+    leaked_secret_names,
+    parse_env_file,
+    play_commands,
+    port_violations,
+    published_ports,
+    secret_values,
+    service_running,
+)
 
 CONSOLE = {
     "Service": "console",
@@ -76,3 +86,69 @@ def test_service_running() -> None:
     out = json.dumps([CONSOLE, ntfy("127.0.0.1")])
     assert service_running(out, "ntfy")
     assert not service_running(out, "console")  # no State: not known to be running
+
+
+def test_parse_env_file_handles_quotes_and_comments() -> None:
+    text = "\n".join(
+        [
+            "# comment",
+            "",
+            "A=plain",
+            "B='lit$eral \"x\"'",
+            'C="double"',
+            "D=value # trailing comment",
+            "export E=exported",
+            "F=",
+            "not a line",
+        ]
+    )
+    assert parse_env_file(text) == {
+        "A": "plain",
+        "B": 'lit$eral "x"',
+        "C": "double",
+        "D": "value",
+        "E": "exported",
+        "F": "",
+    }
+
+
+def test_secret_values_cover_plain_site_keys_and_rtsp_passwords() -> None:
+    env = {
+        "MQTT_PASSWORD": "mqtt-secret-123",
+        "SITEWATCH_SESSION_SECRET": "session-secret-456",
+        "NTFY_PUBLISHER_TOKEN": "",
+        "SITE_API_KEYS": json.dumps({"site-a": "key-aaa", "site-b": "key-bbb"}),
+        "FRIGATE_RTSP_CON_YARD": "rtsp://viewer:cam-pass-789@10.0.0.5:554/sub",
+        "FRIGATE_RTSP_WH_DOCK": "rtsp://10.0.0.6:554/sub",
+        "LOG_LEVEL": "INFO",
+    }
+    found = secret_values(env)
+    assert found == {
+        "MQTT_PASSWORD": "mqtt-secret-123",
+        "SITEWATCH_SESSION_SECRET": "session-secret-456",
+        "SITE_API_KEYS[site-a]": "key-aaa",
+        "SITE_API_KEYS[site-b]": "key-bbb",
+        "FRIGATE_RTSP_CON_YARD (password)": "cam-pass-789",
+        "FRIGATE_RTSP_CON_YARD (full URL)": env["FRIGATE_RTSP_CON_YARD"],
+    }
+    logs = "connected to rtsp://viewer:*@10.0.0.5 ... auth key-bbb rejected"
+    leaked = leaked_secret_names(logs, found)
+    assert leaked == ["SITE_API_KEYS[site-b]"]  # names only, never values
+    assert secret_values({"SITE_API_KEYS": "not json"}) == {}
+
+
+def test_frigate_event_matches_the_adapter() -> None:
+    payload = frigate_event("new", "ev-1", "con_yard", ["equipment_yard"], 1_700_000_000.0)
+    update = parse_event_message(payload)
+    assert update is not None
+    assert (update.type, update.event_id, update.camera, update.label) == (
+        "new",
+        "ev-1",
+        "con_yard",
+        "person",
+    )
+    assert update.current_zones == ["equipment_yard"] and update.score == 0.91
+    end = parse_event_message(
+        frigate_event("end", "ev-1", "con_yard", [], 1_700_000_000.0, end_time=1_700_000_010.0)
+    )
+    assert end is not None and end.end_time is not None

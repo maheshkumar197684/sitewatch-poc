@@ -44,3 +44,14 @@ def test_redact_url_awkward_passwords(pw: str) -> None:
 )
 def test_redact_url_forms(raw: str, want: str) -> None:
     assert redact_url(raw) == want
+
+
+def test_setup_logging_silences_http_client_request_lines(capsys: pytest.CaptureFixture[str]):
+    """httpx logs every request URL at INFO; URL paths can be capabilities (the ntfy topic)."""
+    setup_logging("INFO")
+    logging.getLogger("httpx").info('HTTP Request: PUT http://ntfy/secret-topic "HTTP/1.1 200 OK"')
+    logging.getLogger("httpcore.http11").info("send_request_headers.started")
+    logging.getLogger("httpx").warning("still shown")
+    err = capsys.readouterr().err
+    assert "secret-topic" not in err and "send_request_headers" not in err
+    assert "still shown" in err

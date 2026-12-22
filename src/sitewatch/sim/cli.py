@@ -5,6 +5,7 @@
     sitewatch-sim zones-edit --profile demo-phone
     sitewatch-sim run [--loop] [--synth] [--clip NAME] --manifest ... --rtsp rtsp://mediamtx:8554
     sitewatch-sim score --run results/run-<ts>.json --console http://localhost:8000
+    sitewatch-sim soak --hours 24 --out <dir>/soak.csv [--interval 300]   (on the host)
 
 Env defaults: SITEWATCH_CLIPS_DIR (else $SITEWATCH_DATA_DIR/clips), SITEWATCH_RESULTS_DIR
 (else $SITEWATCH_DATA_DIR/results), SITEWATCH_OPERATOR_USER / SITEWATCH_OPERATOR_PASSWORD
@@ -37,6 +38,7 @@ from sitewatch.sim.score import (
     score,
     write_report,
 )
+from sitewatch.sim.soak import DEFAULT_INTERVAL_S, SoakError, run_soak
 
 log = logging.getLogger(__name__)
 
@@ -113,6 +115,16 @@ def build_parser(env: Mapping[str, str]) -> argparse.ArgumentParser:
     )
     c.add_argument(
         "--results-dir", type=Path, default=_data_subdir(env, "SITEWATCH_RESULTS_DIR", "results")
+    )
+
+    k = sub.add_parser("soak", help="endurance soak: sample restarts, health, outbox, memory")
+    k.add_argument("--hours", type=float, required=True, help="soak length, e.g. 24 or 0.5")
+    k.add_argument("--out", type=Path, required=True, help="CSV file; the summary is <out>.md")
+    k.add_argument(
+        "--interval",
+        type=float,
+        default=DEFAULT_INTERVAL_S,
+        help=f"seconds between samples (default {DEFAULT_INTERVAL_S})",
     )
 
     z = sub.add_parser("zones-edit", help="copy a Frigate profile to a writable file for the UI")
@@ -207,11 +219,17 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "score":
             return _score(args, env)
+        if args.command == "soak":
+            summary = run_soak(args.hours, args.out, interval_s=args.interval)
+            print(f"soak verdict: {summary.verdict}")
+            print(args.out.with_suffix(".md"))
+            return 0 if summary.verdict != "FAIL" else 1
         return _run(args)
     except (
         FootageError,
         SimError,
         ScoreError,
+        SoakError,
         FileNotFoundError,
         FileExistsError,
         ValueError,

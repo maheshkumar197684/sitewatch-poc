@@ -37,10 +37,11 @@ services:
       - ./config/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - ./config/mosquitto/entrypoint.sh:/mosquitto/entrypoint.sh:ro
     healthcheck:
+      # Credentials come from the 0600 options file the entrypoint writes, never from argv.
       test:
         - CMD-SHELL
         - >-
-          mosquitto_sub -h 127.0.0.1 -p 1883 -u "$$MQTT_USER" -P "$$MQTT_PASSWORD"
+          XDG_CONFIG_HOME=/mosquitto/run/client mosquitto_sub -h 127.0.0.1 -p 1883
           -t '$$SYS/broker/uptime' -C 1 -W 5 > /dev/null
       interval: 15s
       timeout: 10s

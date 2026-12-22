@@ -1,0 +1,266 @@
+# Demo runbook (sales call)
+
+How to run the SiteWatch proof of concept for a customer call: start, the scripted order,
+what to say on each screen, the live-camera switch, fallbacks and shutdown.
+
+**What this is, in one line for the customer:** a working proof of concept on test footage
+and a laptop. It shows the alert path end to end. It is not field-proven, and the numbers on
+screen come from our own test clips, not from their sites.
+
+All commands run from the repo root (`C:\Users\User\Documents\poc`) in PowerShell unless they
+say otherwise. Secrets live only in `.env`; never show `.env` on a shared screen.
+
+---
+
+## Pre-call checklist (30 minutes before)
+
+| Check | Command / action | Expected |
+|---|---|---|
+| Disk space on C: | `Get-PSDrive C` | 20 GB or more free (Frigate records the cameras) |
+| Docker Desktop running | `docker version` | client and server versions print |
+| Stack up and healthy | `docker compose --profile demo ps` | every service `(healthy)` |
+| Demo clock fresh | `docker compose restart site-agent` | restarts the demo clock at `DEMO_SITE_TIME` (see below) |
+| Operator login | open http://127.0.0.1:8080, log in | password is in `C:\cctv-data\operator-password.txt` |
+| Sound on | laptop volume up, console tab clicked once | the browser only plays the ALERT sound after a click on the page |
+| Cameras online | console Sites panel | all four sites green, cameras online |
+| Live camera (if used) | `uv run --env-file .env sitewatch check-rtsp --env FRIGATE_RTSP_PHONE` (or the `FRIGATE_RTSP_*` of the customer camera) | the stream answers, with codec and resolution (credentials redacted) |
+| Phone push (if used) | `uv run --env-file .env sitewatch push-test` | a "SiteWatch test" push on the phone |
+| AI descriptions (if used) | `docker compose --profile enrich ps` | `ollama` and `enricher` healthy, model pulled |
+| Screen | 1920x1080, browser zoom 100 %, notifications muted | |
+
+---
+
+## Start sequence
+
+```powershell
+# 1. Placeholder clips (only once; real clips replace them when footage exists)
+uv run sitewatch-sim synth --out C:/cctv-data/clips
+
+# 2. The stack: MediaMTX + simulator + Frigate + MQTT + site agent + console
+docker compose --profile demo up -d --build
+
+#    + phone push (docs/demo-push.md):
+docker compose --profile demo --profile notify up -d
+#    + AI descriptions (docs/demo-enrich.md):
+docker compose --profile demo --profile enrich up -d
+
+# 3. Wait until healthy (Frigate takes up to 3 minutes on a cold start)
+docker compose --profile demo ps
+```
+
+Console: http://127.0.0.1:8080. Frigate UI (only if you need to show raw detections or draw
+zones): https://127.0.0.1:8971, user `admin` (first-start password in `docker compose logs frigate`).
+
+### Linux / Raspberry Pi: create the data folders first
+
+On Linux, Docker creates missing bind-mount folders as `root`, and the SiteWatch containers run
+as uid 10001, so the console, agent and simulator cannot write. Before the first start:
+
+```bash
+DATA=/srv/cctv-data          # the SITEWATCH_DATA_DIR in .env
+sudo mkdir -p "$DATA"/{db,media,outbox,results,clips,ntfy,frigate}
+sudo chown 10001:10001 "$DATA"/{db,media,outbox,results,clips}
+sudo chown 1000:1000 "$DATA"/ntfy   # the ntfy container runs as 1000:1000
+```
+
+(Docker Desktop on Windows does not need this.)
+
+### DEMO_SITE_TIME (after-hours rules during a daytime call)
+
+`.env`: `DEMO_SITE_TIME=23:00`. Every site's clock **starts** at 23:00 site-local time when the
+site agent starts, then runs normally. The console labels these incidents **DEMO TIME**.
+
+- The monitoring windows are 18:00-06:00, so the demo clock leaves the window **7 hours after
+  the agent starts**. Restart the agent shortly before the call:
+  `docker compose restart site-agent`.
+- Empty `DEMO_SITE_TIME` = real time (always for a real deployment).
+- Say it out loud: "the site clock is set to 11 pm so the after-hours rules apply during our
+  call; in production it is the real time".
+
+---
+
+## Scripted scenario order
+
+**Status: footage pending.** The manifest is empty (`clips: []`); the simulator plays
+placeholder test patterns with no people in them, so today the recorded scenario shows the
+plumbing (four sites online, cameras streaming, recordings) but produces no detections. The
+order below is the script for when the wanted clips (`simulator/footage/README.md`, "Wanted
+clips") are recorded, labelled and added to the manifest. File names are placeholders.
+
+| # | Clip (placeholder) | Camera / site | What happens | Expected on screen |
+|---|---|---|---|---|
+| 1 | `con_yard_rain.mp4`, `con_yard_headlights.mp4` | con_yard / Construction B | rain, headlights sweep | nothing in the queue; counts go up in Noise vs alerts |
+| 2 | `wh_dock_insect.mp4` | wh_dock / Warehouse A | spider at the lens | nothing in the queue; listed under dismissed with its reason |
+| 3 | `con_yard_intruder.mp4` | con_yard / Construction B | person climbs the fence, walks to the equipment yard | **ALERT** CON-01 within seconds, sound, snapshot, clip |
+| 4 | `wh_dock_door_entry.mp4` | wh_dock / Warehouse A | person enters a dock door after hours | **ALERT** |
+| 5 | `ret_entrance_loiter.mp4` | ret_entrance / Retail C | person loiters over 2 minutes | **REVIEW** then (rule) escalation |
+| 6 | `care_exit_night.mp4` (or the iPhone) | care_exit / Care D | someone leaves by the exit at night | **ALERT** |
+| 7 | camera unplug (pause a stream) | ret_entrance | stream stops | camera shows offline within ~2 min, then recovers |
+
+Play one clip on demand (the loop pauses and restarts around it):
+
+```powershell
+docker compose --profile demo stop sim
+docker compose --profile demo run --rm --no-deps sim sitewatch-sim run --clip con_yard_intruder.mp4
+docker compose --profile demo start sim
+```
+
+---
+
+## What to say on each screen
+
+Keep to what the system does. Avoid "never misses", "AI understands", "replaces guards".
+
+**Console (`/`)** — the guard's one screen.
+- Left: sites and cameras, online/offline. "Each site runs a small box (here: the laptop) that
+  keeps working if the link to the monitoring centre drops; nothing is lost, it replays."
+- Middle: the queue. ALERT above REVIEW, newest first. "Only what passed the site's rules
+  reaches the guard; everything else is counted and kept for audit, not thrown away."
+- Right: the detail. Snapshot, clip, **why** (rule id, zone, time, score), actions:
+  acknowledge, escalate with a note, false alarm with a reason. "Every verdict explains
+  itself; the guard does not have to trust a black box."
+- DEMO TIME label: explain it (see above).
+
+**Noise vs alerts (`/noise`)** — motion triggers vs ALERT vs REVIEW vs dismissed, per site.
+"This is the point of the product: how many raw motion events a guard would otherwise see,
+and how many became alerts." Say "on our test footage" every time you quote a number.
+The dismissed list shows each reason (insect, outside schedule, score below threshold...).
+
+**Results (`/results`)** — the scored run against hand-labelled ground truth: caught, missed,
+false alerts, time to alert. The page says "Measured on N labelled events in M clips - test
+footage, not field data"; read that line out. With fewer than 5 real events a target shows
+"Insufficient sample". Today the page shows "No scoring report yet": no labelled footage has
+been scored (see "Scoring status" below). Say so rather than skip the page.
+
+**Audit (`/audit`)** — every incident and every guard action with time and user, plus rule
+changes and push delivery. "Who saw what, when, and what they did."
+
+**Next phase (`/next-phase`)** — a clickable mockup, clearly labelled "not live": site setup by
+site type, schedule and sensitivity. In the PoC, rules are YAML files the agent hot-reloads.
+Use it to ask what their site types and schedules look like.
+
+**AI descriptions (optional)** — `docs/demo-enrich.md`. A local vision model
+(`qwen3-vl:2b-instruct`) writes one sentence per ALERT/REVIEW snapshot, labelled "AI
+description - verify visually". It is slow on this laptop (~95 s per image on CPU), so it
+appears well after the alert, and it is never on the alert path. Say: "a helper for the guard,
+not a decision maker; it can be wrong".
+
+**Phone push (optional)** — `docs/demo-push.md`. A self-hosted ntfy server pushes each ALERT to
+the guard phone over Tailscale (encrypted). Have the phone visible on camera; sound on.
+
+**iPhone as a live camera (optional)** — `docs/demo-iphone.md`. `FRIGATE_PROFILE=demo-phone`
+and `SIM_SKIP_CAMERAS=care_exit` in `.env`; the phone's RTSP app becomes camera `care_exit`.
+Walk past it to raise a live ALERT. Only film people who agreed.
+
+---
+
+## Switching to the customer's cameras (`FRIGATE_PROFILE=live`)
+
+Only with **read-only** credentials for 1-2 test cameras (see `docs/customer-request.md`). Live
+cameras **replace** simulated ones (at most four detection streams on this laptop).
+
+1. **Tailscale on their side.** They install Tailscale on a machine on the camera network and
+   either share that machine with our tailnet or (better) enable it as a **subnet router** for
+   the camera subnet only (`tailscale up --advertise-routes=192.168.10.0/24`, approved in their
+   admin console). No port forwarding on their recorder. On the laptop:
+   `tailscale status` shows their machine; `tailscale ping <their machine>` answers.
+2. **Sub-stream URL.** Ask for the camera's **sub-stream** (low resolution, e.g. 640x360,
+   H.264 preferred). Typical forms (confirm with their make/model):
+   Hikvision `rtsp://user:pass@IP:554/Streaming/Channels/102`,
+   Dahua/Amcrest `rtsp://user:pass@IP:554/cam/realmonitor?channel=1&subtype=1`,
+   Axis `rtsp://user:pass@IP/axis-media/media.amp?resolution=640x360`.
+3. **Put it in `.env` only** (never in chat, a commit or the screen), in the slot of the site
+   it replaces, e.g. `FRIGATE_RTSP_CON_YARD=rtsp://viewer:...@192.168.10.21:554/...`.
+4. **Check it from the laptop:**
+   `uv run --env-file .env sitewatch check-rtsp --env FRIGATE_RTSP_CON_YARD`
+   (prints codec and resolution; credentials are redacted).
+5. **Cameras you have no stream for:** comment out their blocks in `config/frigate/live.yml`
+   (Frigate rejects an empty input path); those sites then show offline.
+6. **Switch:** `.env` `FRIGATE_PROFILE=live`, then
+   `docker compose --profile demo down` and `docker compose up -d` (no `demo` profile: no
+   simulator). With a real-time site clock set `DEMO_SITE_TIME=` (empty) unless you want the
+   after-hours rules during the day.
+7. **Zones:** the live zones are provisional. Redraw them in the Frigate UI against the real
+   view (`sitewatch-sim zones-edit --profile live` + `-f docker-compose.zones.yml`, as in
+   `docs/demo-iphone.md`), copy the coordinates into `config/frigate/live.yml`.
+8. **Adding a camera** beyond the four slots: add a `FRIGATE_RTSP_<NAME>` variable in `.env`
+   and in the frigate `environment:` list of `docker-compose.yml`, a camera block in
+   `config/frigate/live.yml`, and the camera (with its zones) under a site in
+   `config/sites/<site>.yaml`. The agent hot-reloads sites; Frigate needs a restart.
+
+### Fallback if live fails
+
+Do not debug on the call. Say "their network/VPN needs a few minutes; here is the recorded
+scenario", then: `.env` `FRIGATE_PROFILE=demo`, `docker compose --profile demo up -d`
+(or keep the demo stack running in parallel beforehand and only switch the browser tab). The
+iPhone profile is the second fallback for a live moment.
+
+---
+
+## Shutdown
+
+```powershell
+docker compose --profile demo --profile notify --profile enrich down
+```
+
+Stops everything, including Frigate's **recording** (disk use on C:); data and volumes are
+kept (`C:\cctv-data`, named volumes). Do not use `down -v` unless you mean to delete Frigate's
+database and the AI model. Put `NTFY_BIND` back to `127.0.0.1` after a phone demo.
+
+---
+
+## Scoring status (spec section 11 targets)
+
+**Targets not yet measured on real footage.** The manifest has no clips yet (`clips: []`), so
+there is no labelled run to score. The scoring pipeline itself is proven by the integration
+test `tests/sim/test_score_integration.py` (run, label, score, report, `/results` page). Do not
+quote recall, reduction or false-alert figures to the customer until this is done.
+
+What has been measured on the stack (synthetic events, `tests/stack/test_resilience.py`):
+
+- Central outage: an ALERT raised while the console was down for `SOAK_OUTAGE_S` (120 s in the
+  default run; 600 s via env, the spec's 10 minutes) arrives after restart; the outbox drains;
+  nothing dead-lettered.
+- Camera disconnect: the camera shows offline, then online again after the stream returns.
+- No secret value from `.env` appears in any container log.
+
+To measure the targets:
+
+```powershell
+# 1. Record or source the wanted clips (commercial-use licence), originals in C:\cctv-data\clips\src
+uv run sitewatch-sim prepare C:/cctv-data/clips/src C:/cctv-data/clips
+# 2. Add each clip to simulator/footage/manifest.yaml and write labels/<clip>.yaml
+#    (events with start_s, end_s, expected, alert_due_s); validate:
+uv run pytest tests/sim -q
+# 3. Fresh stack, demo clock, then play every clip once inside the compose network
+#    (writes C:/cctv-data/results/run-<ts>.json when the last clip ends)
+docker compose --profile demo up -d
+docker compose restart site-agent
+docker compose --profile demo stop sim
+docker compose --profile demo run --rm --no-deps sim sitewatch-sim run --manifest simulator/footage/manifest.yaml
+# 4. Wait ~2 minutes for incidents to close, then score (SITEWATCH_OPERATOR_PASSWORD in .env)
+uv run --env-file .env sitewatch-sim score --run C:/cctv-data/results/run-<ts>.json --console http://127.0.0.1:8080
+# 5. Open http://127.0.0.1:8080/results; record the figures here.
+docker compose --profile demo start sim
+```
+
+(MediaMTX's RTSP port is not published to the host, so step 3 plays from a one-off `sim`
+container.)
+
+---
+
+## Soak results (24 h)
+
+**Pending.** The 24-hour soak (`sitewatch-sim soak --hours 24`) is to be run on the demo stack
+with the simulator looping. Results (CSV + summary) go to `C:\cctv-data\results\soak-24h.*`
+and are pasted here when done: restarts, outbox backlog, memory start/end/max, verdict.
+
+A 30-minute validation run of the sampler on this laptop is recorded in the Task 15 report.
+
+How to run it:
+
+```powershell
+docker compose --profile demo up -d
+uv run sitewatch-sim soak --hours 24 --out C:/cctv-data/results/soak-24h.csv
+# summary: C:/cctv-data/results/soak-24h.md (rewritten after every 5-minute sample)
+```

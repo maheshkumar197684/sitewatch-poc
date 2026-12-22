@@ -3,21 +3,44 @@
 Proof of concept for AI-assisted CCTV monitoring: a site agent turns Frigate
 detections into incidents and forwards them to a central operator console.
 
+Running a demo (start sequence, what to say on each screen, live cameras, fallbacks,
+shutdown, pre-call checklist): **`docs/demo-runbook.md`**. What to ask the customer for a live
+test: `docs/customer-request.md`.
+
 ## Setup
 
+Needs Windows 11 + Docker Desktop (WSL2), or Linux / Raspberry Pi 5 with Docker Engine and the
+compose plugin; [uv](https://docs.astral.sh/uv/) 0.14 for the host-side tools and tests.
+
 ```
-uv sync
-uv run pytest
+uv sync                       # Python 3.12 venv from uv.lock (dev tools included)
+uv run pytest -q              # unit + integration tests (stack tests skip without the stack)
+uv run ruff check . ; uv run ruff format --check . ; uv run pyright
+```
+
+Then the demo stack (below). On Linux / Raspberry Pi, create the data folders and hand them to
+the container users **before the first start** (bind mounts are created root-owned otherwise):
+
+```bash
+DATA=/srv/cctv-data      # = SITEWATCH_DATA_DIR in .env
+sudo mkdir -p "$DATA"/{db,media,outbox,results,clips,ntfy,frigate}
+sudo chown 10001:10001 "$DATA"/{db,media,outbox,results,clips}   # sitewatch services (uid 10001)
+sudo chown 1000:1000 "$DATA"/ntfy                                # ntfy runs as 1000:1000
 ```
 
 ## Pinned versions
 
-- Python 3.12
-- uv 0.14
-- Frigate image `ghcr.io/blakeblackshear/frigate:0.18.4`
-- `eclipse-mosquitto:2.0.23`, `bluenviron/mediamtx:1.23.0-ffmpeg`, `python:3.12.16-slim-trixie`,
-  `ghcr.io/astral-sh/uv:0.14.0`, `ollama/ollama:0.40.25` (profile `enrich`),
-  `binwiederhier/ntfy:v2.38.4` (profile `notify`)
+| Component | Version | Notes |
+|---|---|---|
+| Python | 3.12 (image `python:3.12.16-slim-trixie`) | `requires-python >=3.12,<3.13` |
+| uv | 0.14.0 (image `ghcr.io/astral-sh/uv:0.14.0`, build stage only) | dependencies resolved strictly from `uv.lock` |
+| Frigate | `ghcr.io/blakeblackshear/frigate:0.18.4` | detector: CPU (Hailo-8L commented in config) |
+| Mosquitto | `eclipse-mosquitto:2.0.23` | |
+| MediaMTX | `bluenviron/mediamtx:1.23.0-ffmpeg` | profile `demo` |
+| ntfy | `binwiederhier/ntfy:v2.38.4` | profile `notify` |
+| Ollama | `ollama/ollama:0.40.25` | profile `enrich` |
+| Vision model | `qwen3-vl:2b-instruct` (pulled into the `ollama-models` volume) | profile `enrich` |
+| Key Python deps | fastapi 0.168.3, starlette 1.11.2, uvicorn 0.58.0, pydantic 2.14.4, httpx 0.29.0, paho-mqtt 2.2.0, argon2-cffi 25.1.0, sse-starlette 4.0.1, jinja2 3.1.6, watchfiles 1.3.0 | full list below |
 
 ## Guard console UI
 
@@ -53,3 +76,88 @@ Phone push for ALERTs (self-hosted ntfy, profile `notify`, phone over Tailscale)
 AI descriptions (optional, profile `enrich`): a local Ollama vision model, default
 `qwen3-vl:2b-instruct` (Apache-2.0), describes REVIEW/ALERT snapshots; never delays an alert;
 ~95 s per image on this laptop's CPU. Model licence check, setup and timings: `docs/demo-enrich.md`.
+
+## Licences
+
+SiteWatch's own code: no third-party source files are vendored into this repository (no
+copied JavaScript/CSS, fonts, models or binaries; the console's front end is our own plain CSS
+and JavaScript). Everything else is used as an unmodified dependency or as a separate
+container that we only talk to over the network (MQTT, HTTP, RTSP).
+
+### Container images (separate programs, unmodified)
+
+| Image | Licence | How we use it |
+|---|---|---|
+| Frigate | MIT | NVR + object detection, configured by `config/frigate/*.yml` |
+| Frigate's default CPU model `/cpu_model.tflite` | Apache-2.0 (google-coral/test_data) | SSDLite MobileDet, COCO-trained (`ssdlite_mobiledet_coco_qat_postprocess.tflite`; SHA-256 checked against the image, Dec 2026) |
+| Eclipse Mosquitto | EPL-2.0 / EDL-1.0 (dual) | MQTT broker |
+| MediaMTX | MIT | fake RTSP cameras (demo only) |
+| ntfy | Apache-2.0 / GPLv2 (dual) | separate push server; the console only sends it HTTP requests |
+| Ollama | MIT | local model server (optional) |
+| `qwen3-vl:2b-instruct` | Apache-2.0 | vision model (optional); not `qwen2.5vl:3b`, which is non-commercial |
+| `python:3.12.16-slim-trixie` | PSF-2.0 (Python) + Debian package licences | base of the `sitewatch:local` image |
+| Debian `ffmpeg` (in `sitewatch:local`) | LGPL-2.1+ / GPL-2+ (Debian build) | run as a separate program by the simulator (subprocess), not linked |
+| `ghcr.io/astral-sh/uv` | MIT OR Apache-2.0 | build stage only, not in the final image |
+
+The COCO dataset the detection model was trained on has its own terms (annotations CC BY 4.0,
+images from Flickr under various licences); review before a commercial product release.
+
+### Python dependencies (from `uv.lock`, licence from installed package metadata)
+
+Runtime (installed in the image, `uv sync --no-dev`):
+
+| Package | Version | Licence |
+|---|---|---|
+| annotated-doc | 0.0.7 | MIT |
+| annotated-types | 0.8.0 | MIT |
+| anyio | 4.16.0 | MIT |
+| argon2-cffi | 25.1.0 | MIT |
+| argon2-cffi-bindings | 26.2.0 | MIT |
+| certifi | 2026.11.20 | MPL-2.0 (flag: weak copyleft, file-level; unmodified use is fine) |
+| cffi | 2.1.1 | MIT-0 |
+| click | 8.5.1 | BSD-3-Clause |
+| fastapi | 0.168.3 | MIT |
+| h11 | 0.16.0 | MIT |
+| httpcore | 1.0.9 | BSD-3-Clause |
+| httpx | 0.29.0 | BSD-3-Clause |
+| idna | 3.22 | BSD-3-Clause |
+| itsdangerous | 2.2.0 | BSD-3-Clause |
+| jinja2 | 3.1.6 | BSD-3-Clause |
+| markupsafe | 3.0.4 | BSD-3-Clause |
+| opentelemetry-api | 1.46.2 | Apache-2.0 |
+| paho-mqtt | 2.2.0 | EPL-2.0 OR BSD-3-Clause (we use it under BSD-3-Clause) |
+| pycparser | 3.12 | BSD-3-Clause |
+| pydantic | 2.14.4 | MIT |
+| pydantic-core | 2.50.5 | MIT |
+| pyyaml | 6.0.5 | MIT |
+| sse-starlette | 4.0.1 | BSD-3-Clause |
+| starlette | 1.11.2 | BSD-3-Clause |
+| typing-extensions | 4.16.0 | PSF-2.0 |
+| typing-inspection | 0.4.5 | MIT |
+| tzdata | 2026.6 | Apache-2.0 |
+| uvicorn | 0.58.0 | BSD-3-Clause |
+| watchfiles | 1.3.0 | MIT |
+
+Development only (tests and tooling; never in the image):
+
+| Package | Version | Licence |
+|---|---|---|
+| colorama | 0.4.6 | BSD-3-Clause |
+| greenlet | 3.5.6 | MIT AND PSF-2.0 |
+| iniconfig | 2.3.1 | MIT |
+| nodeenv | 1.12.0 | BSD-3-Clause |
+| packaging | 26.4 | Apache-2.0 OR BSD-2-Clause |
+| playwright | 1.66.1 | Apache-2.0 |
+| pluggy | 1.7.0 | MIT |
+| pygments | 2.21.0 | BSD-2-Clause |
+| pyright | 1.1.414 | MIT |
+| pytest | 9.2.0 | MIT |
+| pytest-playwright | 0.10.0 | Apache-2.0 |
+| python-slugify | 9.2.1 | MIT |
+| ruff | 0.17.8 | MIT |
+| text-unidecode | 1.3 | Artistic-1.0 OR GPL-2.0-or-later (flag: not permissive; dev-only, pulled in by pytest-playwright -> python-slugify, never shipped) |
+
+Everything shipped is permissive (MIT, BSD, Apache-2.0, PSF, MIT-0), with two notes: certifi is
+MPL-2.0 (fine for unmodified use) and paho-mqtt is dual-licensed with a BSD option.
+Regenerate the table after a lock change: `uv export --no-dev --no-hashes` and read each
+package's `License-Expression` / classifiers (`importlib.metadata`).
