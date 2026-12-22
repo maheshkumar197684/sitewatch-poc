@@ -171,6 +171,7 @@ def test_raise_while_false_alarm_form_open_is_refused(
         page.get_by_role("button", name="Confirm").click()
     assert info.value.status == 409
     assert info.value.request.post_data_json["seen_verdict"] == "REVIEW"
+    assert info.value.request.post_data_json["seen_incident_id"] == iid
     expect(page.get_by_test_id("action-feedback")).to_contain_text(
         "Verdict changed to ALERT — review again"
     )
@@ -182,6 +183,41 @@ def test_raise_while_false_alarm_form_open_is_refused(
     page.get_by_role("button", name="Confirm").click()
     expect(page.get_by_test_id("queue-row")).to_have_count(0)
     expect(page.get_by_test_id("action-feedback")).to_contain_text("False alarm")
+
+
+def test_switching_incident_while_detail_loads_cannot_act_on_it(
+    page: Page, console_url: str, ingest: Ingest
+) -> None:
+    """R47 binding: while B's detail is still loading, the screen shows A (an ALERT); no action
+    may go to B with A's verdict. Once B has loaded, the action carries B's verdict and id."""
+    a = ingest.incident(verdict="ALERT", camera="yard")
+    b = ingest.incident(verdict="REVIEW", camera="gate")
+    login(page, console_url)
+    page.locator(f'.qrow[data-id="{a}"]').click()
+    expect(page.get_by_test_id("detail")).to_contain_text(a)
+    held: list[Route] = []
+    page.route(re.compile(rf".*/api/v1/incidents/{b}$"), lambda route, _req: held.append(route))
+    posts: list[Request] = []
+    page.on("request", lambda r: posts.append(r) if r.url.endswith("/actions") else None)
+    page.locator(f'.qrow[data-id="{b}"]').click()
+    expect(page.locator("#actions")).to_be_hidden()
+    assert held, "B's detail request should be in flight"
+    # Even a click that reaches the (hidden) button cannot act on B with A's verdict.
+    page.evaluate("document.getElementById('btn-ack').click()")
+    page.evaluate("document.getElementById('btn-false').click()")
+    expect(page.locator("#form-false")).to_be_hidden()
+    page.wait_for_timeout(300)
+    assert posts == []
+    held[0].continue_()
+    page.unroute(re.compile(rf".*/api/v1/incidents/{b}$"))  # also releases any later holds
+    expect(page.get_by_test_id("detail")).to_contain_text(b)
+    expect(page.locator("#actions")).to_be_visible()
+    with page.expect_response(re.compile(r"/api/v1/incidents/.+/actions$")) as info:
+        page.get_by_role("button", name="Acknowledge").click()
+    assert info.value.status == 200
+    sent = info.value.request.post_data_json
+    assert sent["seen_verdict"] == "REVIEW" and sent["seen_incident_id"] == b
+    assert info.value.url.endswith(f"/incidents/{b}/actions")
 
 
 def test_reopened_incident_returns_to_queue_live(

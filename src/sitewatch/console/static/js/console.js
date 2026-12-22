@@ -34,6 +34,7 @@
     source: null,
     busy: false,
     formVerdict: null, // R47: verdict shown when the open action form was opened
+    formIncident: null, // R47: the incident id that verdict belongs to
   };
 
   // ---------- DOM helpers -------------------------------------------------------------
@@ -416,6 +417,10 @@
       state.mediaTab = "snapshot";
       setFeedback("", "");
       closeForms();
+      // R47: until this incident's detail has loaded, nothing on screen describes it, so no
+      // action may be taken (it would carry the previous incident's verdict).
+      state.incident = null;
+      $("actions").hidden = true;
     }
     state.selected = id;
     document.querySelectorAll(".qrow, .erow").forEach((r) => {
@@ -567,8 +572,14 @@
     f.className = "feedback" + (kind ? " feedback-" + kind : "");
   }
 
+  // R47: the loaded detail is the incident the guard selected (not a previous one).
+  function detailMatches(id) {
+    return id !== null && state.incident !== null && state.incident.incident_id === id;
+  }
+
   function closeForms() {
     state.formVerdict = null;
+    state.formIncident = null;
     for (const [btn, form] of [["btn-escalate", "form-escalate"], ["btn-false", "form-false"]]) {
       $(form).hidden = true;
       $(btn).setAttribute("aria-expanded", "false");
@@ -578,23 +589,30 @@
   function openForm(btnId, formId, focusId) {
     const wasOpen = !$(formId).hidden;
     closeForms();
-    if (wasOpen) return;
+    if (wasOpen || !detailMatches(state.selected)) return;
     $(formId).hidden = false;
     $(btnId).setAttribute("aria-expanded", "true");
     // R47: the verdict on screen when the guard started this decision. A live raise while the
     // form is open re-renders the chip, but the guard may not look up from the form.
-    state.formVerdict = state.incident ? state.incident.verdict : null;
+    state.formVerdict = state.incident.verdict;
+    state.formIncident = state.incident.incident_id;
     $(focusId).focus();
   }
 
   async function act(body, successText) {
     const id = state.selected;
-    if (id === null || state.busy || !state.incident) return;
+    if (state.busy || !detailMatches(id)) return;
     // R47: tell the console which verdict the guard was looking at (when the form was opened,
     // or now for one-click Acknowledge), so an action can never land on a raise (e.g.
-    // REVIEW -> ALERT) the guard did not see. The console answers 409 verdict_changed.
-    const seen = state.formVerdict || state.incident.verdict;
-    body = Object.assign({}, body, { seen_verdict: seen });
+    // REVIEW -> ALERT) the guard did not see. The console answers 409 verdict_changed. The
+    // verdict is always that of the incident being POSTed, and the id is sent with it.
+    if (state.formVerdict !== null && state.formIncident !== id) {
+      closeForms();
+      setFeedback("The selected incident changed — review it and try again.", "error");
+      return;
+    }
+    const seen = state.formVerdict !== null ? state.formVerdict : state.incident.verdict;
+    body = Object.assign({}, body, { seen_verdict: seen, seen_incident_id: id });
     state.busy = true;
     const buttons = document.querySelectorAll("#actions button");
     buttons.forEach((b) => (b.disabled = true));
@@ -605,13 +623,21 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
+      // The guard may have selected another incident while this request was in flight: only
+      // touch the detail, forms and feedback if this incident is still the selected one.
+      const still = () => id === state.selected;
       if (res.ok) {
-        closeForms();
-        $("escalate-note").value = "";
-        $("false-note").value = "";
-        $("false-reason").selectedIndex = 0;
-        setFeedback(successText, "ok");
-        state.incident = await res.json();
+        const updated = await res.json();
+        if (still()) {
+          closeForms();
+          $("escalate-note").value = "";
+          $("false-note").value = "";
+          $("false-reason").selectedIndex = 0;
+          setFeedback(successText, "ok");
+          state.incident = updated;
+        }
+      } else if (!still()) {
+        /* result for an incident no longer on screen; the queue refresh shows its state */
       } else if (res.status === 409) {
         let detail = null;
         try {
@@ -626,7 +652,9 @@
         } catch (e) {
           /* keep what we have */
         }
-        if (detail && detail.code === "verdict_changed") {
+        if (!still()) {
+          /* the guard moved on while we re-fetched */
+        } else if (detail && detail.code === "verdict_changed") {
           // Nothing was saved; the incident stays in the queue. Show the new verdict and make
           // the guard look again before choosing (the form inputs are kept).
           closeForms();
@@ -645,11 +673,11 @@
         setFeedback("Action failed (HTTP " + res.status + "). Try again.", "error");
       }
     } catch (e) {
-      setFeedback("Cannot reach the console. Try again.", "error");
+      if (id === state.selected) setFeedback("Cannot reach the console. Try again.", "error");
     } finally {
       state.busy = false;
       buttons.forEach((b) => (b.disabled = false));
-      if (state.incident) renderDetail();
+      if (detailMatches(state.selected)) renderDetail();
       refreshSoon({ queue: true, sites: true });
     }
   }

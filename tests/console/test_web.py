@@ -99,7 +99,12 @@ def test_user_text_is_escaped_on_server_pages(
     ingest.incident("x-2", verdict="ALERT")
     r = authed.post(
         "/api/v1/incidents/x-2/actions",
-        json={"action": "escalate", "note": evil, "seen_verdict": "ALERT"},
+        json={
+            "action": "escalate",
+            "note": evil,
+            "seen_verdict": "ALERT",
+            "seen_incident_id": "x-2",
+        },
     )
     assert r.status_code == 200
     for path in ("/noise", "/audit"):
@@ -122,7 +127,7 @@ def test_next_phase_is_labelled_mockup(authed: TestClient) -> None:
 def test_audit_filters(authed: TestClient, seeded: None) -> None:
     authed.post(
         "/api/v1/incidents/alert-new/actions",
-        json={"action": "acknowledge", "seen_verdict": "ALERT"},
+        json={"action": "acknowledge", "seen_verdict": "ALERT", "seen_incident_id": "alert-new"},
     )
     rows = authed.get("/audit").text.count('data-testid="audit-row"')
     assert rows >= 5
@@ -144,7 +149,7 @@ def test_false_alarm_reasons_come_from_the_api_list(authed: TestClient) -> None:
 def test_api_security_unchanged_for_pages(authed: TestClient, seeded: None) -> None:
     r = authed.post(
         "/api/v1/incidents/alert-new/actions",
-        json={"action": "acknowledge", "seen_verdict": "ALERT"},
+        json={"action": "acknowledge", "seen_verdict": "ALERT", "seen_incident_id": "alert-new"},
         headers={"Origin": "http://evil.example"},
     )
     assert r.status_code == 403

@@ -115,6 +115,7 @@ def test_alert_reaches_the_phone_user(stack: Stack, ntfy_url: str) -> None:
                 "reason": "other",
                 "note": "stack push test",
                 "seen_verdict": "ALERT",
+                "seen_incident_id": iid,
             },
         )
 

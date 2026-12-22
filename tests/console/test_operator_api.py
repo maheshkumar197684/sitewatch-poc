@@ -116,6 +116,7 @@ def act(
         seen = r.json()["verdict"] if r.status_code == 200 else "ALERT"
     if seen is not None:
         body["seen_verdict"] = seen
+        body["seen_incident_id"] = kw.pop("seen_iid", iid)
     if reason is not None:
         body["reason"] = reason
     if "note" in kw:
@@ -798,3 +799,19 @@ def test_action_without_seen_verdict_is_422(authed: TestClient, seeded: None) ->
     assert act(authed, "acknowledge", seen="PANIC").status_code == 422
     assert _status(authed, "alert-new") == "open"
     assert "acknowledge" not in audit_actions(authed)
+
+
+def test_action_verdict_must_belong_to_the_url_incident(authed: TestClient, ingest: Ingest) -> None:
+    """A verdict seen on another incident (here a higher ALERT) cannot pass the R47 gate for
+    an incident the guard never looked at."""
+    ingest.incident("seen-a", verdict="ALERT", seq=1)
+    ingest.incident("other-b", verdict="REVIEW", seq=1)
+    ingest.incident("other-b", verdict="ALERT", seq=2)
+    r = act(authed, "false_alarm", iid="other-b", reason="animal", seen="ALERT", seen_iid="seen-a")
+    assert r.status_code == 422
+    assert r.json()["detail"] == "seen_incident_id does not match the incident in the URL"
+    assert _status(authed, "other-b") == "open"
+    assert "false_alarm" not in audit_actions(authed)
+    body = {"action": "acknowledge", "seen_verdict": "ALERT"}  # id missing
+    assert authed.post("/api/v1/incidents/other-b/actions", json=body).status_code == 422
+    assert _status(authed, "other-b") == "open"

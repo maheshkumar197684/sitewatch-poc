@@ -217,6 +217,10 @@ class ActionBody(BaseModel):
     # R47: the verdict shown to the guard when they chose the action. Required: the only
     # client is our own UI, and an action without it could land on an unseen raise.
     seen_verdict: Verdict
+    # The incident that seen_verdict belongs to; must equal the URL's id. Without it, a client
+    # that sent another incident's (higher) verdict would pass the gate for an incident the
+    # guard never saw. A lower stale verdict is already safe: it gets 409.
+    seen_incident_id: str = Field(max_length=200)
 
 
 @router.post("/incidents/{incident_id}/actions", dependencies=[Depends(csrf_guard)])
@@ -224,6 +228,10 @@ def post_action(
     incident_id: str, body: ActionBody, request: Request, user: Operator
 ) -> dict[str, Any]:
     validate_incident_id(incident_id)
+    if body.seen_incident_id != incident_id:
+        raise HTTPException(
+            status_code=422, detail="seen_incident_id does not match the incident in the URL"
+        )
     reason: str | None = None
     if body.action == "false_alarm":
         if body.reason not in FALSE_ALARM_REASONS:

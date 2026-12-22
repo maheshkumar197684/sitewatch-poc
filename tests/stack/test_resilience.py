@@ -95,6 +95,7 @@ def test_central_outage_loses_nothing(stack: Stack) -> None:
                 "reason": "other",
                 "note": "stack resilience test",
                 "seen_verdict": inc["verdict"],
+                "seen_incident_id": inc["incident_id"],
             },
         )
 

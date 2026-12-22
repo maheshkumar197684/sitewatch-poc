@@ -124,7 +124,7 @@ def test_service_key_cannot_call_operator_routes(client: TestClient, svc: dict[s
         assert client.get(path, headers=svc).status_code == 401, path
     r = client.post(
         "/api/v1/incidents/inc-1/actions",
-        json={"action": "acknowledge", "seen_verdict": "ALERT"},
+        json={"action": "acknowledge", "seen_verdict": "ALERT", "seen_incident_id": "inc-1"},
         headers=svc,
     )
     assert r.status_code in (401, 403)
