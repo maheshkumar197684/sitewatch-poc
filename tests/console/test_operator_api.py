@@ -101,9 +101,21 @@ def seeded(ingest: Ingest) -> None:
 
 
 def act(
-    c: TestClient, action: str, iid: str = "alert-new", reason: str | None = None, **kw: Any
+    c: TestClient,
+    action: str,
+    iid: str = "alert-new",
+    reason: str | None = None,
+    seen: str | None = "current",
+    **kw: Any,
 ) -> Any:
+    """POST a guard action. ``seen`` is the verdict the guard saw: "current" (default) reads
+    it from the API first, as the UI shows it; None omits the field."""
     body: dict[str, Any] = {"action": action}
+    if seen == "current":
+        r = c.get(f"/api/v1/incidents/{iid}")
+        seen = r.json()["verdict"] if r.status_code == 200 else "ALERT"
+    if seen is not None:
+        body["seen_verdict"] = seen
     if reason is not None:
         body["reason"] = reason
     if "note" in kw:
@@ -729,3 +741,60 @@ def test_event_stream_ends_when_session_revoked_or_expired(clock: FakeClock) -> 
             assert bus._subs == []  # pyright: ignore[reportPrivateUsage]
 
     asyncio.run(run())
+
+
+# --- R47: an action never lands on a verdict the guard did not see -------------------
+
+
+@pytest.mark.parametrize(
+    ("action", "reason"),
+    [("false_alarm", "animal"), ("acknowledge", None), ("escalate", None)],
+)
+def test_action_on_raised_verdict_is_409_and_stays_in_queue(
+    authed: TestClient, ingest: Ingest, action: str, reason: str | None
+) -> None:
+    ingest.incident("race", verdict="REVIEW", seq=1)
+    # the guard opens the form on REVIEW; meanwhile the site raises it to ALERT
+    ingest.incident("race", verdict="ALERT", seq=2)
+    r = act(authed, action, iid="race", reason=reason, seen="REVIEW")
+    assert r.status_code == 409
+    detail = r.json()["detail"]
+    assert detail["code"] == "verdict_changed" and detail["verdict"] == "ALERT"
+    assert detail["message"] == "Verdict changed to ALERT — review again."
+    assert _status(authed, "race") == "open"
+    queue = [i["incident_id"] for i in authed.get("/api/v1/incidents?status=open").json()]
+    assert "race" in queue
+    refused = authed.get("/api/v1/audit").json()[0]
+    assert refused["action"] == "action refused: verdict changed"
+    assert refused["actor"] == "op" and refused["incident_id"] == "race"
+    assert refused["detail"] == {
+        "attempted": action,
+        "seen_verdict": "REVIEW",
+        "verdict": "ALERT",
+        "status": "open",
+    }
+    assert action not in audit_actions(authed)
+
+
+def test_action_after_review_again_proceeds(authed: TestClient, ingest: Ingest) -> None:
+    ingest.incident("race", verdict="REVIEW", seq=1)
+    ingest.incident("race", verdict="ALERT", seq=2)
+    assert act(authed, "false_alarm", iid="race", reason="animal", seen="REVIEW").status_code == 409
+    r = act(authed, "false_alarm", iid="race", reason="animal", seen="ALERT")
+    assert r.status_code == 200 and r.json()["status"] == "false_alarm"
+
+
+@pytest.mark.parametrize("seen", ["ALERT", "REVIEW"])
+def test_action_on_unchanged_or_lower_verdict_proceeds(
+    authed: TestClient, ingest: Ingest, seen: str
+) -> None:
+    ingest.incident("same", verdict="REVIEW", seq=1)
+    assert act(authed, "acknowledge", iid="same", seen=seen).status_code == 200
+    assert _status(authed, "same") == "acknowledged"
+
+
+def test_action_without_seen_verdict_is_422(authed: TestClient, seeded: None) -> None:
+    assert act(authed, "acknowledge", seen=None).status_code == 422
+    assert act(authed, "acknowledge", seen="PANIC").status_code == 422
+    assert _status(authed, "alert-new") == "open"
+    assert "acknowledge" not in audit_actions(authed)

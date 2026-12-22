@@ -4,6 +4,13 @@ docker compose --profile demo up -d --build
 $env:SITEWATCH_STACK=1; uv run pytest -m stack tests/stack/test_resilience.py -v
 
 SOAK_OUTAGE_S (default 120; the plan's 600 via env) sets how long the console is down.
+
+The camera recovery timeout is 180 s (brief: 120 s) because Frigate's ffmpeg reconnects with
+a growing backoff after the stream returns (plus the stats interval), so "online again" can
+take longer than "offline" did; the extra margin avoids a flaky failure.
+
+The outage test raises a real ALERT: with the `notify` profile up it sends a real phone push.
+The incident is closed as a false alarm ("stack resilience test") afterwards.
 """
 
 import os
@@ -83,7 +90,12 @@ def test_central_outage_loses_nothing(stack: Stack) -> None:
     finally:
         stack.client.post(
             f"/api/v1/incidents/{inc['incident_id']}/actions",
-            json={"action": "false_alarm", "reason": "other", "note": "stack resilience test"},
+            json={
+                "action": "false_alarm",
+                "reason": "other",
+                "note": "stack resilience test",
+                "seen_verdict": inc["verdict"],
+            },
         )
 
 

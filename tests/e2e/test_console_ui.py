@@ -155,6 +155,35 @@ def test_conflict_shows_clear_message(page: Page, console_url: str, seeded: Seed
     expect(page.get_by_test_id("queue-row")).to_have_count(seeded.open_count)
 
 
+def test_raise_while_false_alarm_form_open_is_refused(
+    page: Page, console_url: str, ingest: Ingest
+) -> None:
+    """R47: the guard opens the false-alarm form on a REVIEW; the site raises it to ALERT
+    before they confirm. Nothing is saved, the guard is told, and the ALERT stays queued."""
+    iid = ingest.incident(verdict="REVIEW", camera="gate")
+    login(page, console_url)
+    page.get_by_test_id("queue-row").first.click()
+    page.get_by_role("button", name="False alarm").click()
+    page.get_by_label("Reason").select_option("animal")
+    ingest.incident(iid, verdict="ALERT", camera="gate")  # raised while the form is open
+    expect(page.get_by_test_id("queue-row").first).to_contain_text("ALERT")
+    with page.expect_response(re.compile(r"/api/v1/incidents/.+/actions$")) as info:
+        page.get_by_role("button", name="Confirm").click()
+    assert info.value.status == 409
+    assert info.value.request.post_data_json["seen_verdict"] == "REVIEW"
+    expect(page.get_by_test_id("action-feedback")).to_contain_text(
+        "Verdict changed to ALERT — review again"
+    )
+    expect(page.get_by_test_id("queue-row")).to_have_count(1)
+    expect(page.get_by_test_id("detail")).to_contain_text("ALERT")
+    # Having seen the ALERT, the guard can still decide.
+    page.get_by_role("button", name="False alarm").click()
+    page.get_by_label("Reason").select_option("animal")
+    page.get_by_role("button", name="Confirm").click()
+    expect(page.get_by_test_id("queue-row")).to_have_count(0)
+    expect(page.get_by_test_id("action-feedback")).to_contain_text("False alarm")
+
+
 def test_reopened_incident_returns_to_queue_live(
     page: Page, console_url: str, ingest: Ingest
 ) -> None:

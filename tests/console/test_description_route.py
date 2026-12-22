@@ -122,7 +122,11 @@ def test_operator_session_cannot_write_description(app: FastAPI, ingest: Ingest)
 def test_service_key_cannot_call_operator_routes(client: TestClient, svc: dict[str, str]) -> None:
     for path in ("/api/v1/incidents", "/api/v1/sites", "/api/v1/audit", "/api/v1/stream"):
         assert client.get(path, headers=svc).status_code == 401, path
-    r = client.post("/api/v1/incidents/inc-1/actions", json={"action": "acknowledge"}, headers=svc)
+    r = client.post(
+        "/api/v1/incidents/inc-1/actions",
+        json={"action": "acknowledge", "seen_verdict": "ALERT"},
+        headers=svc,
+    )
     assert r.status_code in (401, 403)
 
 

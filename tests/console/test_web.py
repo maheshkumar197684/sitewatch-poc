@@ -97,7 +97,10 @@ def test_user_text_is_escaped_on_server_pages(
     evil = "<script>alert(1)</script>"
     ingest.incident("x-1", verdict="DISMISSED", reasons=[evil], camera="c<i>1</i>")
     ingest.incident("x-2", verdict="ALERT")
-    r = authed.post("/api/v1/incidents/x-2/actions", json={"action": "escalate", "note": evil})
+    r = authed.post(
+        "/api/v1/incidents/x-2/actions",
+        json={"action": "escalate", "note": evil, "seen_verdict": "ALERT"},
+    )
     assert r.status_code == 200
     for path in ("/noise", "/audit"):
         text = authed.get(path).text
@@ -117,7 +120,10 @@ def test_next_phase_is_labelled_mockup(authed: TestClient) -> None:
 
 
 def test_audit_filters(authed: TestClient, seeded: None) -> None:
-    authed.post("/api/v1/incidents/alert-new/actions", json={"action": "acknowledge"})
+    authed.post(
+        "/api/v1/incidents/alert-new/actions",
+        json={"action": "acknowledge", "seen_verdict": "ALERT"},
+    )
     rows = authed.get("/audit").text.count('data-testid="audit-row"')
     assert rows >= 5
     only = authed.get("/audit", params={"action": "acknowledge"}).text
@@ -138,7 +144,7 @@ def test_false_alarm_reasons_come_from_the_api_list(authed: TestClient) -> None:
 def test_api_security_unchanged_for_pages(authed: TestClient, seeded: None) -> None:
     r = authed.post(
         "/api/v1/incidents/alert-new/actions",
-        json={"action": "acknowledge"},
+        json={"action": "acknowledge", "seen_verdict": "ALERT"},
         headers={"Origin": "http://evil.example"},
     )
     assert r.status_code == 403

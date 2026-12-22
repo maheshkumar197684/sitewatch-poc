@@ -97,6 +97,7 @@ class Outcome(StrEnum):
     OK = "ok"
     NOT_FOUND = "not_found"
     CONFLICT = "conflict"
+    VERDICT_CHANGED = "verdict_changed"
 
 
 @dataclass(frozen=True)
@@ -662,10 +663,15 @@ class Repository:
         actor: str,
         note: str,
         reason: str | None,
+        seen_verdict: Verdict,
     ) -> tuple[Outcome, str | None]:
         """Set the status and write the audit row in one transaction.
 
-        Returns (outcome, previous_status). auto_closed incidents cannot be actioned.
+        Returns (outcome, previous_status). auto_closed incidents cannot be actioned
+        (CONFLICT). R47: if the stored verdict is now higher than ``seen_verdict`` (the
+        verdict the guard was looking at), nothing changes, the attempt is audited and
+        VERDICT_CHANGED is returned, so an action can never land on a raise the guard did
+        not see. The check and the update share one transaction.
         """
         at = self._clock.now()
         with self._lock, self._conn:
@@ -677,18 +683,32 @@ class Repository:
             previous = row["status"]
             if previous == "auto_closed":
                 return Outcome.CONFLICT, previous
-            self._conn.execute(
-                "UPDATE incidents SET status=? WHERE incident_id=?", (new_status, incident_id)
-            )
-            detail = {
-                "note": note,
-                "reason": reason,
-                "previous_status": previous,
-                "verdict": row["verdict"],
-            }
-            entry = self._audit_locked(actor, action, incident_id, detail, at)
+            stored = Verdict(row["verdict"])
+            if stored.rank > seen_verdict.rank:
+                detail = {
+                    "attempted": action,
+                    "seen_verdict": seen_verdict.value,
+                    "verdict": stored.value,
+                    "status": previous,
+                }
+                entry = self._audit_locked(
+                    actor, "action refused: verdict changed", incident_id, detail, at
+                )
+                outcome = Outcome.VERDICT_CHANGED
+            else:
+                self._conn.execute(
+                    "UPDATE incidents SET status=? WHERE incident_id=?", (new_status, incident_id)
+                )
+                detail = {
+                    "note": note,
+                    "reason": reason,
+                    "previous_status": previous,
+                    "verdict": stored.value,
+                }
+                entry = self._audit_locked(actor, action, incident_id, detail, at)
+                outcome = Outcome.OK
         self._notify([entry])
-        return Outcome.OK, previous
+        return outcome, previous
 
     # --- AI descriptions (Task 14) ------------------------------------------------
     def enrichment_pending(

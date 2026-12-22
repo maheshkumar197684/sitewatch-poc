@@ -28,7 +28,7 @@ from sitewatch.console.notify import (
     send_test_push,
 )
 from sitewatch.console.settings import ConsoleSettings, NotifySettings, url_class
-from sitewatch.contracts import IncidentUpsert
+from sitewatch.contracts import IncidentUpsert, Verdict
 from tests.conftest import FakeClock, valid_incident_kwargs
 
 SITE = "construction-b"
@@ -179,7 +179,13 @@ def test_raise_review_to_alert_pushes_once(pclient: TestClient, hdr: Any, fake: 
     # The guard acknowledges the REVIEW; the raise to ALERT reopens it (R29) and pushes.
     repo: Repository = pclient.app.state.repo  # type: ignore[attr-defined]
     repo.apply_guard_action(
-        "inc-1", action="acknowledge", new_status="acknowledged", actor="op", note="", reason=None
+        "inc-1",
+        action="acknowledge",
+        new_status="acknowledged",
+        actor="op",
+        note="",
+        reason=None,
+        seen_verdict=Verdict.REVIEW,
     )
     put(pclient, hdr, inc_json(verdict="ALERT", seq=2))
     inc = repo.get_incident("inc-1")

@@ -33,6 +33,7 @@
     audio: null,
     source: null,
     busy: false,
+    formVerdict: null, // R47: verdict shown when the open action form was opened
   };
 
   // ---------- DOM helpers -------------------------------------------------------------
@@ -567,6 +568,7 @@
   }
 
   function closeForms() {
+    state.formVerdict = null;
     for (const [btn, form] of [["btn-escalate", "form-escalate"], ["btn-false", "form-false"]]) {
       $(form).hidden = true;
       $(btn).setAttribute("aria-expanded", "false");
@@ -579,12 +581,20 @@
     if (wasOpen) return;
     $(formId).hidden = false;
     $(btnId).setAttribute("aria-expanded", "true");
+    // R47: the verdict on screen when the guard started this decision. A live raise while the
+    // form is open re-renders the chip, but the guard may not look up from the form.
+    state.formVerdict = state.incident ? state.incident.verdict : null;
     $(focusId).focus();
   }
 
   async function act(body, successText) {
     const id = state.selected;
-    if (id === null || state.busy) return;
+    if (id === null || state.busy || !state.incident) return;
+    // R47: tell the console which verdict the guard was looking at (when the form was opened,
+    // or now for one-click Acknowledge), so an action can never land on a raise (e.g.
+    // REVIEW -> ALERT) the guard did not see. The console answers 409 verdict_changed.
+    const seen = state.formVerdict || state.incident.verdict;
+    body = Object.assign({}, body, { seen_verdict: seen });
     state.busy = true;
     const buttons = document.querySelectorAll("#actions button");
     buttons.forEach((b) => (b.disabled = true));
@@ -603,6 +613,12 @@
         setFeedback(successText, "ok");
         state.incident = await res.json();
       } else if (res.status === 409) {
+        let detail = null;
+        try {
+          detail = (await res.json()).detail;
+        } catch (e) {
+          /* no JSON body */
+        }
         let current = state.incident;
         try {
           const r = await api("/incidents/" + encodeURIComponent(id));
@@ -610,7 +626,15 @@
         } catch (e) {
           /* keep what we have */
         }
-        setFeedback(conflictText(current), "error");
+        if (detail && detail.code === "verdict_changed") {
+          // Nothing was saved; the incident stays in the queue. Show the new verdict and make
+          // the guard look again before choosing (the form inputs are kept).
+          closeForms();
+          state.incident = current;
+          setFeedback(detail.message || "Verdict changed — review again.", "error");
+        } else {
+          setFeedback(conflictText(current), "error");
+        }
       } else if (res.status === 404) {
         setFeedback("This incident no longer exists.", "error");
       } else if (res.status === 422) {

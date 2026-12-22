@@ -110,7 +110,12 @@ def test_alert_reaches_the_phone_user(stack: Stack, ntfy_url: str) -> None:
     finally:
         stack.client.post(
             f"/api/v1/incidents/{iid}/actions",
-            json={"action": "false_alarm", "reason": "other", "note": "stack push test"},
+            json={
+                "action": "false_alarm",
+                "reason": "other",
+                "note": "stack push test",
+                "seen_verdict": "ALERT",
+            },
         )
 
 

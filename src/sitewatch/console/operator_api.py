@@ -214,6 +214,9 @@ class ActionBody(BaseModel):
     action: Literal["acknowledge", "escalate", "false_alarm"]
     note: str = Field(default="", max_length=500)
     reason: str | None = None
+    # R47: the verdict shown to the guard when they chose the action. Required: the only
+    # client is our own UI, and an action without it could land on an unseen raise.
+    seen_verdict: Verdict
 
 
 @router.post("/incidents/{incident_id}/actions", dependencies=[Depends(csrf_guard)])
@@ -234,11 +237,23 @@ def post_action(
         actor=user,
         note=_CONTROL_CHARS.sub("", body.note),
         reason=reason,
+        seen_verdict=body.seen_verdict,
     )
     if outcome is Outcome.NOT_FOUND:
         raise HTTPException(status_code=404, detail="incident not found")
     if outcome is Outcome.CONFLICT:
         raise HTTPException(status_code=409, detail="incident is auto-closed")
+    if outcome is Outcome.VERDICT_CHANGED:
+        current = repo.get_incident(incident_id)
+        verdict = current.verdict.value if current is not None else "a higher verdict"
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "verdict_changed",
+                "verdict": verdict,
+                "message": f"Verdict changed to {verdict} — review again.",
+            },
+        )
     inc = repo.get_incident(incident_id)
     assert inc is not None
     bus: EventBus = request.app.state.bus
