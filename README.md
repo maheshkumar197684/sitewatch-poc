@@ -46,6 +46,6 @@ $env:SITEWATCH_STACK=1; uv run pytest -m stack -v
 Console: http://127.0.0.1:8080. Frigate UI: https://127.0.0.1:8971 (user `admin`; the first
 start prints its password in `docker compose logs frigate`). Footage: `simulator/footage/README.md`.
 
-Phone push for ALERTs (self-hosted ntfy, profile `notify`): `docs/demo-push.md`.
+Phone push for ALERTs (self-hosted ntfy, profile `notify`, phone over Tailscale): `docs/demo-push.md`.
 `docker compose --profile demo --profile notify up -d`, then
 `uv run --env-file .env sitewatch push-test`. Stack tests: `uv run --env-file .env pytest -m stack`.

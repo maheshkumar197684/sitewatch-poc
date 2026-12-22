@@ -104,7 +104,7 @@ def put_incident(
             and stored.verdict is Verdict.ALERT
             and repo.claim_push(incident_id, now)
         ):
-            notifier.alert(incident_id)  # only enqueues; never blocks ingest
+            notifier.alert(incident_id, site_id)  # only schedules; never blocks ingest
     return {"applied": applied}
 
 

@@ -11,8 +11,9 @@
 # (127.0.0.1:8080) and Frigate's authenticated UI (127.0.0.1:8971) are published, and only
 # on localhost. MQTT, RTSP and Frigate's unauthenticated API (:5000) stay on the compose network.
 # The one documented exception is ntfy (profile notify) on ${NTFY_BIND}:2586: the phone must
-# reach it over Wi-Fi. It defaults to 127.0.0.1, requires a login for everything (deny-all), and
-# NTFY_BIND is set to the laptop's Wi-Fi IP (never 0.0.0.0) only for a phone demo.
+# reach it. It defaults to 127.0.0.1 and requires a login for everything (deny-all). For a phone
+# demo NTFY_BIND is the laptop's Tailscale 100.x address (encrypted); a plain Wi-Fi address needs
+# NTFY_ALLOW_CLEARTEXT_LAN=true (ntfy and the console refuse otherwise). Never 0.0.0.0.
 
 name: sitewatch
 
@@ -162,6 +163,11 @@ services:
       NTFY_PUBLISHER_USER: ${NTFY_PUBLISHER_USER:-}
       NTFY_PUBLISHER_PASSWORD: ${NTFY_PUBLISHER_PASSWORD:-}
       CONSOLE_PUBLIC_URL: ${CONSOLE_PUBLIC_URL:-}
+      # Same values the ntfy service uses: the console refuses to push over a cleartext LAN
+      # binding unless NTFY_ALLOW_CLEARTEXT_LAN=true (R40).
+      NTFY_BIND: ${NTFY_BIND:-127.0.0.1}
+      NTFY_ALLOW_CLEARTEXT_LAN: ${NTFY_ALLOW_CLEARTEXT_LAN:-false}
+      NTFY_ATTACH_SNAPSHOT: ${NTFY_ATTACH_SNAPSHOT:-true}
     volumes:
       # Must exist on the host first (`uv run sitewatch new-site-key <site>`), or Docker
       # creates a directory in its place.
@@ -255,14 +261,19 @@ services:
       NTFY_PUBLISHER_TOKEN: ${NTFY_PUBLISHER_TOKEN:-}
       NTFY_PHONE_USER: ${NTFY_PHONE_USER:-}
       NTFY_PHONE_PASSWORD: ${NTFY_PHONE_PASSWORD:-}
+      # The address the port below is published on; the entrypoint refuses a LAN address
+      # without NTFY_ALLOW_CLEARTEXT_LAN=true and always refuses a wildcard (R40).
+      NTFY_BIND: ${NTFY_BIND:-127.0.0.1}
+      NTFY_ALLOW_CLEARTEXT_LAN: ${NTFY_ALLOW_CLEARTEXT_LAN:-false}
     volumes:
       - ./config/ntfy/server.yml:/etc/ntfy/server.yml:ro
       - ./config/ntfy/entrypoint.sh:/etc/ntfy/entrypoint.sh:ro
       # Auth DB, message cache and snapshot attachments (expire after 3 h).
       - ${SITEWATCH_DATA_DIR}/ntfy:/var/lib/ntfy
     ports:
-      # The documented exception to localhost-only: NTFY_BIND = the laptop's Wi-Fi IP for a
-      # phone demo, never 0.0.0.0. Login required for everything (auth-default-access deny-all).
+      # The documented exception to localhost-only: NTFY_BIND = the laptop's Tailscale 100.x IP
+      # for a phone demo (Wi-Fi IP only with NTFY_ALLOW_CLEARTEXT_LAN=true), never 0.0.0.0.
+      # Login required for everything (auth-default-access deny-all).
       - "${NTFY_BIND:-127.0.0.1}:2586:80"
     healthcheck:
       test:

@@ -42,7 +42,7 @@ def create_app(
     if notifier_factory is not None:
         notifier = notifier_factory(repo)
     else:
-        notifier = Notifier(settings.notify, repo)
+        notifier = Notifier(settings.notify, repo, clock)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:

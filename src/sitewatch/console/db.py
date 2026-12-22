@@ -31,8 +31,7 @@ CREATE TABLE IF NOT EXISTS incidents (
     status TEXT NOT NULL CHECK (status IN
         ('open','acknowledged','escalated','false_alarm','auto_closed')),
     description TEXT,
-    clock_skew INTEGER NOT NULL DEFAULT 0,
-    notified_at TEXT
+    clock_skew INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_incidents_started ON incidents(started_at);
 CREATE INDEX IF NOT EXISTS idx_incidents_site ON incidents(site_id, camera, started_at);
@@ -46,6 +45,15 @@ CREATE TABLE IF NOT EXISTS motion_triggers (
     UNIQUE (site_id, camera, at)
 );
 CREATE INDEX IF NOT EXISTS idx_motion_at ON motion_triggers(at);
+-- Phone push per incident (Task 12b, R37/R40). One row per incident, created by the upsert that
+-- first stored it as ALERT. pending -> sending -> sent | pending (retry) | failed.
+CREATE TABLE IF NOT EXISTS pushes (
+    incident_id TEXT PRIMARY KEY, site_id TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('pending','sending','sent','failed')),
+    attempts INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL,
+    next_attempt_at TEXT NOT NULL, updated_at TEXT NOT NULL, last_status TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_pushes_due ON pushes(state, next_attempt_at);
 CREATE TABLE IF NOT EXISTS audit (
     id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, actor TEXT NOT NULL,
     action TEXT NOT NULL, incident_id TEXT, detail_json TEXT NOT NULL
@@ -57,7 +65,6 @@ _MOTION_WINDOW = timedelta(seconds=10)
 _MIGRATIONS = (
     ("incidents", "clock_skew", "INTEGER NOT NULL DEFAULT 0"),
     ("sites", "clock_skew_s", "REAL"),
-    ("incidents", "notified_at", "TEXT"),
 )
 
 
@@ -161,6 +168,19 @@ def _row_to_incident(r: sqlite3.Row) -> StoredIncident:
         description=r["description"],
         clock_skew=bool(r["clock_skew"]),
     )
+
+
+def _push_row(r: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "incident_id": r["incident_id"],
+        "site_id": r["site_id"],
+        "state": r["state"],
+        "attempts": r["attempts"],
+        "created_at": _dt(r["created_at"]),
+        "next_attempt_at": _dt(r["next_attempt_at"]),
+        "updated_at": _dt(r["updated_at"]),
+        "last_status": r["last_status"],
+    }
 
 
 class Repository:
@@ -411,20 +431,87 @@ class Repository:
             )
         return UpsertResult.APPLIED
 
+    # --- phone push state (Task 12b) ------------------------------------------------
     def claim_push(self, incident_id: str, alert_received_at: datetime) -> bool:
-        """Claim the one phone push of an incident (Task 12b, R37). True exactly once.
+        """Create the incident's one push row (state pending). True exactly once.
 
         Only the upsert that first stored the incident as ALERT can claim it (its receive time
-        is first_alert_received_at), so later upserts, a raise of an older ALERT after push was
-        switched on, and a restarted console never push again. notified_at persists the claim.
+        is first_alert_received_at), so later upserts, guard actions, a raise of an older ALERT
+        after push was switched on, and a restarted console never create a second push.
         """
+        now = _ts(self._clock.now())
         with self._lock, self._conn:
             cur = self._conn.execute(
-                "UPDATE incidents SET notified_at=? WHERE incident_id=? AND verdict='ALERT' "
-                "AND notified_at IS NULL AND first_alert_received_at=?",
-                (_ts(self._clock.now()), incident_id, _ts(alert_received_at)),
+                "INSERT INTO pushes (incident_id, site_id, state, attempts, created_at, "
+                "next_attempt_at, updated_at) SELECT incident_id, site_id, 'pending', 0, ?, ?, ? "
+                "FROM incidents WHERE incident_id=? AND verdict='ALERT' "
+                "AND first_alert_received_at=? "
+                "AND NOT EXISTS (SELECT 1 FROM pushes p WHERE p.incident_id=incidents.incident_id)",
+                (now, now, now, incident_id, _ts(alert_received_at)),
             )
             return cur.rowcount == 1
+
+    def get_push(self, incident_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            r = self._conn.execute(
+                "SELECT * FROM pushes WHERE incident_id=?", (incident_id,)
+            ).fetchone()
+        return None if r is None else _push_row(r)
+
+    def begin_push_attempt(self, incident_id: str) -> int | None:
+        """pending -> sending, atomically. Returns the attempt number, or None if the push is
+        not pending (already sent, failed, or being sent): the guard against sending twice."""
+        now = _ts(self._clock.now())
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                "UPDATE pushes SET state='sending', attempts=attempts+1, updated_at=? "
+                "WHERE incident_id=? AND state='pending'",
+                (now, incident_id),
+            )
+            if cur.rowcount != 1:
+                return None
+            r = self._conn.execute(
+                "SELECT attempts FROM pushes WHERE incident_id=?", (incident_id,)
+            ).fetchone()
+            return int(r["attempts"])
+
+    def finish_push(
+        self, incident_id: str, state: str, status: str, retry_at: datetime | None = None
+    ) -> None:
+        """sending -> sent | failed | pending (retry_at = next attempt)."""
+        now = self._clock.now()
+        next_at = _ts(retry_at if retry_at is not None else now)
+        with self._lock, self._conn:
+            self._conn.execute(
+                "UPDATE pushes SET state=?, last_status=?, next_attempt_at=?, updated_at=? "
+                "WHERE incident_id=?",
+                (state, status, next_at, _ts(now), incident_id),
+            )
+
+    def defer_push(self, incident_id: str, retry_at: datetime, status: str) -> None:
+        """Keep a pending push pending, due again at retry_at (e.g. its site queue was full)."""
+        with self._lock, self._conn:
+            self._conn.execute(
+                "UPDATE pushes SET next_attempt_at=?, last_status=?, updated_at=? "
+                "WHERE incident_id=? AND state='pending'",
+                (_ts(retry_at), status, _ts(self._clock.now()), incident_id),
+            )
+
+    def due_pushes(self, now: datetime, limit: int = 200) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM pushes WHERE state='pending' AND next_attempt_at<=? "
+                "ORDER BY next_attempt_at, created_at LIMIT ?",
+                (_ts(now), limit),
+            ).fetchall()
+        return [_push_row(r) for r in rows]
+
+    def pushes_in_state(self, state: str) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM pushes WHERE state=? ORDER BY created_at", (state,)
+            ).fetchall()
+        return [_push_row(r) for r in rows]
 
     def get_incident(self, incident_id: str) -> StoredIncident | None:
         with self._lock:

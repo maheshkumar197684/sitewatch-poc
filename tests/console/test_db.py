@@ -88,7 +88,7 @@ def test_old_database_gets_clock_skew_columns(tmp_path) -> None:
     repo = Repository(path, FakeClock(datetime(2026, 12, 21, 23, 0, tzinfo=UTC)))
     cols = {r["name"] for r in repo._conn.execute("PRAGMA table_info(incidents)")}  # pyright: ignore[reportPrivateUsage]
     site_cols = {r["name"] for r in repo._conn.execute("PRAGMA table_info(sites)")}  # pyright: ignore[reportPrivateUsage]
-    assert "clock_skew" in cols and "clock_skew_s" in site_cols and "notified_at" in cols
+    assert "clock_skew" in cols and "clock_skew_s" in site_cols
     repo.close()
 
 

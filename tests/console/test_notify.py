@@ -1,4 +1,4 @@
-"""Phone push for ALERTs via ntfy (Task 12b, R37). The ntfy server is faked with MockTransport."""
+"""Phone push for ALERTs via ntfy (Task 12b, R37/R40). ntfy is faked with httpx.MockTransport."""
 
 import asyncio
 import base64
@@ -8,7 +8,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 
 from sitewatch.console.app import create_app
 from sitewatch.console.db import Repository
+from sitewatch.console.media import store_media
 from sitewatch.console.notify import (
     Notifier,
     PushMessage,
@@ -34,9 +35,10 @@ SITE = "construction-b"
 JPEG = b"\xff\xd8\xff\xe0" + b"0" * 100
 TOKEN = "tk_secrettoken0123456789abcdefg"
 PASSWORD = "pub-password-very-secret"
+TOPIC = "sitewatch-0123456789abcdef"
 NTFY = NotifySettings(
     url="http://ntfy:80",
-    topic="sitewatch-test",
+    topic=TOPIC,
     user="sitewatch-pub",
     password=PASSWORD,
     public_url="http://127.0.0.1:8080",
@@ -84,11 +86,16 @@ def inc_json(iid: str = "inc-1", **over: Any) -> dict[str, Any]:
 
 
 def make_notifier(
-    repo: Repository, fake: FakeNtfy, settings: NotifySettings = NTFY, **kw: Any
+    repo: Repository,
+    fake: FakeNtfy,
+    clock: FakeClock,
+    settings: NotifySettings = NTFY,
+    **kw: Any,
 ) -> Notifier:
-    opts: dict[str, Any] = {"snapshot_wait": 0.3, "backoff": (0.0, 0.0, 0.0)}
+    # The periodic sweeper is effectively off; tests call sweep() after advancing the clock.
+    opts: dict[str, Any] = {"snapshot_wait": 0.3, "sweep_interval": 3600.0}
     opts.update(kw)
-    return Notifier(settings, repo, transport=fake.transport(), **opts)
+    return Notifier(settings, repo, clock, transport=fake.transport(), **opts)
 
 
 @pytest.fixture
@@ -98,9 +105,11 @@ def fake() -> FakeNtfy:
 
 @pytest.fixture
 def push_app(settings: ConsoleSettings, clock: FakeClock, fake: FakeNtfy) -> Callable[..., FastAPI]:
-    def make(**kw: Any) -> FastAPI:
-        cfg = replace(settings, notify=NTFY)
-        return create_app(cfg, clock, notifier_factory=lambda r: make_notifier(r, fake, **kw))
+    def make(notify: NotifySettings = NTFY, **kw: Any) -> FastAPI:
+        cfg = replace(settings, notify=notify)
+        return create_app(
+            cfg, clock, notifier_factory=lambda r: make_notifier(r, fake, clock, notify, **kw)
+        )
 
     return make
 
@@ -142,7 +151,7 @@ def test_new_alert_pushes_once(pclient: TestClient, hdr: Any, fake: FakeNtfy) ->
     fake.wait_for(1)
     req = fake.requests[0]
     assert req.method == "PUT"
-    assert str(req.url) == "http://ntfy/sitewatch-test"  # httpx drops the default :80
+    assert str(req.url) == "http://ntfy/" + TOPIC  # httpx drops the default :80
     assert header_text(req.headers["Title"]) == "ALERT · construction-b · front"
     assert req.headers["Priority"] == "high"
     assert req.headers["Tags"] == "rotating_light"
@@ -283,18 +292,45 @@ def test_reasons_are_capped(repo: Repository) -> None:
     assert "reason 2" in body and "reason 3" not in body
 
 
-# --- delivery --------------------------------------------------------------------------
+# --- delivery: persisted state, retries, fairness, restart ------------------------------
 
 
-def run_one(repo: Repository, fake: FakeNtfy, **kw: Any) -> None:
+def claim(repo: Repository, clock: FakeClock, iid: str = "inc-1", site: str = SITE) -> None:
+    kw = valid_incident_kwargs(incident_id=iid, site_id=site)
+    repo.upsert_incident(IncidentUpsert(**kw), clock.now())
+    assert repo.claim_push(iid, clock.now())
 
-    repo.upsert_incident(IncidentUpsert(**valid_incident_kwargs(site_id=SITE)))
+
+def notify_audit(repo: Repository) -> list[dict[str, Any]]:
+    return [e for e in reversed(repo.list_audit()) if e["actor"] == "system:notify"]
+
+
+async def settle_rounds(
+    n: Notifier, clock: FakeClock, rounds: int = 6, step: float = 200.0
+) -> None:
+    """Let retries come due: advance the clock past each backoff and sweep."""
+    await n.idle()
+    for _ in range(rounds):
+        clock.advance(step)
+        await n.sweep()
+        await n.idle()
+
+
+def run_one(
+    repo: Repository,
+    fake: FakeNtfy,
+    clock: FakeClock,
+    settings: NotifySettings = NTFY,
+    step: float = 200.0,
+    **kw: Any,
+) -> None:
+    claim(repo, clock)
 
     async def main() -> None:
-        n = make_notifier(repo, fake, snapshot_wait=0.0, **kw)
+        n = make_notifier(repo, fake, clock, settings, snapshot_wait=0.0, **kw)
         await n.start()
-        n.alert("inc-1")
-        await n.drain(timeout=5)
+        n.alert("inc-1", SITE)
+        await settle_rounds(n, clock, step=step)
         await n.stop()
 
     asyncio.run(main())
@@ -302,72 +338,255 @@ def run_one(repo: Repository, fake: FakeNtfy, **kw: Any) -> None:
 
 @pytest.mark.parametrize("failure", [503, 500, 429, httpx.ConnectError("refused")])
 def test_retries_on_5xx_429_and_network_errors(
-    repo: Repository, failure: int | Exception, caplog: pytest.LogCaptureFixture
+    repo: Repository, clock: FakeClock, failure: int | Exception
 ) -> None:
     fake = FakeNtfy([failure, failure])
-    run_one(repo, fake)
+    run_one(repo, fake, clock)
     assert len(fake.requests) == 3
-    assert audit_actions(repo) == ["push sent"]
+    entries = notify_audit(repo)
+    assert [e["action"] for e in entries] == ["push failed", "push failed", "push sent"]
+    assert [e["detail"]["attempt"] for e in entries] == [1, 2, 3]
+    assert entries[0]["detail"]["final"] is False and entries[0]["detail"]["retry_in_s"] == 15
+    push = repo.get_push("inc-1")
+    assert push is not None and push["state"] == "sent" and push["attempts"] == 3
 
 
-def test_gives_up_after_three_retries(repo: Repository, caplog: pytest.LogCaptureFixture) -> None:
-    fake = FakeNtfy([502, 502, 502, 502, 502])
+def test_gives_up_after_three_retries(
+    repo: Repository, clock: FakeClock, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake = FakeNtfy([502] * 6)
     with caplog.at_level(logging.WARNING):
-        run_one(repo, fake)
+        run_one(repo, fake, clock)
     assert len(fake.requests) == 4  # first try + 3 retries
-    entries = [e for e in repo.list_audit() if e["actor"] == "system:notify"]
-    assert [e["action"] for e in entries] == ["push failed"]
-    assert entries[0]["detail"]["status"] == 502
-    assert "push" in caplog.text
+    entries = notify_audit(repo)
+    assert [e["detail"]["final"] for e in entries] == [False, False, False, True]
+    assert entries[-1]["detail"]["status"] == 502
+    push = repo.get_push("inc-1")
+    assert push is not None and push["state"] == "failed"
+    assert "giving up" in caplog.text
+
+
+def test_retries_stay_within_max_age(repo: Repository, clock: FakeClock) -> None:
+    fake = FakeNtfy([503] * 6)
+    # Attempt 1 at 0 s (retry at 15 s fits in 70 s); attempt 2 at 20 s, its retry at 80 s does not.
+    run_one(repo, fake, clock, step=20.0, max_age=timedelta(seconds=70))
+    assert len(fake.requests) == 2
+    push = repo.get_push("inc-1")
+    assert push is not None and push["state"] == "failed"
 
 
 @pytest.mark.parametrize("status", [400, 401, 403, 413])
-def test_no_retry_on_4xx(repo: Repository, status: int, caplog: pytest.LogCaptureFixture) -> None:
+def test_no_retry_on_4xx(
+    repo: Repository, clock: FakeClock, status: int, caplog: pytest.LogCaptureFixture
+) -> None:
     fake = FakeNtfy([status])
     with caplog.at_level(logging.WARNING):
-        run_one(repo, fake)
+        run_one(repo, fake, clock)
     assert len(fake.requests) == 1
-    entries = [e for e in repo.list_audit() if e["actor"] == "system:notify"]
-    assert entries[0]["action"] == "push failed"
-    assert entries[0]["detail"]["status"] == status
-    assert str(status) in caplog.text
+    entries = notify_audit(repo)
+    assert [e["action"] for e in entries] == ["push failed"]
+    assert entries[0]["detail"] == {"status": status, "attempt": 1, "final": True}
+    assert str(status) in caplog.text and "not retried" in caplog.text
 
 
-def test_full_queue_drops_and_logs(repo: Repository, caplog: pytest.LogCaptureFixture) -> None:
+def test_no_duplicate_after_success(repo: Repository, clock: FakeClock) -> None:
     fake = FakeNtfy()
+    claim(repo, clock)
 
     async def main() -> None:
-        n = make_notifier(repo, fake, queue_size=1, workers=0)  # nothing consumes the queue
+        n = make_notifier(repo, fake, clock, snapshot_wait=0.0)
         await n.start()
-        n.alert("inc-1")
-        n.alert("inc-2")
-        await asyncio.sleep(0.05)  # let the thread-safe enqueue callbacks run
+        n.alert("inc-1", SITE)
+        await n.idle()
+        n.alert("inc-1", SITE)  # a stray second call
+        await settle_rounds(n, clock)
+        await n.stop()
+        n2 = make_notifier(repo, fake, clock, snapshot_wait=0.0)  # restart
+        await n2.start()
+        await settle_rounds(n2, clock)
+        await n2.stop()
+
+    asyncio.run(main())
+    assert len(fake.requests) == 1
+    assert repo.claim_push("inc-1", clock.now()) is False
+
+
+def test_flood_from_one_site_does_not_block_another(repo: Repository, clock: FakeClock) -> None:
+    gate = threading.Event()
+    order: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        gate.wait(5)
+        order.append(header_text(request.headers["Title"]))
+        return httpx.Response(200)
+
+    flood = [f"a-{i}" for i in range(10)]
+    for iid in flood:
+        claim(repo, clock, iid, "warehouse-a")
+    claim(repo, clock, "b-0", SITE)
+    settings = replace(NTFY, attach_snapshot=False)
+
+    async def main() -> None:
+        n = Notifier(
+            settings,
+            repo,
+            clock,
+            transport=httpx.MockTransport(handler),
+            workers=1,
+            per_site_queue=3,
+            sweep_interval=3600.0,
+        )
+        await n.start()
+        for iid in flood:
+            n.alert(iid, "warehouse-a")
+        await asyncio.sleep(0.05)
+        n.alert("b-0", SITE)  # arrives after the whole flood
+        await asyncio.sleep(0.05)
+        gate.set()
+        await n.idle()
+        assert sum(1 for t in order if t.endswith(SITE + " · front")) == 1
+        # Site B is served within the first round-robin turns, not after site A's flood.
+        assert any(SITE in t for t in order[:3]), order
+        await settle_rounds(n, clock, rounds=4)  # deferred site A pushes come back
+        await n.stop()
+
+    asyncio.run(main())
+    states = {i: (repo.get_push(i) or {}).get("state") for i in [*flood, "b-0"]}
+    assert set(states.values()) == {"sent"}, states
+    assert len(order) == 11  # each exactly once
+    deferred = [e for e in notify_audit(repo) if e["action"] == "push deferred"]
+    assert deferred and all(e["incident_id"].startswith("a-") for e in deferred)
+
+
+def test_deferred_or_unstarted_push_is_retried_by_sweeper(
+    repo: Repository, clock: FakeClock
+) -> None:
+    """alert() while the notifier is not running (or a deferral) is not lost."""
+    fake = FakeNtfy()
+    claim(repo, clock)
+
+    async def main() -> None:
+        n = make_notifier(repo, fake, clock, snapshot_wait=0.0)
+        n.alert("inc-1", SITE)  # not started yet: nothing scheduled
+        await n.start()
+        await n.idle()
+        assert fake.requests == []  # brand-new push: left to the live path for a moment
+        clock.advance(30)
+        await n.sweep()
+        await n.idle()
+        await n.stop()
+
+    asyncio.run(main())
+    assert len(fake.requests) == 1
+    push = repo.get_push("inc-1")
+    assert push is not None and push["state"] == "sent"
+
+
+def test_restart_marks_in_flight_push_failed_and_resumes_pending(
+    repo: Repository, clock: FakeClock, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake = FakeNtfy()
+    claim(repo, clock, "inc-1")
+    claim(repo, clock, "inc-2")
+    assert repo.begin_push_attempt("inc-1") == 1  # console "crashed" while sending inc-1
+    clock.advance(60)
+
+    async def main() -> None:
+        n = make_notifier(repo, fake, clock, snapshot_wait=0.0)
+        await n.start()  # recovery + first sweep
+        await n.idle()
         await n.stop()
 
     with caplog.at_level(logging.WARNING):
         asyncio.run(main())
-    assert "queue full" in caplog.text and "inc-2" in caplog.text
-    entries = [e for e in repo.list_audit() if e["actor"] == "system:notify"]
-    assert [(e["action"], e["incident_id"]) for e in entries] == [("push failed", "inc-2")]
-    assert entries[0]["detail"]["status"] == "queue full"
+    p1, p2 = repo.get_push("inc-1"), repo.get_push("inc-2")
+    assert p1 is not None and p1["state"] == "failed"
+    assert p2 is not None and p2["state"] == "sent"
+    assert len(fake.requests) == 1  # only inc-2: no possible duplicate for inc-1
+    failed = [e for e in notify_audit(repo) if e["incident_id"] == "inc-1"]
+    assert failed[0]["action"] == "push failed" and failed[0]["detail"]["final"] is True
+    assert "outcome unknown" in failed[0]["detail"]["status"]
+
+
+def test_pending_push_older_than_max_age_expires(repo: Repository, clock: FakeClock) -> None:
+    fake = FakeNtfy()
+    claim(repo, clock)
+    clock.advance(11 * 60)
+
+    async def main() -> None:
+        n = make_notifier(repo, fake, clock, snapshot_wait=0.0)
+        await n.start()
+        await n.idle()
+        await n.stop()
+
+    asyncio.run(main())
     assert fake.requests == []
+    entries = notify_audit(repo)
+    assert entries[0]["detail"]["status"] == "expired"
+    push = repo.get_push("inc-1")
+    assert push is not None and push["state"] == "failed"
 
 
-def test_alert_does_not_block_the_caller(repo: Repository) -> None:
-    """A hung ntfy server must not slow ingest: alert() only enqueues."""
+def test_snapshot_wait_does_not_occupy_a_worker(
+    repo: Repository, clock: FakeClock, tmp_path: Path
+) -> None:
+    """One worker; incident 1 waits for its snapshot while incident 2 (snapshot stored) goes."""
+    fake = FakeNtfy()
+    claim(repo, clock, "inc-1")
+    claim(repo, clock, "inc-2")
+
+    async def main(tmp: Path) -> None:
+        stored = store_media(tmp, SITE, "inc-2", "snapshot.jpg", JPEG)
+        repo.save_media("inc-2", SITE, "snapshot", str(stored), len(JPEG))
+        n = make_notifier(repo, fake, clock, workers=1, snapshot_wait=2.0)
+        await n.start()
+        n.alert("inc-1", SITE)
+        n.alert("inc-2", SITE)
+        t0 = time.monotonic()
+        while len(fake.requests) < 1 and time.monotonic() - t0 < 1.5:
+            await asyncio.sleep(0.01)
+        assert len(fake.requests) == 1 and time.monotonic() - t0 < 1.5
+        assert fake.bodies[0] == JPEG  # inc-2, with its snapshot, did not wait behind inc-1
+        n.snapshot_stored("inc-1")  # no snapshot file, but it ends the wait early
+        await n.idle()
+        await n.stop()
+
+    asyncio.run(main(tmp_path))
+    assert len(fake.requests) == 2
+
+
+def test_attach_snapshot_off_sends_text_only_without_waiting(
+    push_app: Callable[..., FastAPI], hdr: Any, fake: FakeNtfy
+) -> None:
+    app = push_app(notify=replace(NTFY, attach_snapshot=False), snapshot_wait=5.0)
+    with TestClient(app) as c:
+        put_snapshot(c, hdr)
+        t0 = time.monotonic()
+        put(c, hdr, inc_json())
+        fake.wait_for(1, timeout=2.0)
+        assert time.monotonic() - t0 < 2.0  # no snapshot wait at all
+    assert "Filename" not in fake.requests[0].headers
+    assert "Rule: night-person" in fake.bodies[0].decode()
+
+
+def test_alert_does_not_block_the_caller(repo: Repository, clock: FakeClock) -> None:
+    """A hung ntfy server must not slow ingest: alert() only schedules."""
     gate = threading.Event()
 
     def slow(request: httpx.Request) -> httpx.Response:
         gate.wait(2)
         return httpx.Response(200)
 
+    claim(repo, clock)
+
     async def main() -> None:
-        n = Notifier(NTFY, repo, transport=httpx.MockTransport(slow), snapshot_wait=0.0)
+        n = Notifier(NTFY, repo, clock, transport=httpx.MockTransport(slow), snapshot_wait=0.0)
         await n.start()
         t0 = time.monotonic()
-        await asyncio.to_thread(n.alert, "inc-1")
+        await asyncio.to_thread(n.alert, "inc-1", SITE)
         assert time.monotonic() - t0 < 0.5
         gate.set()
+        await n.idle()
         await n.stop()
 
     asyncio.run(main())
@@ -377,11 +596,11 @@ def test_alert_does_not_block_the_caller(repo: Repository) -> None:
 
 
 def test_basic_auth_header_and_password_never_logged(
-    repo: Repository, caplog: pytest.LogCaptureFixture
+    repo: Repository, clock: FakeClock, caplog: pytest.LogCaptureFixture
 ) -> None:
     fake = FakeNtfy([503, 401])
     with caplog.at_level(logging.DEBUG):
-        run_one(repo, fake)
+        run_one(repo, fake, clock)
     expected = base64.b64encode(f"sitewatch-pub:{PASSWORD}".encode()).decode()
     assert fake.requests[0].headers["Authorization"] == f"Basic {expected}"
     assert PASSWORD not in caplog.text and expected not in caplog.text
@@ -391,12 +610,12 @@ def test_basic_auth_header_and_password_never_logged(
 
 
 def test_bearer_token_preferred_and_never_logged(
-    repo: Repository, caplog: pytest.LogCaptureFixture
+    repo: Repository, clock: FakeClock, caplog: pytest.LogCaptureFixture
 ) -> None:
     fake = FakeNtfy([httpx.ConnectError(f"boom http://x:{TOKEN}@ntfy"), 403])
     settings = replace(NTFY, token=TOKEN)
     with caplog.at_level(logging.DEBUG):
-        run_one(repo, fake, settings=settings)
+        run_one(repo, fake, clock, settings)
     assert fake.requests[0].headers["Authorization"] == f"Bearer {TOKEN}"
     assert TOKEN not in caplog.text
     assert PASSWORD not in caplog.text
@@ -427,30 +646,85 @@ def test_from_env_reads_all_variables() -> None:
     s = NotifySettings.from_env(
         {
             "NTFY_URL": "http://ntfy:80/",
-            "NTFY_TOPIC": "sitewatch-abc",
+            "NTFY_TOPIC": TOPIC,
             "NTFY_PUBLISHER_TOKEN": TOKEN,
             "NTFY_PUBLISHER_USER": "pub",
             "NTFY_PUBLISHER_PASSWORD": PASSWORD,
             "CONSOLE_PUBLIC_URL": "http://127.0.0.1:8080/",
+            "NTFY_BIND": "100.101.102.103",
+            "NTFY_ATTACH_SNAPSHOT": "false",
         }
     )
-    assert s.enabled and s.url == "http://ntfy:80" and s.topic == "sitewatch-abc"
+    assert s.enabled and s.url == "http://ntfy:80" and s.topic == TOPIC
     assert s.token == TOKEN and s.user == "pub" and s.password == PASSWORD
     assert s.public_url == "http://127.0.0.1:8080"
+    assert s.bind == "100.101.102.103" and s.attach_snapshot is False
+    assert s.allow_cleartext_lan is False
+    s.validate()
+    defaults = NotifySettings.from_env({"NTFY_URL": "http://ntfy:80"})
+    assert defaults.bind == "127.0.0.1" and defaults.attach_snapshot is True
+
+
+BASE = {"NTFY_URL": "http://ntfy:80", "NTFY_TOPIC": TOPIC, "NTFY_PUBLISHER_TOKEN": TOKEN}
 
 
 @pytest.mark.parametrize(
-    "env",
+    ("env", "needle"),
     [
-        {"NTFY_URL": "http://ntfy:80"},  # no topic
-        {"NTFY_URL": "http://ntfy:80", "NTFY_TOPIC": "t"},  # no credentials
-        {"NTFY_URL": "http://ntfy:80", "NTFY_TOPIC": "a/b", "NTFY_PUBLISHER_TOKEN": TOKEN},
+        ({"NTFY_URL": "http://ntfy:80"}, "NTFY_TOPIC"),
+        ({**BASE, "NTFY_TOPIC": "a/b"}, "NTFY_TOPIC"),
+        ({**BASE, "NTFY_TOPIC": "sitewatch-change-me"}, "placeholder"),
+        ({**BASE, "NTFY_TOPIC": "sitewatch-0123456789abc"}, "24"),  # 23 chars
+        ({**BASE, "NTFY_PUBLISHER_TOKEN": ""}, "NTFY_PUBLISHER_USER"),
+        ({**BASE, "NTFY_BIND": "0.0.0.0"}, "wildcard"),
+        ({**BASE, "NTFY_BIND": "0.0.0.0", "NTFY_ALLOW_CLEARTEXT_LAN": "true"}, "wildcard"),
+        ({**BASE, "NTFY_BIND": "::"}, "wildcard"),
+        ({**BASE, "NTFY_BIND": "192.168.1.20"}, "NTFY_ALLOW_CLEARTEXT_LAN"),
+        ({**BASE, "NTFY_BIND": "10.0.0.5"}, "Tailscale"),
+        ({**BASE, "NTFY_BIND": "100.128.0.1"}, "cleartext"),  # just outside 100.64.0.0/10
+        ({**BASE, "NTFY_BIND": "laptop.local"}, "IP address"),
     ],
 )
-def test_incomplete_config_fails_fast(env: dict[str, str]) -> None:
+def test_unsafe_or_incomplete_config_fails_fast(env: dict[str, str], needle: str) -> None:
     with pytest.raises(ValueError) as exc:
         NotifySettings.from_env(env).validate()
+    assert needle in str(exc.value)
     assert TOKEN not in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    "bind", ["127.0.0.1", "127.0.0.2", "::1", "100.64.0.1", "100.100.1.2", "100.127.255.254"]
+)
+def test_loopback_and_tailscale_binds_are_accepted(bind: str) -> None:
+    s = NotifySettings.from_env({**BASE, "NTFY_BIND": bind})
+    s.validate()
+    assert s.transport_warning() is None
+
+
+def test_cleartext_lan_needs_flag_and_warns_every_start(
+    repo: Repository, clock: FakeClock, caplog: pytest.LogCaptureFixture
+) -> None:
+    s = NotifySettings.from_env(
+        {**BASE, "NTFY_BIND": "192.168.1.20", "NTFY_ALLOW_CLEARTEXT_LAN": "true"}
+    )
+    s.validate()
+    assert s.transport_warning() is not None
+
+    async def main() -> None:
+        for _ in range(2):
+            n = Notifier(s, repo, clock, transport=FakeNtfy().transport())
+            await n.start()
+            await n.stop()
+
+    with caplog.at_level(logging.WARNING):
+        asyncio.run(main())
+    warnings = [r for r in caplog.records if "CLEARTEXT LAN MODE" in r.getMessage()]
+    assert len(warnings) == 2 and all(r.levelno == logging.WARNING for r in warnings)
+
+
+def test_create_app_refuses_unsafe_push_config(settings: ConsoleSettings, clock: FakeClock) -> None:
+    with pytest.raises(ValueError):
+        create_app(replace(settings, notify=replace(NTFY, bind="192.168.1.20")), clock)
 
 
 def test_header_shows_push_state(push_app: Callable[..., FastAPI], client: TestClient) -> None:
@@ -469,7 +743,7 @@ def test_header_shows_push_state(push_app: Callable[..., FastAPI], client: TestC
 def test_build_request_ascii_headers_and_text_body() -> None:
     msg = PushMessage(title="ALERT · Site é · cam", body="line 1\nline 2 · ü")
     url, headers, content = build_request(NTFY, msg)
-    assert url == "http://ntfy:80/sitewatch-test"
+    assert url == "http://ntfy:80/" + TOPIC
     for v in headers.values():
         v.encode("ascii")  # every header is plain ASCII (RFC 2047 for the rest)
     assert header_text(headers["Title"]) == "ALERT · Site é · cam"
@@ -488,7 +762,7 @@ def test_send_test_push(fake: FakeNtfy) -> None:
     status = send_test_push(NTFY, base_url="http://127.0.0.1:2586", transport=fake.transport())
     assert status == 200
     req = fake.requests[0]
-    assert str(req.url) == "http://127.0.0.1:2586/sitewatch-test"
+    assert str(req.url) == "http://127.0.0.1:2586/" + TOPIC
     assert header_text(req.headers["Title"]) == "SiteWatch test"
 
 
@@ -503,17 +777,52 @@ def test_cli_push_test_requires_config(
     assert "NTFY_URL" in capsys.readouterr().err
 
 
+def push_env(monkeypatch: pytest.MonkeyPatch, **extra: str) -> None:
+    for var in ("NTFY_BIND", "NTFY_ALLOW_CLEARTEXT_LAN", "NTFY_PUBLISHER_TOKEN"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("NTFY_URL", "http://ntfy:80")
+    monkeypatch.setenv("NTFY_BASE_URL", "http://127.0.0.1:2586")
+    monkeypatch.setenv("NTFY_TOPIC", TOPIC)
+    monkeypatch.setenv("NTFY_PUBLISHER_USER", "pub")
+    monkeypatch.setenv("NTFY_PUBLISHER_PASSWORD", PASSWORD)
+    for k, v in extra.items():
+        monkeypatch.setenv(k, v)
+
+
+def test_cli_push_test_refuses_cleartext_lan_without_flag(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from sitewatch import cli
+
+    push_env(monkeypatch, NTFY_BIND="192.168.1.20", NTFY_BASE_URL="http://192.168.1.20:2586")
+    assert cli.main(["push-test"]) == 1
+    assert "NTFY_ALLOW_CLEARTEXT_LAN" in capsys.readouterr().err
+
+
+def test_cli_push_test_warns_in_cleartext_lan_mode(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fake: FakeNtfy
+) -> None:
+    from sitewatch import cli
+    from sitewatch.console import notify
+
+    push_env(monkeypatch, NTFY_BIND="192.168.1.20", NTFY_ALLOW_CLEARTEXT_LAN="true")
+    real = notify.send_test_push
+    monkeypatch.setattr(
+        notify,
+        "send_test_push",
+        lambda s, b, transport=None: real(s, b, transport=fake.transport()),
+    )
+    assert cli.main(["push-test"]) == 0
+    assert "WARNING: CLEARTEXT LAN MODE" in capsys.readouterr().err
+
+
 def test_cli_push_test_reports_status_without_secrets(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fake: FakeNtfy
 ) -> None:
     from sitewatch import cli
     from sitewatch.console import notify
 
-    monkeypatch.setenv("NTFY_URL", "http://ntfy:80")
-    monkeypatch.setenv("NTFY_BASE_URL", "http://127.0.0.1:2586")
-    monkeypatch.setenv("NTFY_TOPIC", "sitewatch-test")
-    monkeypatch.setenv("NTFY_PUBLISHER_USER", "pub")
-    monkeypatch.setenv("NTFY_PUBLISHER_PASSWORD", PASSWORD)
+    push_env(monkeypatch)
     real = notify.send_test_push
     seen: dict[str, Any] = {}
 

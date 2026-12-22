@@ -92,8 +92,11 @@ def _push_test() -> int:
     try:
         settings.validate()
     except ValueError as exc:
-        print(f"push config incomplete: {exc}", file=sys.stderr)
+        print(f"push config refused: {exc}", file=sys.stderr)
         return 1
+    warning = settings.transport_warning()
+    if warning:
+        print(f"WARNING: {warning}", file=sys.stderr)
     where = f"{redact_url(base_url)}/{settings.topic}"
     try:
         status = notify.send_test_push(settings, base_url)

@@ -1,5 +1,6 @@
 """Console settings and the site registry."""
 
+import ipaddress
 import os
 import re
 from collections.abc import Mapping
@@ -10,6 +11,36 @@ from typing import Any, cast
 import yaml
 
 _TOPIC_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+TOPIC_MIN_LENGTH = 24
+TOPIC_PLACEHOLDER = "sitewatch-change-me"  # the .env.example value
+_TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")  # Tailscale CGNAT range
+_TRUE = {"1", "true", "yes", "on"}
+
+
+def _flag(value: str | None, default: bool) -> bool:
+    if value is None or not value.strip():
+        return default
+    return value.strip().lower() in _TRUE
+
+
+def bind_class(host: str) -> str:
+    """'loopback', 'tailscale', 'wildcard', 'lan' (any other IP) or 'name' (not an IP)."""
+    host = host.strip().strip("[]")
+    if host in ("", "0.0.0.0", "::"):
+        return "wildcard"
+    if host == "localhost":
+        return "loopback"
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return "name"
+    if ip.is_loopback:
+        return "loopback"
+    if ip.version == 4 and ip in _TAILSCALE_NET:
+        return "tailscale"
+    if ip.is_unspecified:
+        return "wildcard"
+    return "lan"
 
 
 @dataclass(frozen=True)
@@ -25,6 +56,12 @@ class NotifySettings:
     user: str = ""
     password: str = field(default="", repr=False)
     public_url: str = ""  # optional console URL for the notification's click link
+    # Where ntfy is published for the phone (compose `${NTFY_BIND}:2586`, R40): loopback or a
+    # Tailscale 100.64.0.0/10 address; any other (Wi-Fi) address only with the cleartext flag.
+    bind: str = "127.0.0.1"
+    allow_cleartext_lan: bool = False
+    # Snapshots become capability URLs on ntfy (/file/<id> needs no login, R40): switchable.
+    attach_snapshot: bool = True
 
     @property
     def enabled(self) -> bool:
@@ -40,18 +77,48 @@ class NotifySettings:
             user=env.get("NTFY_PUBLISHER_USER", "").strip(),
             password=env.get("NTFY_PUBLISHER_PASSWORD", ""),
             public_url=env.get("CONSOLE_PUBLIC_URL", "").strip().rstrip("/"),
+            bind=env.get("NTFY_BIND", "").strip() or "127.0.0.1",
+            allow_cleartext_lan=_flag(env.get("NTFY_ALLOW_CLEARTEXT_LAN"), False),
+            attach_snapshot=_flag(env.get("NTFY_ATTACH_SNAPSHOT"), True),
         )
 
     def validate(self) -> None:
-        """Raises ValueError (naming variables, never values) when push is on but incomplete."""
+        """Raises ValueError (naming variables, never values) when push is on but unsafe or
+        incomplete."""
         if not self.enabled:
             return
         if not _TOPIC_RE.fullmatch(self.topic):
             raise ValueError("NTFY_TOPIC must be set (letters, digits, - and _) when NTFY_URL is")
+        if self.topic == TOPIC_PLACEHOLDER or len(self.topic) < TOPIC_MIN_LENGTH:
+            raise ValueError(
+                f"NTFY_TOPIC must be random and at least {TOPIC_MIN_LENGTH} characters "
+                "(not the .env.example placeholder)"
+            )
         if not self.token and not (self.user and self.password):
             raise ValueError(
                 "set NTFY_PUBLISHER_TOKEN, or NTFY_PUBLISHER_USER and NTFY_PUBLISHER_PASSWORD"
             )
+        kind = bind_class(self.bind)
+        if kind == "wildcard":
+            raise ValueError("NTFY_BIND must not be a wildcard address (0.0.0.0 / ::)")
+        if kind == "name":
+            raise ValueError("NTFY_BIND must be an IP address")
+        if kind == "lan" and not self.allow_cleartext_lan:
+            raise ValueError(
+                "NTFY_BIND is a LAN address: ntfy would serve logins and snapshots over "
+                "cleartext HTTP on that network. Use the laptop's Tailscale 100.x address, or set "
+                "NTFY_ALLOW_CLEARTEXT_LAN=true for a plain Wi-Fi demo (docs/demo-push.md)"
+            )
+
+    def transport_warning(self) -> str | None:
+        """The warning to log at every start when cleartext LAN mode is in use."""
+        if self.enabled and bind_class(self.bind) == "lan" and self.allow_cleartext_lan:
+            return (
+                "CLEARTEXT LAN MODE: ntfy is published on a Wi-Fi/LAN address "
+                "(NTFY_ALLOW_CLEARTEXT_LAN=true). Phone logins, alert text and snapshots cross "
+                "that network unencrypted; anyone on it can read them. Use Tailscale instead."
+            )
+        return None
 
 
 @dataclass(frozen=True)

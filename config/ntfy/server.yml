@@ -23,16 +23,19 @@ enable-login: false
 # No web app: phones use the ntfy app, the console publishes over the API.
 web-root: "disable"
 
-# Messages are kept briefly (the iPhone fetches them right after the poll request), on disk so
-# a restart does not lose a message the phone has not fetched yet.
+# Messages are kept briefly (the phone fetches them right after the poll request), on disk so a
+# restart does not lose a message the phone has not fetched yet.
 cache-file: "/var/lib/ntfy/cache.db"
-cache-duration: "3h"
+cache-duration: "1h"
 
-# Snapshot attachments: small, few, deleted after 3 h (attachments cannot outlive the cache).
+# Snapshot attachments. ntfy serves /file/<message-id>.jpg WITHOUT a login (the route is only
+# rate-limited, not access-controlled; verified live and in the v2.38.4 source): the 12-char
+# random ID (62-letter alphabet, crypto/rand, ~71 bits) is a capability URL. So snapshots live
+# 1 h at most, and NTFY_ATTACH_SNAPSHOT=false switches them off (text-only push). R40.
 attachment-cache-dir: "/var/lib/ntfy/attachments"
 attachment-total-size-limit: "200M"
 attachment-file-size-limit: "3M"
-attachment-expiry-duration: "3h"
+attachment-expiry-duration: "1h"
 
 # iOS instant delivery. iOS does not let the ntfy app keep a connection open in the background,
 # so a self-hosted server asks ntfy.sh (via Apple push) to wake the phone. What ntfy.sh receives

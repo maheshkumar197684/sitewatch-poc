@@ -112,3 +112,32 @@ def test_alert_reaches_the_phone_user(stack: Stack, ntfy_url: str) -> None:
             f"/api/v1/incidents/{iid}/actions",
             json={"action": "false_alarm", "reason": "other", "note": "stack push test"},
         )
+
+
+@pytest.mark.stack
+def test_attachment_download_is_a_short_lived_capability_url(ntfy_url: str) -> None:
+    """R40: ntfy serves /file/<id> without a login even under deny-all. Record what the live
+    server does; if anonymous download works, the ID must be long and random and the file must
+    expire within 1 h."""
+    topic = _env("NTFY_TOPIC")
+    publisher = (_env("NTFY_PUBLISHER_USER"), _env("NTFY_PUBLISHER_PASSWORD"))
+    jpeg = b"\xff\xd8\xff\xe0" + b"stack-attachment-probe" * 4
+    r = httpx.put(
+        f"{ntfy_url}/{topic}",
+        content=jpeg,
+        headers={"Filename": "probe.jpg", "Message": "attachment probe"},
+        auth=publisher,
+        timeout=10,
+    )
+    assert r.status_code == 200, r.status_code
+    msg = r.json()
+    attachment = msg["attachment"]
+    file_id = attachment["url"].rsplit("/", 1)[-1].split(".", 1)[0]
+    anon = httpx.get(attachment["url"], timeout=10)
+    print(f"anonymous GET /file/<id>: HTTP {anon.status_code}, id length {len(file_id)}")
+    if anon.status_code == 200:
+        assert anon.content == jpeg
+        assert len(file_id) >= 12 and file_id.isalnum()
+        assert attachment["expires"] - msg["time"] <= 3600
+    else:
+        assert anon.status_code in (401, 403)
