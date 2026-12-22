@@ -1,4 +1,4 @@
-"""Admin CLI: `sitewatch hash-password` and `sitewatch new-site-key`."""
+"""Admin CLI: hash-password, new-site-key, check-rtsp and push-test."""
 
 import argparse
 import getpass
@@ -13,7 +13,8 @@ import yaml
 from argon2 import PasswordHasher
 
 from sitewatch import rtsp_check
-from sitewatch.console.settings import read_sites_doc
+from sitewatch.console.settings import NotifySettings, read_sites_doc
+from sitewatch.logging_utils import redact_url
 
 DEFAULT_SITES_FILE = Path("config/console/sites.yaml")
 
@@ -76,6 +77,36 @@ def _check_rtsp(env_name: str) -> int:
     return 0 if result.ok else 1
 
 
+def _push_test() -> int:
+    """Send a "SiteWatch test" push. Publishes to NTFY_BASE_URL (the published ntfy URL the phone
+    uses, reachable from this laptop); NTFY_URL is the compose-internal one (http://ntfy:80)."""
+    import httpx
+
+    from sitewatch.console import notify
+
+    settings = NotifySettings.from_env()
+    base_url = os.environ.get("NTFY_BASE_URL", "").strip().rstrip("/") or settings.url
+    if not settings.enabled or not base_url:
+        print("NTFY_URL is not set: phone push is off (see docs/demo-push.md)", file=sys.stderr)
+        return 1
+    try:
+        settings.validate()
+    except ValueError as exc:
+        print(f"push config incomplete: {exc}", file=sys.stderr)
+        return 1
+    where = f"{redact_url(base_url)}/{settings.topic}"
+    try:
+        status = notify.send_test_push(settings, base_url)
+    except httpx.HTTPError as exc:
+        print(f"push-test to {where} failed: {type(exc).__name__}", file=sys.stderr)
+        return 1
+    if 200 <= status < 300:
+        print(f"push-test sent to {where}: HTTP {status}")
+        return 0
+    print(f"push-test to {where} rejected: HTTP {status}", file=sys.stderr)
+    return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="sitewatch")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -91,11 +122,14 @@ def main(argv: list[str] | None = None) -> int:
         help="probe an RTSP URL read from an environment variable (never from argv)",
     )
     cr.add_argument("--env", required=True, metavar="VAR", help="name of the variable")
+    sub.add_parser("push-test", help='send a "SiteWatch test" phone push through ntfy')
     args = parser.parse_args(argv)
     if args.command == "hash-password":
         return _hash_password(args.stdin)
     if args.command == "check-rtsp":
         return _check_rtsp(args.env)
+    if args.command == "push-test":
+        return _push_test()
     return _new_site_key(args.site_id, args.sites_file)
 
 

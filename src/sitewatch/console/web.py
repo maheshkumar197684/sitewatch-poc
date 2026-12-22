@@ -163,6 +163,7 @@ def _base(request: Request, user: str, active: str) -> dict[str, Any]:
             int(NOISE_DEFAULT_WINDOW.total_seconds() // 3600),
         ),
         "demo_time": any(i.demo_time for i in recent),
+        "push": bool(request.app.state.notifier.enabled),
         "plural": plural,
     }
 

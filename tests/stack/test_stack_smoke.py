@@ -4,13 +4,21 @@ docker compose --profile demo up -d --build
 $env:SITEWATCH_STACK=1; uv run pytest -m stack -v
 """
 
-import subprocess
 import time
 from typing import Any
 
 import pytest
 
-from tests.stack.helpers import REPO, Stack, published_ports
+from tests.stack.helpers import (
+    NTFY_SERVICE,
+    Stack,
+    assert_ntfy_refuses_anonymous,
+    compose_ps,
+    compose_ps_records,
+    port_violations,
+    published_ports,
+    service_running,
+)
 
 ONLINE_TIMEOUT_S = 120
 DEMO_SITES = {"warehouse-a", "construction-b", "retail-c", "care-d"}
@@ -27,16 +35,23 @@ def test_person_clip_reaches_console_as_alert(stack: Stack) -> None:
 
 @pytest.mark.stack
 def test_ports_only_on_localhost() -> None:
-    out = subprocess.run(
-        ["docker", "compose", "ps", "--format", "json"],
-        capture_output=True,
-        text=True,
-        cwd=REPO,
-        check=True,
-    ).stdout
+    """Localhost only, with one documented exception (R37): ntfy's 2586 on NTFY_BIND, allowed
+    only while the notify profile is up and only with ntfy's login enforced."""
+    out = compose_ps()
     ports = published_ports(out)
     assert "127.0.0.1:8080" in ports, ports  # the stack is actually up
-    assert all(p.startswith("127.0.0.1:") for p in ports), ports
+    assert port_violations(out) == [], ports
+    ntfy_ports = [
+        f"{pub.get('URL')}:{pub['PublishedPort']}"
+        for r in compose_ps_records(out)
+        if r.get("Service") == NTFY_SERVICE
+        for pub in r.get("Publishers") or []
+        if pub.get("PublishedPort")
+    ]
+    if ntfy_ports:
+        assert service_running(out, NTFY_SERVICE), "ntfy port published without the service up"
+        for addr in ntfy_ports:
+            assert_ntfy_refuses_anonymous(f"http://{addr}")
 
 
 @pytest.mark.stack

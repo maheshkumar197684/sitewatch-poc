@@ -31,7 +31,8 @@ CREATE TABLE IF NOT EXISTS incidents (
     status TEXT NOT NULL CHECK (status IN
         ('open','acknowledged','escalated','false_alarm','auto_closed')),
     description TEXT,
-    clock_skew INTEGER NOT NULL DEFAULT 0
+    clock_skew INTEGER NOT NULL DEFAULT 0,
+    notified_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_incidents_started ON incidents(started_at);
 CREATE INDEX IF NOT EXISTS idx_incidents_site ON incidents(site_id, camera, started_at);
@@ -56,6 +57,7 @@ _MOTION_WINDOW = timedelta(seconds=10)
 _MIGRATIONS = (
     ("incidents", "clock_skew", "INTEGER NOT NULL DEFAULT 0"),
     ("sites", "clock_skew_s", "REAL"),
+    ("incidents", "notified_at", "TEXT"),
 )
 
 
@@ -408,6 +410,21 @@ class Repository:
                 )
             )
         return UpsertResult.APPLIED
+
+    def claim_push(self, incident_id: str, alert_received_at: datetime) -> bool:
+        """Claim the one phone push of an incident (Task 12b, R37). True exactly once.
+
+        Only the upsert that first stored the incident as ALERT can claim it (its receive time
+        is first_alert_received_at), so later upserts, a raise of an older ALERT after push was
+        switched on, and a restarted console never push again. notified_at persists the claim.
+        """
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                "UPDATE incidents SET notified_at=? WHERE incident_id=? AND verdict='ALERT' "
+                "AND notified_at IS NULL AND first_alert_received_at=?",
+                (_ts(self._clock.now()), incident_id, _ts(alert_received_at)),
+            )
+            return cur.rowcount == 1
 
     def get_incident(self, incident_id: str) -> StoredIncident | None:
         with self._lock:

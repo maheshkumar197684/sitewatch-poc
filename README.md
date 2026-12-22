@@ -16,7 +16,8 @@ uv run pytest
 - uv 0.14
 - Frigate image `ghcr.io/blakeblackshear/frigate:0.18.4`
 - `eclipse-mosquitto:2.0.23`, `bluenviron/mediamtx:1.23.0-ffmpeg`, `python:3.12.16-slim-trixie`,
-  `ghcr.io/astral-sh/uv:0.14.0`, `ollama/ollama:0.40.25` (profile `enrich`)
+  `ghcr.io/astral-sh/uv:0.14.0`, `ollama/ollama:0.40.25` (profile `enrich`),
+  `binwiederhier/ntfy:v2.38.4` (profile `notify`)
 
 ## Guard console UI
 
@@ -44,3 +45,7 @@ $env:SITEWATCH_STACK=1; uv run pytest -m stack -v
 
 Console: http://127.0.0.1:8080. Frigate UI: https://127.0.0.1:8971 (user `admin`; the first
 start prints its password in `docker compose logs frigate`). Footage: `simulator/footage/README.md`.
+
+Phone push for ALERTs (self-hosted ntfy, profile `notify`): `docs/demo-push.md`.
+`docker compose --profile demo --profile notify up -d`, then
+`uv run --env-file .env sitewatch push-test`. Stack tests: `uv run --env-file .env pytest -m stack`.

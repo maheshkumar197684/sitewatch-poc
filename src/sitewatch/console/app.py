@@ -2,7 +2,7 @@
 
 import asyncio
 import os
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 
 import uvicorn
@@ -16,6 +16,7 @@ from sitewatch.console.db import Repository
 from sitewatch.console.events import EventBus
 from sitewatch.console.ingest import router as ingest_router
 from sitewatch.console.login import router as login_router
+from sitewatch.console.notify import Notifier
 from sitewatch.console.operator_api import audit_json
 from sitewatch.console.operator_api import router as operator_router
 from sitewatch.console.session import CredentialChecker, LoginRateLimiter, SessionManager
@@ -24,25 +25,40 @@ from sitewatch.console.web import install_web
 from sitewatch.logging_utils import setup_logging
 
 
-def create_app(settings: ConsoleSettings, clock: Clock | None = None) -> FastAPI:
+def create_app(
+    settings: ConsoleSettings,
+    clock: Clock | None = None,
+    notifier_factory: Callable[[Repository], Notifier] | None = None,
+) -> FastAPI:
+    """`notifier_factory` lets tests swap the ntfy transport and timings."""
     clock = clock if clock is not None else SystemClock()
     sessions = SessionManager(settings.session_secret, clock)  # fails fast on a weak secret
+    settings.notify.validate()  # fails fast on an incomplete push config
     sites = load_sites(settings.sites_file) if settings.sites_file.exists() else []
     repo = Repository(settings.db_path, clock)
     repo.upsert_sites(sites)
     bus = EventBus()
     repo.set_audit_listener(lambda entry: bus.publish("audit", audit_json(entry)))
+    if notifier_factory is not None:
+        notifier = notifier_factory(repo)
+    else:
+        notifier = Notifier(settings.notify, repo)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
         bus.bind_loop(asyncio.get_running_loop())
-        yield
+        await notifier.start()
+        try:
+            yield
+        finally:
+            await notifier.stop()
 
     app = FastAPI(title="SiteWatch Console", lifespan=lifespan)  # CORS intentionally off
     app.state.settings = settings
     app.state.clock = clock
     app.state.repo = repo
     app.state.bus = bus
+    app.state.notifier = notifier
     app.state.media_dir = settings.media_dir
     app.state.authenticator = SiteAuthenticator({s.site_id: s.key_hash for s in sites})
     app.state.sessions = sessions

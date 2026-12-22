@@ -19,7 +19,8 @@ from sitewatch.console.media import (
     store_media,
     validate_incident_id,
 )
-from sitewatch.contracts import Heartbeat, IncidentUpsert, MotionTriggerBatch
+from sitewatch.console.notify import Notifier
+from sitewatch.contracts import Heartbeat, IncidentUpsert, MotionTriggerBatch, Verdict
 
 router = APIRouter(prefix="/api/v1/ingest")
 Site = Annotated[str, Depends(require_site)]
@@ -64,6 +65,10 @@ def _clock(request: Request) -> Clock:
     return request.app.state.clock
 
 
+def _notifier(request: Request) -> Notifier:
+    return request.app.state.notifier
+
+
 @router.put("/incidents/{incident_id}")
 def put_incident(
     incident_id: str, body: IncidentUpsert, site_id: Site, request: Request
@@ -91,6 +96,15 @@ def put_incident(
                 "status": stored.status if stored else None,
             },
         )
+        # Phone push: once, for the upsert that first stored the incident as ALERT (R37).
+        notifier = _notifier(request)
+        if (
+            notifier.enabled
+            and stored is not None
+            and stored.verdict is Verdict.ALERT
+            and repo.claim_push(incident_id, now)
+        ):
+            notifier.alert(incident_id)  # only enqueues; never blocks ingest
     return {"applied": applied}
 
 
@@ -124,6 +138,8 @@ async def _put_media(
     ):
         raise HTTPException(status_code=403, detail="incident belongs to another site")
     _bus(request).publish("media", {"incident_id": incident_id, "site_id": site_id, "kind": kind})
+    if kind == "snapshot":
+        _notifier(request).snapshot_stored(incident_id)
     return {"stored": True, "bytes": len(data)}
 
 

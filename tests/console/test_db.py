@@ -88,5 +88,17 @@ def test_old_database_gets_clock_skew_columns(tmp_path) -> None:
     repo = Repository(path, FakeClock(datetime(2026, 12, 21, 23, 0, tzinfo=UTC)))
     cols = {r["name"] for r in repo._conn.execute("PRAGMA table_info(incidents)")}  # pyright: ignore[reportPrivateUsage]
     site_cols = {r["name"] for r in repo._conn.execute("PRAGMA table_info(sites)")}  # pyright: ignore[reportPrivateUsage]
-    assert "clock_skew" in cols and "clock_skew_s" in site_cols
+    assert "clock_skew" in cols and "clock_skew_s" in site_cols and "notified_at" in cols
     repo.close()
+
+
+def test_claim_push_only_for_the_upsert_that_first_stored_alert(repo: Repository) -> None:
+    t0 = datetime(2026, 12, 21, 23, 0, tzinfo=UTC)
+    t1 = datetime(2026, 12, 21, 23, 0, 5, tzinfo=UTC)
+    repo.upsert_incident(IncidentUpsert(**valid_incident_kwargs(verdict="REVIEW")), t0)
+    assert repo.claim_push("inc-1", t0) is False  # not ALERT
+    repo.upsert_incident(IncidentUpsert(**valid_incident_kwargs(verdict="ALERT", seq=2)), t1)
+    assert repo.claim_push("inc-1", t0) is False  # not the upsert that raised it
+    assert repo.claim_push("inc-1", t1) is True
+    assert repo.claim_push("inc-1", t1) is False  # once only
+    assert repo.claim_push("missing", t1) is False

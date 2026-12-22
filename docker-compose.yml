@@ -5,10 +5,14 @@
 #   FRIGATE_PROFILE=demo-phone + SIM_SKIP_CAMERAS=care_exit in .env: the iPhone is care_exit
 #       (docs/demo-iphone.md; zone drawing: add -f docker-compose.zones.yml)
 #   docker compose --profile enrich up -d ollama    # optional local LLM (not used yet)
+#   docker compose --profile demo --profile notify up -d   # + ntfy phone push (docs/demo-push.md)
 #
 # Copy .env.example to .env and fill it in first (see the comments there). Only the console
 # (127.0.0.1:8080) and Frigate's authenticated UI (127.0.0.1:8971) are published, and only
 # on localhost. MQTT, RTSP and Frigate's unauthenticated API (:5000) stay on the compose network.
+# The one documented exception is ntfy (profile notify) on ${NTFY_BIND}:2586: the phone must
+# reach it over Wi-Fi. It defaults to 127.0.0.1, requires a login for everything (deny-all), and
+# NTFY_BIND is set to the laptop's Wi-Fi IP (never 0.0.0.0) only for a phone demo.
 
 name: sitewatch
 
@@ -151,6 +155,13 @@ services:
       SITEWATCH_SESSION_SECRET: ${SITEWATCH_SESSION_SECRET:?set SITEWATCH_SESSION_SECRET in .env}
       SITEWATCH_OPERATOR_USER: ${SITEWATCH_OPERATOR_USER:-operator}
       SITEWATCH_OPERATOR_PASSWORD_HASH: ${SITEWATCH_OPERATOR_PASSWORD_HASH:?set SITEWATCH_OPERATOR_PASSWORD_HASH in .env}
+      # Phone push for ALERTs (docs/demo-push.md). Empty NTFY_URL = push off.
+      NTFY_URL: ${NTFY_URL:-}
+      NTFY_TOPIC: ${NTFY_TOPIC:-}
+      NTFY_PUBLISHER_TOKEN: ${NTFY_PUBLISHER_TOKEN:-}
+      NTFY_PUBLISHER_USER: ${NTFY_PUBLISHER_USER:-}
+      NTFY_PUBLISHER_PASSWORD: ${NTFY_PUBLISHER_PASSWORD:-}
+      CONSOLE_PUBLIC_URL: ${CONSOLE_PUBLIC_URL:-}
     volumes:
       # Must exist on the host first (`uv run sitewatch new-site-key <site>`), or Docker
       # creates a directory in its place.
@@ -222,6 +233,45 @@ services:
       timeout: 5s
       retries: 3
       start_period: 30s
+
+  ntfy:
+    # Self-hosted push server for the guard phone (Apache-2.0 / GPLv2, a separate service; we
+    # only publish to it over HTTP). Multi-arch: amd64, arm64, arm/v7, arm/v6.
+    image: binwiederhier/ntfy:v2.38.4
+    profiles: [notify]
+    restart: unless-stopped
+    # The image defaults to root; ntfy needs no privileges (Docker lets non-root bind :80 inside
+    # the container's own network namespace).
+    user: "1000:1000"
+    # The entrypoint refuses to start unless NTFY_TOPIC and both accounts are set in .env (not
+    # checked by compose, which would then fail for every profile).
+    entrypoint: ["/bin/sh", "/etc/ntfy/entrypoint.sh"]
+    environment:
+      # Must equal the server URL typed into the phone app (attachment links, iOS poll).
+      NTFY_BASE_URL: ${NTFY_BASE_URL:-http://127.0.0.1:2586}
+      NTFY_TOPIC: ${NTFY_TOPIC:-}
+      NTFY_PUBLISHER_USER: ${NTFY_PUBLISHER_USER:-}
+      NTFY_PUBLISHER_PASSWORD: ${NTFY_PUBLISHER_PASSWORD:-}
+      NTFY_PUBLISHER_TOKEN: ${NTFY_PUBLISHER_TOKEN:-}
+      NTFY_PHONE_USER: ${NTFY_PHONE_USER:-}
+      NTFY_PHONE_PASSWORD: ${NTFY_PHONE_PASSWORD:-}
+    volumes:
+      - ./config/ntfy/server.yml:/etc/ntfy/server.yml:ro
+      - ./config/ntfy/entrypoint.sh:/etc/ntfy/entrypoint.sh:ro
+      # Auth DB, message cache and snapshot attachments (expire after 3 h).
+      - ${SITEWATCH_DATA_DIR}/ntfy:/var/lib/ntfy
+    ports:
+      # The documented exception to localhost-only: NTFY_BIND = the laptop's Wi-Fi IP for a
+      # phone demo, never 0.0.0.0. Login required for everything (auth-default-access deny-all).
+      - "${NTFY_BIND:-127.0.0.1}:2586:80"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - wget -q -O - http://127.0.0.1:80/v1/health | grep -q '"healthy":true'
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
   ollama:
     image: ollama/ollama:0.40.25

@@ -287,7 +287,17 @@
     if (items.some((i) => i.demo_time)) $("demo-time").hidden = false;
     renderQueue();
     if (fresh.length) playTone();
-    if (state.selected === null && prev === null && items.length) select(items[0].incident_id);
+    if (state.selected === null && prev === null) {
+      const linked = linkedIncident();
+      if (linked) select(linked);
+      else if (items.length) select(items[0].incident_id);
+    }
+  }
+
+  // A phone push's click link opens the console at /#incident=<id> (CONSOLE_PUBLIC_URL).
+  function linkedIncident() {
+    const m = /^#incident=([A-Za-z0-9._-]+)$/.exec(window.location.hash);
+    return m ? m[1] : null;
   }
 
   // Keeps a new-ALERT flash running for its full duration even when rows are rebuilt:
@@ -876,6 +886,10 @@
       /* the stream's open event refreshes again */
     }
     connect();
+    window.addEventListener("hashchange", () => {
+      const linked = linkedIncident();
+      if (linked) select(linked);
+    });
     setInterval(() => refreshSoon({ sites: true }), SITES_POLL_MS);
     setInterval(refreshAgo, AGO_TICK_MS);
   });

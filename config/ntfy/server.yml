@@ -1,0 +1,42 @@
+# ntfy server config for SiteWatch phone push (compose profile `notify`, docs/demo-push.md).
+# Reference: https://docs.ntfy.sh/config/  Image: binwiederhier/ntfy (Apache-2.0 / GPLv2),
+# run as a separate service; SiteWatch only talks to it over HTTP.
+#
+# Set by the entrypoint / compose environment, not here:
+#   base-url       NTFY_BASE_URL - the URL the phone uses, http://<laptop-wifi-ip>:2586. ntfy
+#                  needs it for attachment links and for the iOS upstream poll (below), and it
+#                  must match the server URL typed into the phone app exactly.
+#   auth-users / auth-access / auth-tokens - built by config/ntfy/entrypoint.sh from .env
+#                  (publisher: write-only on NTFY_TOPIC; phone: read-only on NTFY_TOPIC).
+
+listen-http: ":80"
+
+# Plain HTTP on the laptop's LAN, no reverse proxy: trust the socket address, not
+# X-Forwarded-For (which any client could forge to dodge rate limits).
+behind-proxy: false
+
+# Everything needs a login: anonymous visitors can neither read nor write any topic.
+auth-file: "/var/lib/ntfy/user.db"
+auth-default-access: "deny-all"
+enable-signup: false
+enable-login: false
+# No web app: phones use the ntfy app, the console publishes over the API.
+web-root: "disable"
+
+# Messages are kept briefly (the iPhone fetches them right after the poll request), on disk so
+# a restart does not lose a message the phone has not fetched yet.
+cache-file: "/var/lib/ntfy/cache.db"
+cache-duration: "3h"
+
+# Snapshot attachments: small, few, deleted after 3 h (attachments cannot outlive the cache).
+attachment-cache-dir: "/var/lib/ntfy/attachments"
+attachment-total-size-limit: "200M"
+attachment-file-size-limit: "3M"
+attachment-expiry-duration: "3h"
+
+# iOS instant delivery. iOS does not let the ntfy app keep a connection open in the background,
+# so a self-hosted server asks ntfy.sh (via Apple push) to wake the phone. What ntfy.sh receives
+# is only a "poll_request": the message ID and a SHA-256 hash of our topic URL - never the
+# title, body or snapshot. The woken phone then fetches the real message (and the snapshot)
+# from THIS server over the Wi-Fi. Without this, an iPhone may only see the alert hours later.
+upstream-base-url: "https://ntfy.sh"

@@ -33,6 +33,60 @@ def published_ports(out: str) -> list[str]:
     return ports
 
 
+NTFY_SERVICE = "ntfy"
+NTFY_PORT = 2586
+_WILDCARDS = {"", "0.0.0.0", "::", "[::]"}
+
+
+def port_violations(out: str) -> list[str]:
+    """Published ports that break the "localhost only" rule, as 'service ip:port'.
+
+    The single documented exception (R37) is the ntfy service (profile notify): it may publish
+    exactly port 2586 on a specific address (the laptop's Wi-Fi IP), never on a wildcard.
+    Whether ntfy then requires a login is checked live by the stack test.
+    """
+    bad: list[str] = []
+    for record in compose_ps_records(out):
+        service = str(record.get("Service", ""))
+        for pub in record.get("Publishers") or []:
+            port = pub.get("PublishedPort")
+            if not port:
+                continue
+            ip = str(pub.get("URL", ""))
+            if ip == "127.0.0.1":
+                continue
+            if service == NTFY_SERVICE and port == NTFY_PORT and ip not in _WILDCARDS:
+                continue
+            bad.append(f"{service} {ip}:{port}")
+    return bad
+
+
+def service_running(out: str, service: str) -> bool:
+    return any(
+        r.get("Service") == service and r.get("State") == "running" for r in compose_ps_records(out)
+    )
+
+
+def assert_ntfy_refuses_anonymous(base_url: str, topic: str | None = None) -> None:
+    """ntfy must answer 401/403 to an anonymous subscribe and publish (deny-all)."""
+    topic = topic or os.environ.get("NTFY_TOPIC") or "sitewatch-probe"
+    with httpx.Client(base_url=base_url, timeout=10) as client:
+        sub = client.get(f"/{topic}/json", params={"poll": "1"})
+        pub = client.post(f"/{topic}", content=b"anonymous probe")
+    assert sub.status_code in (401, 403), f"anonymous subscribe: HTTP {sub.status_code}"
+    assert pub.status_code in (401, 403), f"anonymous publish: HTTP {pub.status_code}"
+
+
+def compose_ps() -> str:
+    return subprocess.run(
+        ["docker", "compose", "ps", "--format", "json"],
+        capture_output=True,
+        text=True,
+        cwd=REPO,
+        check=True,
+    ).stdout
+
+
 def operator_password() -> str:
     if os.environ.get("SITEWATCH_OPERATOR_PASSWORD"):
         return os.environ["SITEWATCH_OPERATOR_PASSWORD"]
