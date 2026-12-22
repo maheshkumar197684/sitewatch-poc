@@ -59,8 +59,25 @@ class Item:
     path: Path
 
 
+def parse_skip(value: str) -> frozenset[str]:
+    """Comma-separated camera names (SIM_SKIP_CAMERAS) -> set; unknown names are an error."""
+    names = frozenset(n.strip() for n in value.split(",") if n.strip())
+    unknown = names - DEMO_CAMERAS
+    if unknown:
+        raise ValueError(
+            f"unknown camera(s) in SIM_SKIP_CAMERAS: {', '.join(sorted(unknown))}; "
+            f"known: {', '.join(sorted(DEMO_CAMERAS))}"
+        )
+    return names
+
+
 def plan(
-    manifest: Manifest, clips_dir: Path, *, synth: bool = False, only: str | None = None
+    manifest: Manifest,
+    clips_dir: Path,
+    *,
+    synth: bool = False,
+    only: str | None = None,
+    skip: frozenset[str] = frozenset(),
 ) -> dict[str, list[Item]]:
     """camera -> its clips in manifest order. Raises SimError if anything is missing."""
     items: list[Item] = []
@@ -86,6 +103,10 @@ def plan(
             items.append(Item(clip.file, clip.camera, path))
         if missing:
             raise SimError(f"clips missing from {clips_dir}: {', '.join(missing)}")
+    if skip:
+        items = [i for i in items if i.camera not in skip]
+        if not items:
+            raise SimError(f"every camera is skipped ({', '.join(sorted(skip))}); nothing to play")
     if only is not None:
         items = [i for i in items if i.name == only]
         if not items:

@@ -1,0 +1,19 @@
+# Override for drawing zones in the Frigate UI (the normal config mount is read-only):
+#
+#   uv run sitewatch-sim zones-edit --profile demo-phone
+#   docker compose -f docker-compose.yml -f docker-compose.zones.yml --profile demo up -d
+#
+# Frigate then runs from, and can save to, ${SITEWATCH_DATA_DIR}/frigate-edit/config.yml.
+# Copy only the `zones:` coordinates back into config/frigate/<profile>.yml, then restart
+# WITHOUT this file. See docs/demo-iphone.md.
+services:
+  frigate:
+    # Replaces the base list (a plain merge would mount two files on /config/config.yml).
+    volumes: !override
+      - frigate-config:/config
+      - ${SITEWATCH_DATA_DIR:?set SITEWATCH_DATA_DIR in .env}/frigate-edit/config.yml:/config/config.yml
+      - ${SITEWATCH_DATA_DIR}/frigate:/media/frigate
+      - type: tmpfs
+        target: /tmp/cache
+        tmpfs:
+          size: 1000000000

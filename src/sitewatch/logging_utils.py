@@ -3,7 +3,8 @@
 import logging
 import re
 
-_URL_CREDENTIALS = re.compile(r"((?:rtsp|https?)://)[^/\s:@]+:[^/\s@]+@", re.IGNORECASE)
+# Greedy up to the LAST "@" before the first "/": a password may itself contain "@".
+_URL_CREDENTIALS = re.compile(r"((?:rtsp|https?)://)[^/\s:@]+:[^/\s]+@", re.IGNORECASE)
 
 
 def redact_url(text: str) -> str:

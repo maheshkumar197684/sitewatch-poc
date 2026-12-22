@@ -19,3 +19,13 @@ def test_setup_logging_redacts_messages(capsys):
     err = capsys.readouterr().err
     assert "s3cret" not in err
     assert "rtsp://***:***@cam/s1 ok" in err
+
+
+def test_redact_url_password_containing_at_sign():
+    out = redact_url("failed rtsp://user:p@ss@w@rd@192.168.1.5:554/live now")
+    assert out == "failed rtsp://***:***@192.168.1.5:554/live now"
+    assert "ss" not in out and "rd" not in out
+
+
+def test_redact_url_keeps_later_at_sign_in_path():
+    assert redact_url("rtsp://u:p@h/a@b") == "rtsp://***:***@h/a@b"

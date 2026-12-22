@@ -1,0 +1,160 @@
+# Frigate 0.18 config for the demo profile WITH A LIVE iPHONE as camera care_exit (it replaces
+# the simulated care_exit stream). The other three cameras are identical to demo.yml.
+#
+# Switch to it:   in .env set  FRIGATE_PROFILE=demo-phone,  FRIGATE_RTSP_PHONE (the app's rtsp:// URL incl. user and password)
+#                 and SIM_SKIP_CAMERAS=care_exit, then run:  docker compose --profile demo up -d
+# Switch back:    FRIGATE_PROFILE=demo, clear SIM_SKIP_CAMERAS, run the same command.
+# Check the URL:  uv run --env-file .env sitewatch check-rtsp --env FRIGATE_RTSP_PHONE
+# The URL is a secret: it lives only in .env, Frigate substitutes it from the container env.
+# Runbook: docs/demo-iphone.md
+#
+# Otherwise as demo.yml: fake cameras served by MediaMTX from recorded clips (simulator/).
+# Mounted read-only as /config/config.yml when FRIGATE_PROFILE=demo-phone. Docs: https://docs.frigate.video/configuration/advanced/reference
+#
+# `version` matches Frigate 0.18's CURRENT_CONFIG_VERSION so Frigate never tries to migrate
+# (rewrite) this read-only file.
+version: 0.18-0
+
+mqtt:
+  enabled: true
+  host: mosquitto
+  port: 1883
+  # Substituted by Frigate from the container env (compose sets them from MQTT_USER/MQTT_PASSWORD).
+  user: "{FRIGATE_MQTT_USER}"
+  password: "{FRIGATE_MQTT_PASSWORD}"
+  topic_prefix: frigate
+  client_id: frigate
+  # The site agent marks a camera online from frigate/stats camera_fps; publish often enough
+  # that a stopped camera shows offline within its 90 s freshness window.
+  stats_interval: 15
+
+detectors:
+  cpu1:
+    type: cpu
+    num_threads: 3
+  # Raspberry Pi 5 + AI Kit (Hailo-8L) instead of the CPU detector:
+  # hailo:
+  #   type: hailo8l
+  #   device: PCIe
+
+audio:
+  enabled: false
+
+birdseye:
+  enabled: false
+
+telemetry:
+  version_check: false
+
+ffmpeg:
+  output_args:
+    # No audio in recordings (global constraint). 0.18's default is
+    # preset-record-generic-audio-aac, which keeps the camera's audio.
+    record: preset-record-generic
+
+detect:
+  enabled: true
+  width: 640
+  height: 360
+  fps: 5
+
+# 0.18 replaced record.retain with per-kind retention (the agent fetches incident clips
+# from recordings). Demo profile only: 1 day, because looping demo clips are in motion much
+# of the time and would fill the disk; live.yml keeps the spec's 3-day default.
+record:
+  enabled: true
+  continuous:
+    days: 0
+  motion:
+    days: 1
+  alerts:
+    retain:
+      days: 1
+      mode: motion
+  detections:
+    retain:
+      days: 1
+      mode: motion
+
+snapshots:
+  enabled: true
+  bounding_box: true
+  retain:
+    default: 14
+
+objects:
+  track:
+    - person
+    - car
+    - truck   # the default CPU model folds truck into car (Frigate logs a warning); kept for Hailo/custom models
+    - bicycle
+    - motorcycle
+    - dog
+    - cat
+    - bird
+  filters:
+    person:
+      min_score: 0.5
+      threshold: 0.7
+
+# Detection is limited to these 4 streams (640x360 @ 5 fps each).
+# ZONES ARE PROVISIONAL: redraw in the Frigate UI per clip (https://127.0.0.1:8971 ->
+# Settings -> Masks / Zones) and copy the coordinates here. Coordinates are relative
+# (0-1) x,y pairs; zone names must match config/sites/*.yaml. Write 1 as "1", never
+# "1.000": Frigate 0.18 string-compares each value with "1.0" to detect legacy pixel coords.
+cameras:
+  wh_dock:
+    ffmpeg:
+      inputs:
+        - path: rtsp://mediamtx:8554/wh_dock
+          roles: [detect, record]
+    zones:
+      loading_dock:
+        # provisional: bottom 60% of the frame (dock apron); redraw in the Frigate UI per clip
+        coordinates: "0.000,0.400,1,0.400,1,1,0.000,1"
+      door:
+        # provisional: upper-right quarter (dock door); redraw in the Frigate UI per clip
+        coordinates: "0.550,0.050,0.950,0.050,0.950,0.400,0.550,0.400"
+
+  con_yard:
+    ffmpeg:
+      inputs:
+        - path: rtsp://mediamtx:8554/con_yard
+          roles: [detect, record]
+    zones:
+      perimeter:
+        # provisional: left third (fence line); redraw in the Frigate UI per clip
+        coordinates: "0.000,0.000,0.330,0.000,0.330,1,0.000,1"
+      equipment_yard:
+        # provisional: right two thirds; redraw in the Frigate UI per clip
+        coordinates: "0.330,0.000,1,0.000,1,1,0.330,1"
+
+  ret_entrance:
+    ffmpeg:
+      inputs:
+        - path: rtsp://mediamtx:8554/ret_entrance
+          roles: [detect, record]
+    zones:
+      entrance:
+        # provisional: bottom half (outside the doors); redraw in the Frigate UI per clip
+        coordinates: "0.000,0.500,1,0.500,1,1,0.000,1"
+      inside:
+        # provisional: top half (behind the glass); redraw in the Frigate UI per clip
+        coordinates: "0.000,0.000,1,0.000,1,0.500,0.000,0.500"
+
+  care_exit:
+    # The iPhone. If the CPU is high, lower the phone app's resolution to 720p (or lower): the
+    # detect stream is scaled to 640x360 @ 5 fps by Frigate whatever the phone sends, but
+    # decoding a 4K/1080p 30 fps stream still costs CPU. Odd fps and audio are fine: audio is
+    # dropped from recordings by the global `ffmpeg.output_args.record: preset-record-generic`
+    # above (do NOT set output_args here, it would shadow that).
+    ffmpeg:
+      input_args: preset-rtsp-generic   # RTSP over TCP
+      inputs:
+        - path: "{FRIGATE_RTSP_PHONE}"
+          roles: [detect, record]
+    zones:
+      exit_door:
+        # PROVISIONAL: redraw in the Frigate UI on the phone's view (docs/demo-iphone.md,
+        # "Draw the exit_door zone"), then copy only these coordinates back here.
+        coordinates: "0.250,0.100,0.750,0.100,0.750,1,0.250,1"

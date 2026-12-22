@@ -227,3 +227,55 @@ def test_synth_writes_playable_clip(tmp_path: Path) -> None:
     ).stdout
     streams = json.loads(out)["streams"]
     assert streams == [{"codec_name": "h264", "width": 640, "height": 360, "r_frame_rate": "15/1"}]
+
+
+def test_plan_skips_cameras(tmp_path: Path) -> None:
+    for camera in DEMO_CAMERAS:
+        (tmp_path / f"{camera}_synth.mp4").write_bytes(b"x")
+    out = plan(Manifest(clips=[]), tmp_path, skip=frozenset({"care_exit"}))
+    assert "care_exit" not in out and set(out) == set(DEMO_CAMERAS) - {"care_exit"}
+
+
+def test_plan_skip_everything_is_an_error(tmp_path: Path) -> None:
+    for camera in DEMO_CAMERAS:
+        (tmp_path / f"{camera}_synth.mp4").write_bytes(b"x")
+    with pytest.raises(SimError):
+        plan(Manifest(clips=[]), tmp_path, skip=frozenset(DEMO_CAMERAS))
+
+
+def test_parse_skip_cameras() -> None:
+    assert run.parse_skip(" care_exit, wh_dock,,") == frozenset({"care_exit", "wh_dock"})
+    assert run.parse_skip("") == frozenset()
+    with pytest.raises(ValueError):
+        run.parse_skip("nope")
+
+
+def test_cli_skip_default_comes_from_env() -> None:
+    args = cli.build_parser({"SIM_SKIP_CAMERAS": "care_exit"}).parse_args(["run"])
+    assert args.skip_cameras == "care_exit"
+    assert cli.build_parser({}).parse_args(["run"]).skip_cameras == ""
+
+
+def test_zones_edit_copies_profile(tmp_path: Path) -> None:
+    src = tmp_path / "cfg"
+    src.mkdir()
+    (src / "demo-phone.yml").write_text("version: 0.18-0\n", encoding="utf-8")
+    data = tmp_path / "data"
+    target = cli.zones_edit("demo-phone", src, data)
+    assert target == data / "frigate-edit" / "config.yml"
+    assert target.read_text(encoding="utf-8") == "version: 0.18-0\n"
+    with pytest.raises(FileNotFoundError):
+        cli.zones_edit("nope", src, data)
+
+
+def test_zones_edit_refuses_to_overwrite_edits_without_force(tmp_path: Path) -> None:
+    src = tmp_path / "cfg"
+    src.mkdir()
+    (src / "demo.yml").write_text("a: 1\n", encoding="utf-8")
+    data = tmp_path / "data"
+    target = cli.zones_edit("demo", src, data)
+    target.write_text("edited\n", encoding="utf-8")
+    with pytest.raises(FileExistsError):
+        cli.zones_edit("demo", src, data)
+    cli.zones_edit("demo", src, data, force=True)
+    assert target.read_text(encoding="utf-8") == "a: 1\n"

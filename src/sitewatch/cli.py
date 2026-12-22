@@ -2,6 +2,7 @@
 
 import argparse
 import getpass
+import os
 import secrets
 import shutil
 import sys
@@ -11,6 +12,7 @@ from typing import Any, cast
 import yaml
 from argon2 import PasswordHasher
 
+from sitewatch import rtsp_check
 from sitewatch.console.settings import read_sites_doc
 
 DEFAULT_SITES_FILE = Path("config/console/sites.yaml")
@@ -57,6 +59,23 @@ def _new_site_key(site_id: str, sites_file: Path) -> int:
     return 0
 
 
+def _check_rtsp(env_name: str) -> int:
+    url = os.environ.get(env_name, "").strip()
+    if not url:
+        print(
+            f"{env_name} is not set; put it in .env and run "
+            f"`uv run --env-file .env sitewatch check-rtsp --env {env_name}`",
+            file=sys.stderr,
+        )
+        return 2
+    if not url.lower().startswith("rtsp://"):
+        print(f"{env_name} does not look like an rtsp:// URL", file=sys.stderr)
+        return 2
+    result = rtsp_check.run_check(url, rtsp_check.default_runner)
+    print(rtsp_check.format_result(url, result))
+    return 0 if result.ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="sitewatch")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -67,9 +86,16 @@ def main(argv: list[str] | None = None) -> int:
     nk = sub.add_parser("new-site-key", help="generate an API key for a site")
     nk.add_argument("site_id")
     nk.add_argument("--sites-file", type=Path, default=DEFAULT_SITES_FILE)
+    cr = sub.add_parser(
+        "check-rtsp",
+        help="probe an RTSP URL read from an environment variable (never from argv)",
+    )
+    cr.add_argument("--env", required=True, metavar="VAR", help="name of the variable")
     args = parser.parse_args(argv)
     if args.command == "hash-password":
         return _hash_password(args.stdin)
+    if args.command == "check-rtsp":
+        return _check_rtsp(args.env)
     return _new_site_key(args.site_id, args.sites_file)
 
 

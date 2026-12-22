@@ -4,6 +4,7 @@ __pycache__/
 *.pyc
 *.db
 /data/
+*.mp4
 .superpowers/
 config/console/sites.yaml
 .pytest_cache/

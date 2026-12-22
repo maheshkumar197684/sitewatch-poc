@@ -2,15 +2,18 @@
 
     sitewatch-sim prepare <src> <dst>
     sitewatch-sim synth --out <dir> [--seconds 60]
+    sitewatch-sim zones-edit --profile demo-phone
     sitewatch-sim run [--loop] [--synth] [--clip NAME] --manifest ... --rtsp rtsp://mediamtx:8554
 
 Env defaults: SITEWATCH_CLIPS_DIR (else $SITEWATCH_DATA_DIR/clips), SITEWATCH_RESULTS_DIR
-(else $SITEWATCH_DATA_DIR/results), LOG_LEVEL.
+(else $SITEWATCH_DATA_DIR/results), SIM_SKIP_CAMERAS (comma-separated cameras not
+published, e.g. care_exit while a phone is that camera), LOG_LEVEL.
 """
 
 import argparse
 import logging
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -22,12 +25,29 @@ from pathlib import Path
 from sitewatch.logging_utils import setup_logging
 from sitewatch.sim.footage import FootageError, load_manifest
 from sitewatch.sim.prepare import SYNTH_SECONDS, prepare, synth
-from sitewatch.sim.run import SimError, plan, run_loop, run_once, write_run_file
+from sitewatch.sim.run import SimError, parse_skip, plan, run_loop, run_once, write_run_file
 
 log = logging.getLogger(__name__)
 
 DEFAULT_MANIFEST = Path("simulator/footage/manifest.yaml")
 DEFAULT_RTSP = "rtsp://mediamtx:8554"
+DEFAULT_FRIGATE_CONFIG_DIR = Path("config/frigate")
+
+
+def zones_edit(profile: str, config_dir: Path, data_dir: Path, *, force: bool = False) -> Path:
+    """Copy config/frigate/<profile>.yml to <data>/frigate-edit/config.yml (writable copy)."""
+    src = config_dir / f"{profile}.yml"
+    if not src.is_file():
+        raise FileNotFoundError(f"no Frigate profile {src}")
+    target = data_dir / "frigate-edit" / "config.yml"
+    if target.exists() and not force:
+        raise FileExistsError(
+            f"{target} exists (possibly with unsaved zone edits); copy the zones out, "
+            "or re-run with --force to overwrite it"
+        )
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(src, target)
+    return target
 
 
 def _data_subdir(env: Mapping[str, str], var: str, sub: str) -> Path:
@@ -64,7 +84,18 @@ def build_parser(env: Mapping[str, str]) -> argparse.ArgumentParser:
         help="play <camera>_synth.mp4 per demo camera (automatic when the manifest is empty)",
     )
     r.add_argument("--clip", help="play only this clip (manifest file name)")
+    r.add_argument(
+        "--skip-cameras",
+        default=env.get("SIM_SKIP_CAMERAS", ""),
+        help="comma-separated cameras not to publish (default $SIM_SKIP_CAMERAS)",
+    )
     r.add_argument("--health-file", type=Path, help="touched while every publisher is running")
+
+    z = sub.add_parser("zones-edit", help="copy a Frigate profile to a writable file for the UI")
+    z.add_argument("--profile", default="demo-phone")
+    z.add_argument("--config-dir", type=Path, default=DEFAULT_FRIGATE_CONFIG_DIR)
+    z.add_argument("--data-dir", type=Path, default=Path(env.get("SITEWATCH_DATA_DIR") or "data"))
+    z.add_argument("--force", action="store_true", help="overwrite an existing edit copy")
     return parser
 
 
@@ -82,7 +113,13 @@ def _install_stop() -> threading.Event:
 
 def _run(args: argparse.Namespace) -> int:
     manifest = load_manifest(args.manifest)
-    playlists = plan(manifest, args.clips_dir, synth=args.synth, only=args.clip)
+    playlists = plan(
+        manifest,
+        args.clips_dir,
+        synth=args.synth,
+        only=args.clip,
+        skip=parse_skip(args.skip_cameras),
+    )
     stop = _install_stop()
     if args.loop:
         run_loop(playlists, args.rtsp, stop, health_file=args.health_file)
@@ -107,8 +144,11 @@ def main(argv: list[str] | None = None) -> int:
             for out in synth(args.out, args.seconds):
                 print(out)
             return 0
+        if args.command == "zones-edit":
+            print(zones_edit(args.profile, args.config_dir, args.data_dir, force=args.force))
+            return 0
         return _run(args)
-    except (FootageError, SimError, FileNotFoundError, ValueError) as exc:
+    except (FootageError, SimError, FileNotFoundError, FileExistsError, ValueError) as exc:
         log.error("%s", exc)
         return 2
     except subprocess.CalledProcessError as exc:

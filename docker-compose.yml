@@ -2,6 +2,8 @@
 #
 #   docker compose --profile demo up -d --build    # + MediaMTX and the clip simulator
 #   docker compose up -d                            # live cameras (FRIGATE_PROFILE=live)
+#   FRIGATE_PROFILE=demo-phone + SIM_SKIP_CAMERAS=care_exit in .env: the iPhone is care_exit
+#       (docs/demo-iphone.md; zone drawing: add -f docker-compose.zones.yml)
 #   docker compose --profile enrich up -d ollama    # optional local LLM (not used yet)
 #
 # Copy .env.example to .env and fill it in first (see the comments there). Only the console
@@ -71,6 +73,8 @@ services:
       SITEWATCH_CLIPS_DIR: /clips
       SITEWATCH_RESULTS_DIR: /results
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # Comma-separated cameras not to publish, e.g. care_exit while the iPhone is that camera.
+      SIM_SKIP_CAMERAS: ${SIM_SKIP_CAMERAS:-}
     volumes:
       - ./simulator/footage:/app/simulator/footage:ro
       - ${SITEWATCH_DATA_DIR:?set SITEWATCH_DATA_DIR in .env}/clips:/clips:ro
@@ -103,6 +107,8 @@ services:
       FRIGATE_RTSP_CON_YARD: ${FRIGATE_RTSP_CON_YARD:-}
       FRIGATE_RTSP_RET_ENTRANCE: ${FRIGATE_RTSP_RET_ENTRANCE:-}
       FRIGATE_RTSP_CARE_EXIT: ${FRIGATE_RTSP_CARE_EXIT:-}
+      # demo-phone profile only (config/frigate/demo-phone.yml): the iPhone's RTSP URL, a secret.
+      FRIGATE_RTSP_PHONE: ${FRIGATE_RTSP_PHONE:-}
     volumes:
       # The camera config is the git-tracked file, read-only (edit it, not the Frigate UI).
       - ./config/frigate/${FRIGATE_PROFILE:-demo}.yml:/config/config.yml:ro
