@@ -50,3 +50,27 @@ def test_hash_password_stdin(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
 def test_hash_password_stdin_empty(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("sys.stdin", io.StringIO(""))
     assert cli.main(["hash-password", "--stdin"]) == 1
+
+
+def test_new_enricher_key_appends_pair_once_and_never_prints_it(tmp_path: Path, capsys) -> None:
+    env = tmp_path / ".env"
+    env.write_text("LOG_LEVEL=INFO", encoding="utf-8")
+    assert cli.main(["new-enricher-key", "--env-file", str(env)]) == 0
+    out = capsys.readouterr()
+    values = dict(line.split("=", 1) for line in env.read_text().splitlines() if "=" in line)
+    key, hashed = values["ENRICHER_KEY"], values["SITEWATCH_ENRICHER_KEY_HASH"]
+    assert values["LOG_LEVEL"] == "INFO"
+    assert hashed.startswith("'$argon2") and hashed.endswith("'")
+    assert PasswordHasher().verify(hashed.strip("'"), key)
+    assert key not in out.out + out.err and len(key) >= 40
+    before = env.read_text()
+    assert cli.main(["new-enricher-key", "--env-file", str(env)]) == 0
+    assert env.read_text() == before
+
+
+def test_new_enricher_key_refuses_half_pair_and_missing_file(tmp_path: Path) -> None:
+    env = tmp_path / ".env"
+    assert cli.main(["new-enricher-key", "--env-file", str(env)]) == 1
+    env.write_text("ENRICHER_KEY=abc\n", encoding="utf-8")
+    assert cli.main(["new-enricher-key", "--env-file", str(env)]) == 1
+    assert env.read_text() == "ENRICHER_KEY=abc\n"

@@ -49,3 +49,7 @@ start prints its password in `docker compose logs frigate`). Footage: `simulator
 Phone push for ALERTs (self-hosted ntfy, profile `notify`, phone over Tailscale): `docs/demo-push.md`.
 `docker compose --profile demo --profile notify up -d`, then
 `uv run --env-file .env sitewatch push-test`. Stack tests: `uv run --env-file .env pytest -m stack`.
+
+AI descriptions (optional, profile `enrich`): a local Ollama vision model, default
+`qwen3-vl:2b-instruct` (Apache-2.0), describes REVIEW/ALERT snapshots; never delays an alert;
+~95 s per image on this laptop's CPU. Model licence check, setup and timings: `docs/demo-enrich.md`.

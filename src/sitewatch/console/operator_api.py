@@ -179,7 +179,9 @@ def get_incident(incident_id: str, request: Request) -> dict[str, Any]:
     return _incidents_json(repo, [inc])[0]
 
 
-def _media(request: Request, incident_id: str, kind: str, content_type: str) -> FileResponse:
+def media_response(
+    request: Request, incident_id: str, kind: str, content_type: str
+) -> FileResponse:
     validate_incident_id(incident_id)
     media = _repo(request).get_media(incident_id, kind)
     if media is None:
@@ -197,12 +199,12 @@ def _media(request: Request, incident_id: str, kind: str, content_type: str) -> 
 
 @router.get("/incidents/{incident_id}/snapshot")
 def get_snapshot(incident_id: str, request: Request) -> FileResponse:
-    return _media(request, incident_id, "snapshot", "image/jpeg")
+    return media_response(request, incident_id, "snapshot", "image/jpeg")
 
 
 @router.get("/incidents/{incident_id}/clip")
 def get_clip(incident_id: str, request: Request) -> FileResponse:
-    return _media(request, incident_id, "clip", "video/mp4")
+    return media_response(request, incident_id, "clip", "video/mp4")
 
 
 # --- actions -----------------------------------------------------------------------

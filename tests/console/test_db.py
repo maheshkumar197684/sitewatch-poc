@@ -89,6 +89,7 @@ def test_old_database_gets_clock_skew_columns(tmp_path) -> None:
     cols = {r["name"] for r in repo._conn.execute("PRAGMA table_info(incidents)")}  # pyright: ignore[reportPrivateUsage]
     site_cols = {r["name"] for r in repo._conn.execute("PRAGMA table_info(sites)")}  # pyright: ignore[reportPrivateUsage]
     assert "clock_skew" in cols and "clock_skew_s" in site_cols
+    assert "enrich_attempts" in cols
     repo.close()
 
 

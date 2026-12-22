@@ -191,6 +191,8 @@ class ConsoleSettings:
     operator_user: str = ""
     operator_password_hash: str = ""
     notify: NotifySettings = field(default_factory=NotifySettings)
+    # argon2 hash of the optional enricher's X-Service-Key (Task 14). Empty = no service key.
+    enricher_key_hash: str = ""
 
     @classmethod
     def from_env(cls) -> "ConsoleSettings":
@@ -202,6 +204,7 @@ class ConsoleSettings:
             operator_user=env.get("SITEWATCH_OPERATOR_USER", ""),
             operator_password_hash=env.get("SITEWATCH_OPERATOR_PASSWORD_HASH", ""),
             notify=NotifySettings.from_env(env),
+            enricher_key_hash=env.get("SITEWATCH_ENRICHER_KEY_HASH", "").strip(),
         )
 
     @property

@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
-# SiteWatch services image: sitewatch-agent, sitewatch-console, sitewatch-sim (and the
-# `sitewatch` admin CLI). The compose `command` picks which one runs.
+# SiteWatch services image: sitewatch-agent, sitewatch-console, sitewatch-sim,
+# sitewatch-enricher (and the `sitewatch` admin CLI). The compose `command` picks which one runs.
 # Build (both Pi and laptop): docker buildx build --platform linux/amd64,linux/arm64 .
 
 ARG PYTHON_IMAGE=python:3.12.16-slim-trixie

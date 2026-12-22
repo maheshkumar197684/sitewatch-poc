@@ -11,9 +11,16 @@ import sys
 import tempfile
 from pathlib import Path
 
+import httpx
 from playwright.sync_api import Browser, Page, expect, sync_playwright
 
-from tests.e2e.support import OPERATOR_PASSWORD, OPERATOR_USER, Ingest, live_server
+from tests.e2e.support import (
+    ENRICHER_KEY,
+    OPERATOR_PASSWORD,
+    OPERATOR_USER,
+    Ingest,
+    live_server,
+)
 
 # A synthetic night-time CCTV frame drawn on a canvas, with the detector's bounding box.
 FRAME_HTML = """<!DOCTYPE html><html><body style="margin:0;background:#000">
@@ -244,16 +251,17 @@ def main(out: Path) -> None:
         browser = p.chromium.launch()
         ingest = Ingest(srv.url, srv.clock)
         ids = seed_demo(ingest, browser)
-        conn = srv.app.state.repo._conn  # demo only: the enricher (later task) fills this in
-        conn.execute(
-            "UPDATE incidents SET description=? WHERE incident_id=?",
-            (
-                "One adult in dark clothing walking along the fence line inside the "
-                "equipment yard, heading towards the parked excavator.",
-                ids[0],
-            ),
+        # As the optional enricher would (Task 14): the service-key description route.
+        r = httpx.put(
+            f"{srv.url}/api/v1/incidents/{ids[0]}/description",
+            json={
+                "text": "One person walking along the fence line inside the equipment yard, "
+                "heading towards the parked excavator.",
+                "model": "qwen3-vl:2b-instruct",
+            },
+            headers={"X-Service-Key": ENRICHER_KEY},
         )
-        conn.commit()
+        r.raise_for_status()
         ctx = browser.new_context(viewport={"width": 1920, "height": 1080})
         page = ctx.new_page()
         page.goto(f"{srv.url}/login")

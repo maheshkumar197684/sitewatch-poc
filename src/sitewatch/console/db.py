@@ -31,7 +31,8 @@ CREATE TABLE IF NOT EXISTS incidents (
     status TEXT NOT NULL CHECK (status IN
         ('open','acknowledged','escalated','false_alarm','auto_closed')),
     description TEXT,
-    clock_skew INTEGER NOT NULL DEFAULT 0
+    clock_skew INTEGER NOT NULL DEFAULT 0,
+    enrich_attempts INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_incidents_started ON incidents(started_at);
 CREATE INDEX IF NOT EXISTS idx_incidents_site ON incidents(site_id, camera, started_at);
@@ -65,6 +66,12 @@ _MOTION_WINDOW = timedelta(seconds=10)
 _MIGRATIONS = (
     ("incidents", "clock_skew", "INTEGER NOT NULL DEFAULT 0"),
     ("sites", "clock_skew_s", "REAL"),
+    ("incidents", "enrich_attempts", "INTEGER NOT NULL DEFAULT 0"),
+)
+# Incidents the optional AI enricher may describe (Task 14).
+_ENRICHABLE = (
+    "verdict IN ('ALERT','REVIEW') AND description IS NULL AND EXISTS (SELECT 1 FROM "
+    "incident_media m WHERE m.incident_id=incidents.incident_id AND m.kind='snapshot')"
 )
 
 
@@ -682,6 +689,66 @@ class Repository:
             entry = self._audit_locked(actor, action, incident_id, detail, at)
         self._notify([entry])
         return Outcome.OK, previous
+
+    # --- AI descriptions (Task 14) ------------------------------------------------
+    def enrichment_pending(self, limit: int, max_attempts: int) -> list[dict[str, Any]]:
+        """REVIEW/ALERT incidents with a snapshot, no description and attempts left; oldest
+        first."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT incident_id, verdict, started_at, enrich_attempts FROM incidents "
+                f"WHERE {_ENRICHABLE} AND enrich_attempts < ? "
+                "ORDER BY started_at, incident_id LIMIT ?",
+                (max_attempts, limit),
+            ).fetchall()
+        return [
+            {
+                "incident_id": r["incident_id"],
+                "verdict": r["verdict"],
+                "started_at": _dt(r["started_at"]).isoformat(),
+                "attempts": r["enrich_attempts"],
+            }
+            for r in rows
+        ]
+
+    def claim_enrichment_attempt(self, incident_id: str, max_attempts: int) -> tuple[Outcome, int]:
+        """Count one enricher attempt. CONFLICT when the incident is no longer eligible or has
+        used all its attempts; the counter survives enricher restarts."""
+        with self._lock, self._conn:
+            row = self._conn.execute(
+                f"SELECT enrich_attempts, {_ENRICHABLE} AS ok FROM incidents WHERE incident_id=?",
+                (incident_id,),
+            ).fetchone()
+            if row is None:
+                return Outcome.NOT_FOUND, 0
+            if not row["ok"] or row["enrich_attempts"] >= max_attempts:
+                return Outcome.CONFLICT, row["enrich_attempts"]
+            attempt = row["enrich_attempts"] + 1
+            self._conn.execute(
+                "UPDATE incidents SET enrich_attempts=? WHERE incident_id=?",
+                (attempt, incident_id),
+            )
+        return Outcome.OK, attempt
+
+    def set_description(self, incident_id: str, text: str, model: str, actor: str) -> Outcome:
+        """Store the AI description once (CONFLICT if one exists or the verdict is DISMISSED)
+        and audit it in the same transaction."""
+        at = self._clock.now()
+        with self._lock, self._conn:
+            row = self._conn.execute(
+                "SELECT verdict, description FROM incidents WHERE incident_id=?", (incident_id,)
+            ).fetchone()
+            if row is None:
+                return Outcome.NOT_FOUND
+            if row["description"] is not None or row["verdict"] == Verdict.DISMISSED.value:
+                return Outcome.CONFLICT
+            self._conn.execute(
+                "UPDATE incidents SET description=? WHERE incident_id=?", (text, incident_id)
+            )
+            detail = {"model": model, "chars": len(text), "verdict": row["verdict"]}
+            entry = self._audit_locked(actor, "ai description added", incident_id, detail, at)
+        self._notify([entry])
+        return Outcome.OK
 
     # --- media -------------------------------------------------------------
     def save_media(self, incident_id: str, site_id: str, kind: str, path: str, nbytes: int) -> bool:

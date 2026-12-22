@@ -11,8 +11,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from sitewatch.clock import Clock, SystemClock
-from sitewatch.console.auth import SiteAuthenticator
+from sitewatch.console.auth import ServiceAuthenticator, SiteAuthenticator
 from sitewatch.console.db import Repository
+from sitewatch.console.enricher_api import router as enricher_router
 from sitewatch.console.events import EventBus
 from sitewatch.console.ingest import router as ingest_router
 from sitewatch.console.login import router as login_router
@@ -61,6 +62,7 @@ def create_app(
     app.state.notifier = notifier
     app.state.media_dir = settings.media_dir
     app.state.authenticator = SiteAuthenticator({s.site_id: s.key_hash for s in sites})
+    app.state.service_auth = ServiceAuthenticator(settings.enricher_key_hash)
     app.state.sessions = sessions
     app.state.login_limiter = LoginRateLimiter(clock)
     app.state.credentials = CredentialChecker(
@@ -69,6 +71,7 @@ def create_app(
     app.include_router(ingest_router)
     app.include_router(login_router)
     app.include_router(operator_router)
+    app.include_router(enricher_router)  # X-Service-Key only (optional AI enricher)
     install_web(app)  # pages, /static and security headers (CSP) on every response
 
     @app.exception_handler(RequestValidationError)
