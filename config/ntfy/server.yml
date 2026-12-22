@@ -3,15 +3,16 @@
 # run as a separate service; SiteWatch only talks to it over HTTP.
 #
 # Set by the entrypoint / compose environment, not here:
-#   base-url       NTFY_BASE_URL - the URL the phone uses, http://<laptop-wifi-ip>:2586. ntfy
-#                  needs it for attachment links and for the iOS upstream poll (below), and it
-#                  must match the server URL typed into the phone app exactly.
+#   base-url       NTFY_BASE_URL - the URL the phone uses: http://<laptop-tailscale-ip>:2586
+#                  (http://127.0.0.1:2586 when no phone is set up; a Wi-Fi address only in the
+#                  documented cleartext fallback). ntfy needs it for attachment links and for
+#                  the iOS upstream poll (below); it must equal the URL typed into the phone app.
 #   auth-users / auth-access / auth-tokens - built by config/ntfy/entrypoint.sh from .env
 #                  (publisher: write-only on NTFY_TOPIC; phone: read-only on NTFY_TOPIC).
 
 listen-http: ":80"
 
-# Plain HTTP on the laptop's LAN, no reverse proxy: trust the socket address, not
+# Plain HTTP (over Tailscale, or loopback), no reverse proxy: trust the socket address, not
 # X-Forwarded-For (which any client could forge to dodge rate limits).
 behind-proxy: false
 
@@ -33,9 +34,16 @@ cache-duration: "1h"
 # random ID (62-letter alphabet, crypto/rand, ~71 bits) is a capability URL. So snapshots live
 # 1 h at most, and NTFY_ATTACH_SNAPSHOT=false switches them off (text-only push). R40.
 attachment-cache-dir: "/var/lib/ntfy/attachments"
-attachment-total-size-limit: "200M"
-attachment-file-size-limit: "3M"
 attachment-expiry-duration: "1h"
+# Sized for snapshots (R41): the console never sends more than 2 MiB per snapshot (SNAPSHOT_MAX)
+# nor more than 30 per site per hour (4 demo sites: <= 120 an hour, ~0.1-0.3 MB each). Anything
+# over these limits is rejected by ntfy and the console resends that push text-only.
+attachment-file-size-limit: "2M"
+attachment-total-size-limit: "150M"
+# Per visitor (the console's publisher login; each phone login): stored attachments, and daily
+# upload+download bandwidth.
+visitor-attachment-total-size-limit: "100M"
+visitor-attachment-daily-bandwidth-limit: "1G"
 
 # iOS instant delivery. iOS does not let the ntfy app keep a connection open in the background,
 # so a self-hosted server asks ntfy.sh (via Apple push) to wake the phone. What ntfy.sh receives

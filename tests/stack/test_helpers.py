@@ -53,15 +53,22 @@ def ntfy(ip: str, port: int = 2586) -> dict[str, object]:
     }
 
 
-def test_port_violations_allow_only_localhost_and_ntfy_on_a_specific_ip() -> None:
+def test_port_violations_follow_the_bind_class_rule() -> None:
     assert port_violations(json.dumps([CONSOLE, MOSQUITTO])) == []
     assert port_violations(json.dumps([CONSOLE, ntfy("127.0.0.1")])) == []
-    assert port_violations(json.dumps([CONSOLE, ntfy("192.168.1.20")])) == []
-    assert port_violations(json.dumps([ntfy("0.0.0.0")])) == ["ntfy 0.0.0.0:2586"]
-    assert port_violations(json.dumps([ntfy("::")])) == ["ntfy :::2586"]
-    assert port_violations(json.dumps([ntfy("192.168.1.20", 8080)])) == ["ntfy 192.168.1.20:8080"]
-    other = {**ntfy("192.168.1.20"), "Service": "console"}
-    assert port_violations(json.dumps([other])) == ["console 192.168.1.20:2586"]
+    assert port_violations(json.dumps([CONSOLE, ntfy("100.101.102.103")])) == []  # Tailscale
+    assert port_violations(json.dumps([ntfy("192.168.1.20")])) == ["ntfy 192.168.1.20:2586"]
+    assert port_violations(json.dumps([ntfy("192.168.1.20")]), allow_cleartext_lan=True) == []
+    assert port_violations(json.dumps([ntfy("100.128.0.1")])) == ["ntfy 100.128.0.1:2586"]
+    for wildcard in ("0.0.0.0", "::"):
+        assert port_violations(json.dumps([ntfy(wildcard)]), allow_cleartext_lan=True) == [
+            f"ntfy {wildcard}:2586"
+        ]
+    assert port_violations(json.dumps([ntfy("100.101.102.103", 8080)])) == [
+        "ntfy 100.101.102.103:8080"
+    ]
+    other = {**ntfy("100.101.102.103"), "Service": "console"}
+    assert port_violations(json.dumps([other])) == ["console 100.101.102.103:2586"]
     assert port_violations(json.dumps([LEAKY])) == ["x 0.0.0.0:1883"]
 
 

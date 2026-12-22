@@ -85,7 +85,7 @@ def _push_test() -> int:
     from sitewatch.console import notify
 
     settings = NotifySettings.from_env()
-    base_url = os.environ.get("NTFY_BASE_URL", "").strip().rstrip("/") or settings.url
+    base_url = settings.base_url or settings.url
     if not settings.enabled or not base_url:
         print("NTFY_URL is not set: phone push is off (see docs/demo-push.md)", file=sys.stderr)
         return 1

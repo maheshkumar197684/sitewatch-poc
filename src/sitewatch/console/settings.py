@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -43,6 +44,24 @@ def bind_class(host: str) -> str:
     return "lan"
 
 
+COMPOSE_NTFY_HOST = "ntfy"  # the compose service name: traffic stays on the compose network
+
+
+def url_class(url: str) -> str:
+    """Transport class of an ntfy URL: 'tls' (https), 'internal' (the compose service name),
+    or bind_class() of its host ('loopback', 'tailscale', 'wildcard', 'lan', 'name')."""
+    parts = urlsplit(url)
+    if parts.scheme.lower() == "https":
+        return "tls"
+    host = (parts.hostname or "").lower()
+    if host == COMPOSE_NTFY_HOST:
+        return "internal"
+    return bind_class(host)
+
+
+_SAFE = {"loopback", "tailscale", "tls", "internal"}
+
+
 @dataclass(frozen=True)
 class NotifySettings:
     """Phone push via a self-hosted ntfy server. Off when NTFY_URL is unset.
@@ -59,6 +78,8 @@ class NotifySettings:
     # Where ntfy is published for the phone (compose `${NTFY_BIND}:2586`, R40): loopback or a
     # Tailscale 100.64.0.0/10 address; any other (Wi-Fi) address only with the cleartext flag.
     bind: str = "127.0.0.1"
+    # The phone-facing URL (NTFY_BASE_URL); `sitewatch push-test` publishes there.
+    base_url: str = ""
     allow_cleartext_lan: bool = False
     # Snapshots become capability URLs on ntfy (/file/<id> needs no login, R40): switchable.
     attach_snapshot: bool = True
@@ -78,9 +99,17 @@ class NotifySettings:
             password=env.get("NTFY_PUBLISHER_PASSWORD", ""),
             public_url=env.get("CONSOLE_PUBLIC_URL", "").strip().rstrip("/"),
             bind=env.get("NTFY_BIND", "").strip() or "127.0.0.1",
+            base_url=env.get("NTFY_BASE_URL", "").strip().rstrip("/"),
             allow_cleartext_lan=_flag(env.get("NTFY_ALLOW_CLEARTEXT_LAN"), False),
             attach_snapshot=_flag(env.get("NTFY_ATTACH_SNAPSHOT"), True),
         )
+
+    def _transports(self) -> list[tuple[str, str]]:
+        """(variable name, class) of every path a push or a login travels."""
+        out = [("NTFY_URL", url_class(self.url)), ("NTFY_BIND", bind_class(self.bind))]
+        if self.base_url:
+            out.append(("NTFY_BASE_URL", url_class(self.base_url)))
+        return out
 
     def validate(self) -> None:
         """Raises ValueError (naming variables, never values) when push is on but unsafe or
@@ -98,27 +127,40 @@ class NotifySettings:
             raise ValueError(
                 "set NTFY_PUBLISHER_TOKEN, or NTFY_PUBLISHER_USER and NTFY_PUBLISHER_PASSWORD"
             )
-        kind = bind_class(self.bind)
-        if kind == "wildcard":
-            raise ValueError("NTFY_BIND must not be a wildcard address (0.0.0.0 / ::)")
-        if kind == "name":
+        if self.public_url:
+            parts = urlsplit(self.public_url)
+            if (
+                not self.public_url.isascii()
+                or parts.scheme not in ("http", "https")
+                or not parts.hostname
+                or any(ch.isspace() for ch in self.public_url)
+            ):
+                raise ValueError("CONSOLE_PUBLIC_URL must be an ASCII http(s):// URL")
+        if bind_class(self.bind) == "name":
             raise ValueError("NTFY_BIND must be an IP address")
-        if kind == "lan" and not self.allow_cleartext_lan:
-            raise ValueError(
-                "NTFY_BIND is a LAN address: ntfy would serve logins and snapshots over "
-                "cleartext HTTP on that network. Use the laptop's Tailscale 100.x address, or set "
-                "NTFY_ALLOW_CLEARTEXT_LAN=true for a plain Wi-Fi demo (docs/demo-push.md)"
-            )
+        for name, kind in self._transports():
+            if kind == "wildcard":
+                raise ValueError(f"{name} must not be a wildcard address (0.0.0.0 / ::)")
+            if kind not in _SAFE and not self.allow_cleartext_lan:
+                raise ValueError(
+                    f"{name} is a LAN address: ntfy traffic (logins, alert text, snapshots) "
+                    "would cross that network as cleartext HTTP. Use loopback, the laptop's "
+                    "Tailscale 100.x address, the compose service, or https; or set "
+                    "NTFY_ALLOW_CLEARTEXT_LAN=true for a plain Wi-Fi demo (docs/demo-push.md)"
+                )
 
     def transport_warning(self) -> str | None:
         """The warning to log at every start when cleartext LAN mode is in use."""
-        if self.enabled and bind_class(self.bind) == "lan" and self.allow_cleartext_lan:
-            return (
-                "CLEARTEXT LAN MODE: ntfy is published on a Wi-Fi/LAN address "
-                "(NTFY_ALLOW_CLEARTEXT_LAN=true). Phone logins, alert text and snapshots cross "
-                "that network unencrypted; anyone on it can read them. Use Tailscale instead."
-            )
-        return None
+        if not self.enabled or not self.allow_cleartext_lan:
+            return None
+        lan = [name for name, kind in self._transports() if kind not in _SAFE]
+        if not lan:
+            return None
+        return (
+            f"CLEARTEXT LAN MODE ({', '.join(lan)}; NTFY_ALLOW_CLEARTEXT_LAN=true): phone "
+            "logins, alert text and snapshots cross that network unencrypted; anyone on it can "
+            "read them. Use Tailscale instead."
+        )
 
 
 @dataclass(frozen=True)

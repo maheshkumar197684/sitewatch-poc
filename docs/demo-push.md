@@ -33,6 +33,12 @@ switch it on explicitly (see "Fallback: plain Wi-Fi" below).
    the range 100.64.0.0/10 and stays the same across networks, so a change of Wi-Fi or a hotspot
    does not affect it.
 
+   **CGNAT caveat:** some phone hotspots and mobile carriers also hand out addresses in
+   100.64.0.0/10 (carrier-grade NAT) to the laptop's Wi-Fi adapter. SiteWatch treats every
+   100.64/10 address as "Tailscale", so make sure the address comes from `tailscale ip -4`, or
+   from the "Tailscale" adapter in `ipconfig`, and not from the Wi-Fi adapter. Binding ntfy to a
+   CGNAT Wi-Fi address would expose cleartext HTTP on that network.
+
 ## 2. Laptop: settings (`.env`)
 
 The push variables are documented in `.env.example`. Real secrets are already generated in your
@@ -99,17 +105,31 @@ attempt: "push sent", "push failed", or "push deferred".
 
 ## Delivery guarantees
 
-- **One push per incident.** The push state (pending → sent / failed) is stored in the console
-  database, so later upserts, guard actions and restarts never send a second one.
-- **Retries.** A failure (ntfy unreachable, 5xx, 429) is retried up to 3 times (after 15 s,
-  1 min and 3 min), and never later than 10 minutes after the ALERT. Other errors (401/403/413,
-  usually a configuration problem) are not retried. Every attempt is audited.
+- **One push per incident.** The push is stored in the console database together with the
+  ALERT, in the same transaction, and its state (pending → sent / failed) is persisted. Later
+  upserts, guard actions and restarts never send a second one.
+- **Retries.** A failure **before** the request reaches ntfy (connection refused or timed out),
+  or an answer of 5xx or 429, is retried twice (after 15 s and 1 min). That makes 3 attempts in
+  all, and none later than 10 minutes after the ALERT.
+- **No retry when ntfy may already have it.** A timeout or a dropped connection **after** the
+  request was sent is final ("outcome unknown"), so the guard never gets a duplicate.
+- **No retry on other errors.** 401, 403 and similar errors are usually a configuration
+  problem and are not retried.
+- **Everything is audited.** Every attempt and every unexpected internal error is recorded in
+  the Audit page.
+- **Snapshot too big or over quota.** If ntfy rejects the attachment (413, a size or bandwidth
+  limit, attachments disabled), the same push is resent at once **without** the snapshot.
+- **Attachment budget.** Each site attaches at most 30 snapshots per hour. Further pushes from
+  that site that hour are text-only, and this is audited once per hour.
 - **Fairness.** If one site floods alerts, the others still get theirs: each site has its own
-  small queue, and the queues are served in turn. Overflow is deferred, not dropped.
-- **Restart.** Pushes still pending are sent after the console restarts. A push that was in the
-  middle of being sent when the console stopped is marked **failed** in the audit, not resent:
-  ntfy may already have delivered it, and a duplicate alarm is worse than one visible, audited
-  miss.
+  small queue, and the queues are served in turn. Overflow is deferred, not dropped (audited once
+  per push), and the sweeper picks deferred pushes evenly across sites.
+- **Stop and restart.** On a normal stop, a send in progress gets up to 5 s to finish.
+  - Pending pushes are sent after the console restarts.
+  - A push still being sent when the console stopped is marked **failed** in the audit, not
+    resent. The same applies to a send stuck for longer than the HTTP timeout plus 30 s.
+  - The reason: ntfy may already have delivered it, and a duplicate alarm is worse than one
+    visible, audited miss.
 
 ## Privacy
 
@@ -152,7 +172,9 @@ them.
    ```
 
    Without `NTFY_ALLOW_CLEARTEXT_LAN=true`, the ntfy container, the console and
-   `sitewatch push-test` all refuse to run. With it, each of them prints a
+   `sitewatch push-test` all refuse to run. The same check applies to `NTFY_URL` and
+   `NTFY_BASE_URL`: loopback, Tailscale, the compose service `ntfy` and `https://` are fine;
+   any other plain-HTTP address needs the flag. With it, each of them prints a
    `WARNING: CLEARTEXT LAN MODE` at every start. Never use `0.0.0.0`: it is always refused.
 3. Follow steps 3 and 4 above with `http://<laptop-wifi-ip>:2586`; Tailscale is not needed on
    the phone.
@@ -163,7 +185,7 @@ them.
 
 | Symptom | Check |
 |---|---|
-| ntfy or the console exits at start: "NTFY_BIND is a LAN address" | `NTFY_BIND` is not the Tailscale address. Use `tailscale ip -4`, or the fallback above on purpose. |
+| ntfy or the console exits at start: "... is a LAN address" | `NTFY_BIND`, `NTFY_URL` or `NTFY_BASE_URL` is a plain-HTTP LAN address. Use `tailscale ip -4` (and `http://ntfy:80` for `NTFY_URL`), or the fallback above on purpose. |
 | Console exits at start: "NTFY_TOPIC must be random and at least 24 characters" | Generate a topic (see `.env.example`), then update the subscription on the phone. |
 | `push-test` says connection refused or timed out | `docker compose --profile notify ps`: is ntfy healthy? Are `NTFY_BIND` and `NTFY_BASE_URL` the laptop's current Tailscale (or Wi-Fi) IP? Is Tailscale running on the laptop? |
 | `push-test` says HTTP 401 / 403 | The publisher user or password in `.env` changed while ntfy was running. Run `docker compose --profile notify up -d ntfy` (users are re-created from `.env` at every start). |
@@ -172,5 +194,5 @@ them.
 | It worked yesterday, not today | Tailscale was off on the laptop or the phone. In fallback mode: the laptop's Wi-Fi IP changed (DHCP); update `NTFY_BIND` and `NTFY_BASE_URL`, run `docker compose --profile notify up -d ntfy console`, and change the server URL in the phone app (user entry and subscription). |
 | The push arrives late on iPhone | `upstream-base-url` needs internet access from the laptop (to ntfy.sh). Check that Focus is not holding it back. |
 | Console header shows Push: off | `NTFY_URL` is empty in `.env`, or the console was not restarted after setting it. |
-| Push shows without the photo | The snapshot reached the console more than 15 s after the ALERT (it is in the console), or `NTFY_ATTACH_SNAPSHOT=false`. |
+| Push shows without the photo | The snapshot reached the console more than 15 s after the ALERT, ntfy rejected the attachment (Audit: `attachment_rejected`), the site used its 30 snapshots this hour (Audit: "push snapshot skipped"), or `NTFY_ATTACH_SNAPSHOT=false`. The snapshot is in the console either way. |
 | Audit shows "push failed … final" | All retries failed, the error was a 4xx, or the console restarted mid-send. The incident is in the console as usual. |

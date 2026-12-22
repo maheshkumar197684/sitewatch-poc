@@ -20,7 +20,7 @@ from sitewatch.console.media import (
     validate_incident_id,
 )
 from sitewatch.console.notify import Notifier
-from sitewatch.contracts import Heartbeat, IncidentUpsert, MotionTriggerBatch, Verdict
+from sitewatch.contracts import Heartbeat, IncidentUpsert, MotionTriggerBatch
 
 router = APIRouter(prefix="/api/v1/ingest")
 Site = Annotated[str, Depends(require_site)]
@@ -81,7 +81,12 @@ def put_incident(
     now = _clock(request).now()
     body, clamped = clamp_incident_times(body, now)
     repo = _repo(request)
-    result = repo.upsert_incident(body, now, clamped=clamped)
+    notifier = _notifier(request)
+    # Phone push (R37/R41): the push row is claimed in the upsert's own transaction, once, by
+    # the upsert that first stores the incident as ALERT.
+    result, push_claimed = repo.upsert_incident_push(
+        body, now, clamped, claim_push=notifier.enabled
+    )
     if result is UpsertResult.FORBIDDEN:
         raise HTTPException(status_code=403, detail="incident belongs to another site")
     applied = result is UpsertResult.APPLIED
@@ -96,14 +101,7 @@ def put_incident(
                 "status": stored.status if stored else None,
             },
         )
-        # Phone push: once, for the upsert that first stored the incident as ALERT (R37).
-        notifier = _notifier(request)
-        if (
-            notifier.enabled
-            and stored is not None
-            and stored.verdict is Verdict.ALERT
-            and repo.claim_push(incident_id, now)
-        ):
+        if push_claimed:
             notifier.alert(incident_id, site_id)  # only schedules; never blocks ingest
     return {"applied": applied}
 

@@ -4,6 +4,7 @@ docker compose --profile demo up -d --build
 $env:SITEWATCH_STACK=1; uv run pytest -m stack -v
 """
 
+import os
 import time
 from typing import Any
 
@@ -40,7 +41,13 @@ def test_ports_only_on_localhost() -> None:
     out = compose_ps()
     ports = published_ports(out)
     assert "127.0.0.1:8080" in ports, ports  # the stack is actually up
-    assert port_violations(out) == [], ports
+    allow_lan = os.environ.get("NTFY_ALLOW_CLEARTEXT_LAN", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+    assert port_violations(out, allow_cleartext_lan=allow_lan) == [], ports
     ntfy_ports = [
         f"{pub.get('URL')}:{pub['PublishedPort']}"
         for r in compose_ps_records(out)

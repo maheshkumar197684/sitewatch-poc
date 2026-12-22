@@ -268,7 +268,7 @@ services:
     volumes:
       - ./config/ntfy/server.yml:/etc/ntfy/server.yml:ro
       - ./config/ntfy/entrypoint.sh:/etc/ntfy/entrypoint.sh:ro
-      # Auth DB, message cache and snapshot attachments (expire after 3 h).
+      # Auth DB, message cache and snapshot attachments (both expire after 1 h).
       - ${SITEWATCH_DATA_DIR}/ntfy:/var/lib/ntfy
     ports:
       # The documented exception to localhost-only: NTFY_BIND = the laptop's Tailscale 100.x IP

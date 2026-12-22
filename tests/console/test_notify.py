@@ -18,7 +18,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from sitewatch.console.app import create_app
-from sitewatch.console.db import Repository
+from sitewatch.console.db import Repository, UpsertResult
 from sitewatch.console.media import store_media
 from sitewatch.console.notify import (
     Notifier,
@@ -48,7 +48,7 @@ NTFY = NotifySettings(
 class FakeNtfy:
     """Records requests; answers with the scripted statuses (then 200), or raises."""
 
-    def __init__(self, statuses: list[int | Exception] | None = None) -> None:
+    def __init__(self, statuses: list[int | Exception | httpx.Response] | None = None) -> None:
         self.statuses = list(statuses or [])
         self.requests: list[httpx.Request] = []
         self.bodies: list[bytes] = []
@@ -62,6 +62,8 @@ class FakeNtfy:
         outcome = self.statuses.pop(0) if self.statuses else 200
         if isinstance(outcome, Exception):
             raise outcome
+        if isinstance(outcome, httpx.Response):
+            return outcome
         return httpx.Response(outcome, json={"id": "x"})
 
     def transport(self) -> httpx.MockTransport:
@@ -336,8 +338,11 @@ def run_one(
     asyncio.run(main())
 
 
-@pytest.mark.parametrize("failure", [503, 500, 429, httpx.ConnectError("refused")])
-def test_retries_on_5xx_429_and_network_errors(
+@pytest.mark.parametrize(
+    "failure",
+    [503, 500, 429, httpx.ConnectError("refused"), httpx.ConnectTimeout("slow connect")],
+)
+def test_retries_on_5xx_429_and_connect_errors(
     repo: Repository, clock: FakeClock, failure: int | Exception
 ) -> None:
     fake = FakeNtfy([failure, failure])
@@ -351,15 +356,15 @@ def test_retries_on_5xx_429_and_network_errors(
     assert push is not None and push["state"] == "sent" and push["attempts"] == 3
 
 
-def test_gives_up_after_three_retries(
+def test_gives_up_after_three_attempts(
     repo: Repository, clock: FakeClock, caplog: pytest.LogCaptureFixture
 ) -> None:
     fake = FakeNtfy([502] * 6)
     with caplog.at_level(logging.WARNING):
         run_one(repo, fake, clock)
-    assert len(fake.requests) == 4  # first try + 3 retries
+    assert len(fake.requests) == 3  # first try + 2 retries (R40/R41)
     entries = notify_audit(repo)
-    assert [e["detail"]["final"] for e in entries] == [False, False, False, True]
+    assert [e["detail"]["final"] for e in entries] == [False, False, True]
     assert entries[-1]["detail"]["status"] == 502
     push = repo.get_push("inc-1")
     assert push is not None and push["state"] == "failed"
@@ -371,6 +376,30 @@ def test_retries_stay_within_max_age(repo: Repository, clock: FakeClock) -> None
     # Attempt 1 at 0 s (retry at 15 s fits in 70 s); attempt 2 at 20 s, its retry at 80 s does not.
     run_one(repo, fake, clock, step=20.0, max_age=timedelta(seconds=70))
     assert len(fake.requests) == 2
+    push = repo.get_push("inc-1")
+    assert push is not None and push["state"] == "failed"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        httpx.ReadTimeout("no answer"),
+        httpx.RemoteProtocolError("dropped"),
+        httpx.ReadError("reset"),
+        httpx.WriteTimeout("slow write"),
+    ],
+)
+def test_read_phase_errors_are_final_outcome_unknown(
+    repo: Repository, clock: FakeClock, error: Exception
+) -> None:
+    """The request may have reached ntfy: never resend (same rule as a restart mid-send)."""
+    fake = FakeNtfy([error])
+    run_one(repo, fake, clock)
+    assert len(fake.requests) == 1
+    entries = notify_audit(repo)
+    assert [e["action"] for e in entries] == ["push failed"]
+    assert entries[0]["detail"]["final"] is True
+    assert entries[0]["detail"]["status"].startswith("outcome unknown: ")
     push = repo.get_push("inc-1")
     assert push is not None and push["state"] == "failed"
 
@@ -415,8 +444,9 @@ def test_flood_from_one_site_does_not_block_another(repo: Repository, clock: Fak
     gate = threading.Event()
     order: list[str] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        gate.wait(5)
+    async def handler(request: httpx.Request) -> httpx.Response:
+        while not gate.is_set():  # async wait: the event loop keeps running
+            await asyncio.sleep(0.005)
         order.append(header_text(request.headers["Title"]))
         return httpx.Response(200)
 
@@ -683,6 +713,14 @@ BASE = {"NTFY_URL": "http://ntfy:80", "NTFY_TOPIC": TOPIC, "NTFY_PUBLISHER_TOKEN
         ({**BASE, "NTFY_BIND": "10.0.0.5"}, "Tailscale"),
         ({**BASE, "NTFY_BIND": "100.128.0.1"}, "cleartext"),  # just outside 100.64.0.0/10
         ({**BASE, "NTFY_BIND": "laptop.local"}, "IP address"),
+        # R41: the console->ntfy URL and the phone-facing URL are gated too.
+        ({**BASE, "NTFY_URL": "http://192.168.1.20:2586"}, "NTFY_URL is a LAN address"),
+        ({**BASE, "NTFY_URL": "http://ntfy.example.org"}, "NTFY_URL is a LAN address"),
+        ({**BASE, "NTFY_BASE_URL": "http://192.168.1.20:2586"}, "NTFY_BASE_URL is a LAN"),
+        ({**BASE, "NTFY_URL": "http://0.0.0.0:2586"}, "wildcard"),
+        ({**BASE, "CONSOLE_PUBLIC_URL": "http://konsole.bü/"}, "CONSOLE_PUBLIC_URL"),
+        ({**BASE, "CONSOLE_PUBLIC_URL": "ftp://127.0.0.1"}, "CONSOLE_PUBLIC_URL"),
+        ({**BASE, "CONSOLE_PUBLIC_URL": "127.0.0.1:8080"}, "CONSOLE_PUBLIC_URL"),
     ],
 )
 def test_unsafe_or_incomplete_config_fails_fast(env: dict[str, str], needle: str) -> None:
@@ -699,6 +737,30 @@ def test_loopback_and_tailscale_binds_are_accepted(bind: str) -> None:
     s = NotifySettings.from_env({**BASE, "NTFY_BIND": bind})
     s.validate()
     assert s.transport_warning() is None
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://ntfy:80",  # compose service: stays on the compose network
+        "http://127.0.0.1:2586",
+        "http://100.101.102.103:2586",
+        "https://ntfy.example.org",
+        "https://192.168.1.20:2586",
+    ],
+)
+def test_safe_ntfy_urls_are_accepted(url: str) -> None:
+    s = NotifySettings.from_env({**BASE, "NTFY_URL": url, "NTFY_BASE_URL": url})
+    s.validate()
+    assert s.transport_warning() is None
+
+
+def test_lan_ntfy_url_needs_flag_and_is_named_in_the_warning() -> None:
+    env = {**BASE, "NTFY_BASE_URL": "http://192.168.1.20:2586"}
+    s = NotifySettings.from_env({**env, "NTFY_ALLOW_CLEARTEXT_LAN": "true"})
+    s.validate()
+    warning = s.transport_warning()
+    assert warning is not None and "NTFY_BASE_URL" in warning and "NTFY_URL," not in warning
 
 
 def test_cleartext_lan_needs_flag_and_warns_every_start(
@@ -848,3 +910,302 @@ def test_snapshot_file_read_failure_still_pushes(
     put(pclient, hdr, inc_json())
     fake.wait_for(1)
     assert "Filename" not in fake.requests[0].headers
+
+
+# --- R41: abnormal exits, attachments, audit volume, sweep fairness, stop ---------------
+
+
+def test_unexpected_exception_fails_and_audits_the_push(repo: Repository, clock: FakeClock) -> None:
+    fake = FakeNtfy([UnicodeEncodeError("ascii", "ü", 0, 1, "boom")])  # not an httpx error
+    run_one(repo, fake, clock)
+    push = repo.get_push("inc-1")
+    assert push is not None and push["state"] == "failed"
+    entries = notify_audit(repo)
+    assert [e["action"] for e in entries] == ["push failed"]
+    assert entries[0]["detail"] == {
+        "status": "internal error: UnicodeEncodeError",
+        "attempt": 1,
+        "final": True,
+    }
+    assert len(fake.requests) == 1  # not retried, and not stuck in 'sending'
+
+
+def test_click_header_is_encoded() -> None:
+    msg = PushMessage(title="t", body="b", click="http://127.0.0.1:8080/#incident=inc-1")
+    _, headers, _ = build_request(NTFY, msg)
+    assert headers["Click"] == "http://127.0.0.1:8080/#incident=inc-1"
+    _, headers, _ = build_request(NTFY, replace(msg, click="http://x/#ü"))
+    headers["Click"].encode("ascii")
+
+
+def test_sweeper_fails_abandoned_sending_rows(repo: Repository, clock: FakeClock) -> None:
+    fake = FakeNtfy()
+    claim(repo, clock)
+
+    async def main() -> None:
+        n = make_notifier(repo, fake, clock, snapshot_wait=0.0)
+        await n.start()
+        await n.idle()
+        claim(repo, clock, "inc-2")
+        assert repo.begin_push_attempt("inc-2") == 1  # 'sending', but no worker has it
+        clock.advance(10)
+        await n.sweep()
+        p2 = repo.get_push("inc-2")
+        assert p2 is not None and p2["state"] == "sending"  # not stale yet (5 s + 30 s)
+        clock.advance(40)
+        await n.sweep()
+        await n.stop()
+
+    asyncio.run(main())
+    p2 = repo.get_push("inc-2")
+    assert p2 is not None and p2["state"] == "failed"
+    entries = [e for e in notify_audit(repo) if e["incident_id"] == "inc-2"]
+    assert entries[-1]["detail"]["status"] == "outcome unknown: attempt abandoned"
+    assert entries[-1]["detail"]["final"] is True
+
+
+def with_snapshot(repo: Repository, tmp_path: Path, iid: str, site: str = SITE) -> None:
+    stored = store_media(tmp_path, site, iid, "snapshot.jpg", JPEG)
+    assert repo.save_media(iid, site, "snapshot", str(stored), len(JPEG))
+
+
+@pytest.mark.parametrize(
+    "rejection",
+    [
+        httpx.Response(413, json={"code": 41301, "http": 413, "error": "attachment too large"}),
+        httpx.Response(413, text="Request Entity Too Large"),
+        httpx.Response(400, json={"code": 40014, "http": 400, "error": "attachments not allowed"}),
+        httpx.Response(429, json={"code": 42905, "http": 429, "error": "daily bandwidth"}),
+    ],
+)
+def test_rejected_attachment_is_resent_text_only(
+    repo: Repository, clock: FakeClock, tmp_path: Path, rejection: httpx.Response
+) -> None:
+    fake = FakeNtfy([rejection])
+    claim(repo, clock)
+    with_snapshot(repo, tmp_path, "inc-1")
+    run_one_claimed(repo, fake, clock)
+    assert len(fake.requests) == 2
+    assert fake.bodies[0] == JPEG and "Filename" in fake.requests[0].headers
+    assert "Filename" not in fake.requests[1].headers  # same push, text-only
+    entries = notify_audit(repo)
+    assert [e["action"] for e in entries] == ["push sent"]
+    assert entries[0]["detail"]["snapshot"] is False
+    assert entries[0]["detail"]["attachment_rejected"] == rejection.status_code
+    push = repo.get_push("inc-1")
+    assert push is not None and push["state"] == "sent" and push["attempts"] == 1
+
+
+def test_plain_429_without_attachment_code_is_retried(
+    repo: Repository, clock: FakeClock, tmp_path: Path
+) -> None:
+    fake = FakeNtfy([httpx.Response(429, json={"code": 42901, "error": "too many requests"})])
+    claim(repo, clock)
+    with_snapshot(repo, tmp_path, "inc-1")
+    run_one_claimed(repo, fake, clock)
+    assert len(fake.requests) == 2
+    assert "Filename" in fake.requests[1].headers  # retried as is, later
+
+
+def run_one_claimed(repo: Repository, fake: FakeNtfy, clock: FakeClock, **kw: Any) -> None:
+    async def main() -> None:
+        n = make_notifier(repo, fake, clock, snapshot_wait=0.0, **kw)
+        await n.start()
+        n.alert("inc-1", SITE)
+        await settle_rounds(n, clock)
+        await n.stop()
+
+    asyncio.run(main())
+
+
+def test_site_attachment_budget_then_text_only_audited_once(
+    repo: Repository, clock: FakeClock, tmp_path: Path
+) -> None:
+    fake = FakeNtfy()
+    ids = [f"inc-{i}" for i in range(5)]
+    for iid in ids:
+        claim(repo, clock, iid)
+        with_snapshot(repo, tmp_path, iid)
+
+    async def main() -> None:
+        n = make_notifier(repo, fake, clock, snapshot_wait=0.0, attach_budget=2, workers=1)
+        await n.start()
+        for iid in ids:
+            n.alert(iid, SITE)
+            await n.idle()
+        clock.advance(3601)  # a new hour: budget back
+        claim(repo, clock, "inc-9")
+        with_snapshot(repo, tmp_path, "inc-9")
+        n.alert("inc-9", SITE)
+        await n.idle()
+        await n.stop()
+
+    asyncio.run(main())
+    with_file = ["Filename" in r.headers for r in fake.requests]
+    assert with_file == [True, True, False, False, False, True]
+    skipped = [e for e in notify_audit(repo) if e["action"] == "push snapshot skipped"]
+    assert len(skipped) == 1 and skipped[0]["detail"]["status"] == "site attachment budget"
+
+
+def test_other_site_keeps_its_own_attachment_budget(
+    repo: Repository, clock: FakeClock, tmp_path: Path
+) -> None:
+    fake = FakeNtfy()
+    for iid, site in (("a-1", "warehouse-a"), ("a-2", "warehouse-a"), ("b-1", SITE)):
+        claim(repo, clock, iid, site)
+        with_snapshot(repo, tmp_path, iid, site)
+
+    async def main() -> None:
+        n = make_notifier(repo, fake, clock, snapshot_wait=0.0, attach_budget=1, workers=1)
+        await n.start()
+        for iid, site in (("a-1", "warehouse-a"), ("a-2", "warehouse-a"), ("b-1", SITE)):
+            n.alert(iid, site)
+            await n.idle()
+        await n.stop()
+
+    asyncio.run(main())
+    assert ["Filename" in r.headers for r in fake.requests] == [True, False, True]
+
+
+def test_deferral_audited_once_and_sweeper_leaves_full_sites_alone(
+    repo: Repository, clock: FakeClock
+) -> None:
+    gate = threading.Event()
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        while not gate.is_set():
+            await asyncio.sleep(0.005)
+        return httpx.Response(200)
+
+    ids = [f"a-{i}" for i in range(6)]
+    for iid in ids:
+        claim(repo, clock, iid, "warehouse-a")
+    settings = replace(NTFY, attach_snapshot=False)
+
+    async def main() -> None:
+        n = Notifier(
+            settings,
+            repo,
+            clock,
+            transport=httpx.MockTransport(handler),
+            workers=1,
+            per_site_queue=2,
+            sweep_interval=3600.0,
+        )
+        await n.start()
+        for iid in ids:
+            n.alert(iid, "warehouse-a")
+        await asyncio.sleep(0.1)
+        for _ in range(5):  # the queue stays full while the sender is blocked
+            clock.advance(30)
+            await n.sweep()
+            await asyncio.sleep(0.02)
+        gate.set()
+        await settle_rounds(n, clock, rounds=4, step=30)
+        await n.stop()
+
+    asyncio.run(main())
+    deferred = [e["incident_id"] for e in notify_audit(repo) if e["action"] == "push deferred"]
+    # 2 fit the site queue (one of them may already be in flight); every other push is
+    # deferred exactly once, however many sweeps run while the queue stays full.
+    assert len(deferred) == len(set(deferred)) >= 3
+    assert {(repo.get_push(i) or {}).get("state") for i in ids} == {"sent"}
+
+
+def test_sweep_selects_fairly_per_site(repo: Repository, clock: FakeClock) -> None:
+    """A backlog of 30 due pushes from one site must not crowd out another site's push."""
+    for i in range(30):
+        claim(repo, clock, f"a-{i:02d}", "warehouse-a")
+    claim(repo, clock, "b-0", SITE)
+    clock.advance(60)  # all due, none fresh
+    rows = repo.due_pushes(clock.now(), per_site=4)
+    assert [r["incident_id"] for r in rows if r["site_id"] == SITE] == ["b-0"]
+    assert sum(1 for r in rows if r["site_id"] == "warehouse-a") == 4
+
+    async def main() -> None:
+        n = make_notifier(repo, FakeNtfy(), clock, workers=0, per_site_queue=3)
+        await n.start()  # start-up sweep; no workers, so queues stay as admitted
+        queued = {site: list(q) for site, q in n._queues.items()}  # pyright: ignore
+        assert queued[SITE] == ["b-0"]
+        assert len(queued["warehouse-a"]) == 3
+        await n.stop()
+
+    asyncio.run(main())
+    assert not [e for e in notify_audit(repo) if e["action"] == "push deferred"]
+    pending = [r for r in repo.pushes_in_state("pending") if r["last_status"] is not None]
+    assert pending == []  # rows that did not fit were left untouched
+
+
+def test_graceful_stop_drains_in_flight_send(repo: Repository, clock: FakeClock) -> None:
+    started = threading.Event()
+
+    def slow(request: httpx.Request) -> httpx.Response:
+        started.set()
+        time.sleep(0.3)
+        return httpx.Response(200)
+
+    claim(repo, clock)
+
+    async def main() -> None:
+        n = Notifier(NTFY, repo, clock, transport=httpx.MockTransport(slow), snapshot_wait=0.0)
+        await n.start()
+        n.alert("inc-1", SITE)
+        while not started.is_set():
+            await asyncio.sleep(0.01)
+        await n.stop()
+
+    asyncio.run(main())
+    push = repo.get_push("inc-1")
+    assert push is not None and push["state"] == "sent"
+
+
+def test_stop_after_drain_timeout_fails_and_audits(repo: Repository, clock: FakeClock) -> None:
+    started = threading.Event()
+
+    async def hang(request: httpx.Request) -> httpx.Response:
+        started.set()
+        await asyncio.sleep(10)
+        return httpx.Response(200)
+
+    claim(repo, clock)
+
+    async def main() -> None:
+        n = Notifier(
+            NTFY,
+            repo,
+            clock,
+            transport=httpx.MockTransport(hang),
+            snapshot_wait=0.0,
+            stop_drain=0.2,
+        )
+        await n.start()
+        n.alert("inc-1", SITE)
+        while not started.is_set():
+            await asyncio.sleep(0.01)
+        await n.stop()
+
+    asyncio.run(main())
+    push = repo.get_push("inc-1")
+    assert push is not None and push["state"] == "failed"
+    entries = notify_audit(repo)
+    assert entries[-1]["detail"]["status"] == "outcome unknown: console stopped during send"
+
+
+def test_claim_is_part_of_the_upsert_transaction(repo: Repository, clock: FakeClock) -> None:
+    review = IncidentUpsert(**valid_incident_kwargs(site_id=SITE, verdict="REVIEW"))
+    assert repo.upsert_incident_push(review, clock.now(), claim_push=True) == (
+        UpsertResult.APPLIED,
+        False,
+    )
+    alert = IncidentUpsert(**valid_incident_kwargs(site_id=SITE, verdict="ALERT", seq=2))
+    clock.advance(1)
+    assert repo.upsert_incident_push(alert, clock.now(), claim_push=True) == (
+        UpsertResult.APPLIED,
+        True,
+    )
+    again = IncidentUpsert(**valid_incident_kwargs(site_id=SITE, verdict="ALERT", seq=3))
+    clock.advance(1)
+    assert repo.upsert_incident_push(again, clock.now(), claim_push=True)[1] is False
+    assert repo.upsert_incident_push(again, clock.now(), claim_push=True)[0] is UpsertResult.STALE
+    push = repo.get_push("inc-1")
+    assert push is not None and push["state"] == "pending"

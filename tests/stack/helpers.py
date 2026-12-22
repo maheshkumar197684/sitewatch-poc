@@ -9,6 +9,8 @@ from typing import Any
 
 import httpx
 
+from sitewatch.console.settings import bind_class
+
 REPO = Path(__file__).resolve().parents[2]
 CONSOLE_URL = os.environ.get("SITEWATCH_CONSOLE_URL", "http://127.0.0.1:8080")
 
@@ -35,15 +37,15 @@ def published_ports(out: str) -> list[str]:
 
 NTFY_SERVICE = "ntfy"
 NTFY_PORT = 2586
-_WILDCARDS = {"", "0.0.0.0", "::", "[::]"}
 
 
-def port_violations(out: str) -> list[str]:
+def port_violations(out: str, allow_cleartext_lan: bool = False) -> list[str]:
     """Published ports that break the "localhost only" rule, as 'service ip:port'.
 
-    The single documented exception (R37) is the ntfy service (profile notify): it may publish
-    exactly port 2586 on a specific address (the laptop's Wi-Fi IP), never on a wildcard.
-    Whether ntfy then requires a login is checked live by the stack test.
+    The single documented exception (R37/R40/R41) is the ntfy service (profile notify): it may
+    publish exactly port 2586 on a loopback or Tailscale (100.64.0.0/10) address; a LAN address
+    only when NTFY_ALLOW_CLEARTEXT_LAN is set; never a wildcard. The same bind_class() rule the
+    console and the ntfy entrypoint enforce. Whether ntfy requires a login is checked live.
     """
     bad: list[str] = []
     for record in compose_ps_records(out):
@@ -55,8 +57,10 @@ def port_violations(out: str) -> list[str]:
             ip = str(pub.get("URL", ""))
             if ip == "127.0.0.1":
                 continue
-            if service == NTFY_SERVICE and port == NTFY_PORT and ip not in _WILDCARDS:
-                continue
+            if service == NTFY_SERVICE and port == NTFY_PORT:
+                kind = bind_class(ip)
+                if kind in ("loopback", "tailscale") or (kind == "lan" and allow_cleartext_lan):
+                    continue
             bad.append(f"{service} {ip}:{port}")
     return bad
 
