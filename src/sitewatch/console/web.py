@@ -1,0 +1,361 @@
+"""Server-rendered guard console pages, static assets and security headers.
+
+Pages render the shell and any server-side data through Jinja2 with autoescaping on. The live
+console (queue, sites, detail) is filled in by static/js/console.js from the operator API and
+its SSE stream; that script builds DOM nodes with textContent only.
+"""
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from fastapi import APIRouter, FastAPI, Request
+from fastapi.responses import HTMLResponse, Response
+from fastapi.staticfiles import StaticFiles
+from jinja2 import Environment, FileSystemLoader, StrictUndefined
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from sitewatch.console.db import NoiseMetrics, Repository, StoredIncident
+from sitewatch.console.operator_api import FALSE_ALARM_REASONS, NOISE_DEFAULT_WINDOW
+from sitewatch.console.session import COOKIE_NAME, SessionManager
+from sitewatch.contracts import Verdict
+
+_HERE = Path(__file__).parent
+TEMPLATES_DIR = _HERE / "templates"
+STATIC_DIR = _HERE / "static"
+
+CSP = "; ".join(
+    [
+        "default-src 'self'",
+        "img-src 'self'",
+        "media-src 'self'",
+        "object-src 'none'",
+        "frame-ancestors 'none'",
+        "base-uri 'none'",
+        "form-action 'self'",
+    ]
+)
+_SECURITY_HEADERS: list[tuple[bytes, bytes]] = [
+    (b"content-security-policy", CSP.encode()),
+    (b"x-content-type-options", b"nosniff"),
+    (b"x-frame-options", b"DENY"),
+    (b"referrer-policy", b"same-origin"),
+]
+AUDIT_FETCH_LIMIT = 500
+DISMISSED_LIMIT = 60
+MOTION_TRIGGER_DEFINITION = "motion OFF→ON, counted at most once per 30 s per camera"
+
+_env = Environment(
+    loader=FileSystemLoader(TEMPLATES_DIR),
+    autoescape=True,  # every template is HTML; never mark user data |safe
+    undefined=StrictUndefined,
+    trim_blocks=True,
+    lstrip_blocks=True,
+)
+
+router = APIRouter(include_in_schema=False)
+
+
+class SecurityHeaders:
+    """Pure ASGI middleware (safe with streaming/SSE responses) adding CSP and friends."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers: list[tuple[bytes, bytes]] = list(message.get("headers", []))
+                present = {k.lower() for k, _ in headers}
+                headers += [(k, v) for k, v in _SECURITY_HEADERS if k not in present]
+                message["headers"] = headers
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
+def install_web(app: FastAPI) -> None:
+    app.add_middleware(SecurityHeaders)
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+    app.include_router(router)
+
+
+# --- helpers -----------------------------------------------------------------------
+
+
+def _operator(request: Request) -> str | None:
+    sessions: SessionManager = request.app.state.sessions
+    user = sessions.verify(request.cookies.get(COOKIE_NAME))
+    return user if user is not None and user == request.app.state.settings.operator_user else None
+
+
+def _redirect(location: str) -> Response:
+    return Response(status_code=303, headers={"Location": location, "Cache-Control": "no-store"})
+
+
+def _render(name: str, **context: Any) -> HTMLResponse:
+    html = _env.get_template(name).render(**context)
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+
+
+def _zone(name: str | None) -> ZoneInfo:
+    try:
+        return ZoneInfo(name or "UTC")
+    except (ZoneInfoNotFoundError, ValueError):
+        return ZoneInfo("UTC")
+
+
+def local_time(value: datetime, tz: str | None) -> tuple[str, str]:
+    """('23:42', 'CST') in the site's zone, or the UTC time labelled UTC."""
+    local = value.astimezone(_zone(tz))
+    return local.strftime("%H:%M"), local.tzname() or "UTC"
+
+
+def plural(n: int, word: str) -> str:
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
+@dataclass(frozen=True)
+class Tonight:
+    motion_triggers: int
+    alerts: int
+    reviews: int
+    window_hours: int
+
+
+def _repo(request: Request) -> Repository:
+    return request.app.state.repo
+
+
+def _now(request: Request) -> datetime:
+    return request.app.state.clock.now()
+
+
+def _window(request: Request) -> tuple[datetime, datetime]:
+    now = _now(request)
+    return now - NOISE_DEFAULT_WINDOW, now
+
+
+def _base(request: Request, user: str, active: str) -> dict[str, Any]:
+    repo = _repo(request)
+    since, until = _window(request)
+    m = repo.noise_metrics(None, since, until)
+    recent = repo.query_incidents(since=since, limit=500)
+    return {
+        "user": user,
+        "active": active,
+        "tonight": Tonight(
+            m.motion_triggers,
+            m.alerts,
+            m.reviews,
+            int(NOISE_DEFAULT_WINDOW.total_seconds() // 3600),
+        ),
+        "demo_time": any(i.demo_time for i in recent),
+        "plural": plural,
+    }
+
+
+def _site_names(repo: Repository) -> dict[str, dict[str, Any]]:
+    return {s["site_id"]: s for s in repo.list_sites()}
+
+
+# --- pages -------------------------------------------------------------------------
+
+
+@router.get("/login")
+def login_page(request: Request) -> Response:
+    if _operator(request) is not None:
+        return _redirect("/")
+    return _render("login.html")
+
+
+@router.get("/")
+def console_page(request: Request) -> Response:
+    user = _operator(request)
+    if user is None:
+        return _redirect("/login")
+    return _render("console.html", **_base(request, user, "console"), reasons=FALSE_ALARM_REASONS)
+
+
+@dataclass(frozen=True)
+class SiteNoise:
+    site_id: str
+    name: str
+    metrics: NoiseMetrics
+
+
+@dataclass(frozen=True)
+class DismissedView:
+    incident_id: str
+    site_name: str
+    camera: str
+    time: str
+    tz: str
+    reasons: list[str]
+    labels: list[str]
+    top_score: float
+    has_snapshot: bool
+
+
+def _dismissed_views(
+    repo: Repository, rows: Iterable[StoredIncident], sites: dict[str, dict[str, Any]]
+) -> list[DismissedView]:
+    rows = list(rows)
+    kinds = repo.media_kinds([r.incident_id for r in rows])
+    out: list[DismissedView] = []
+    for r in rows:
+        site = sites.get(r.site_id, {})
+        hhmm, tz = local_time(r.started_at, site.get("timezone"))
+        out.append(
+            DismissedView(
+                incident_id=r.incident_id,
+                site_name=str(site.get("name", r.site_id)),
+                camera=r.camera,
+                time=hhmm,
+                tz=tz,
+                reasons=r.reasons,
+                labels=r.labels,
+                top_score=r.top_score,
+                has_snapshot="snapshot" in kinds.get(r.incident_id, set()),
+            )
+        )
+    return out
+
+
+@router.get("/noise")
+def noise_page(request: Request) -> Response:
+    user = _operator(request)
+    if user is None:
+        return _redirect("/login")
+    repo = _repo(request)
+    since, until = _window(request)
+    total = repo.noise_metrics(None, since, until)
+    sites = _site_names(repo)
+    per_site = [
+        SiteNoise(sid, str(s["name"]), total.by_site.get(sid, NoiseMetrics()))
+        for sid, s in sites.items()
+    ]
+    for sid, m in total.by_site.items():
+        if sid not in sites:
+            per_site.append(SiteNoise(sid, sid, m))
+    dismissed = repo.query_incidents(
+        verdicts=[Verdict.DISMISSED], since=since, limit=DISMISSED_LIMIT
+    )
+    reduction = (
+        None
+        if total.motion_triggers == 0
+        else max(0.0, 100.0 * (1 - total.alerts / total.motion_triggers))
+    )
+    return _render(
+        "noise.html",
+        **_base(request, user, "noise"),
+        total=total,
+        per_site=per_site,
+        dismissed=_dismissed_views(repo, dismissed, sites),
+        reduction=reduction,
+        definition=MOTION_TRIGGER_DEFINITION,
+        since=since.astimezone(UTC).strftime("%H:%M"),
+        until=until.astimezone(UTC).strftime("%H:%M"),
+    )
+
+
+@router.get("/results")
+def results_page(request: Request) -> Response:
+    user = _operator(request)
+    if user is None:
+        return _redirect("/login")
+    return _render("results.html", **_base(request, user, "results"))
+
+
+@dataclass(frozen=True)
+class AuditView:
+    id: int
+    date: str
+    time: str
+    actor: str
+    is_guard: bool
+    action: str
+    kind: str
+    incident_id: str | None
+    detail: list[tuple[str, str]]
+
+
+def _detail_pairs(detail: dict[str, Any]) -> list[tuple[str, str]]:
+    out: list[tuple[str, str]] = []
+    for k, v in detail.items():
+        if v is None or v == "":
+            continue
+        out.append((k.replace("_", " "), str(v)))
+    return out
+
+
+GUARD_ACTIONS = ("acknowledge", "escalate", "false_alarm")
+_ACTION_KIND = {
+    "acknowledge": "ack",
+    "escalate": "escalate",
+    "false_alarm": "false",
+    "incident created": "created",
+    "verdict raised": "raised",
+    "incident reopened": "reopened",
+    "rules updated": "config",
+    "config error": "error",
+    "config error cleared": "config",
+}
+
+
+@router.get("/audit")
+def audit_page(request: Request, action: str = "", actor: str = "", incident: str = "") -> Response:
+    user = _operator(request)
+    if user is None:
+        return _redirect("/login")
+    entries = _repo(request).list_audit(AUDIT_FETCH_LIMIT)
+    actions = sorted({str(e["action"]) for e in entries} | set(GUARD_ACTIONS))
+    actor_q, incident_q = actor.strip().lower(), incident.strip().lower()
+    rows: list[AuditView] = []
+    for e in entries:
+        if action and e["action"] != action:
+            continue
+        if actor_q and actor_q not in str(e["actor"]).lower():
+            continue
+        if incident_q and incident_q not in str(e["incident_id"] or "").lower():
+            continue
+        at: datetime = e["at"].astimezone(UTC)
+        rows.append(
+            AuditView(
+                id=int(e["id"]),
+                date=at.strftime("%Y-%m-%d"),
+                time=at.strftime("%H:%M:%S"),
+                actor=str(e["actor"]),
+                is_guard=not str(e["actor"]).startswith("system:"),
+                action=str(e["action"]),
+                kind=_ACTION_KIND.get(str(e["action"]), "other"),
+                incident_id=e["incident_id"],
+                detail=_detail_pairs(e["detail"]),
+            )
+        )
+    return _render(
+        "audit.html",
+        **_base(request, user, "audit"),
+        rows=rows,
+        actions=actions,
+        f_action=action,
+        f_actor=actor,
+        f_incident=incident,
+        fetched=len(entries),
+        fetch_limit=AUDIT_FETCH_LIMIT,
+    )
+
+
+@router.get("/next-phase")
+def next_phase_page(request: Request) -> Response:
+    user = _operator(request)
+    if user is None:
+        return _redirect("/login")
+    return _render("next_phase.html", **_base(request, user, "next"))

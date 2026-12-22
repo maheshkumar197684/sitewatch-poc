@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}Noise vs alerts{% endblock %}
+{% block body_class %}page-scroll{% endblock %}
+{% block main %}
+<main class="page">
+  <div class="page-head">
+    <div>
+      <h1>Noise vs alerts</h1>
+      <p class="muted">Last 12 hours · {{ since }}–{{ until }} UTC · all sites</p>
+    </div>
+  </div>
+
+  <section class="funnel" aria-label="Totals">
+    <div class="stat stat-motion">
+      <span class="stat-label">Motion triggers</span>
+      <span class="stat-value" data-testid="total-motion">{{ total.motion_triggers }}</span>
+      <span class="stat-note">what a motion-alarm NVR would raise</span>
+    </div>
+    <div class="funnel-arrow" aria-hidden="true">→</div>
+    <div class="stat stat-alert">
+      <span class="stat-label"><span class="vchip vchip-alert vchip-sm">ALERT</span></span>
+      <span class="stat-value">{{ total.alerts }}</span>
+      <span class="stat-note">top of the guard's queue</span>
+    </div>
+    <div class="stat stat-review">
+      <span class="stat-label"><span class="vchip vchip-review vchip-sm">REVIEW</span></span>
+      <span class="stat-value">{{ total.reviews }}</span>
+      <span class="stat-note">visible, lower priority</span>
+    </div>
+    <div class="stat stat-dismissed">
+      <span class="stat-label">Dismissed</span>
+      <span class="stat-value">{{ total.dismissed }}</span>
+      <span class="stat-note">filtered, with a reason</span>
+    </div>
+    <div class="stat stat-dismissed">
+      <span class="stat-label">Motion only</span>
+      <span class="stat-value">{{ total.motion_only }}</span>
+      <span class="stat-note">no object detected</span>
+    </div>
+    <div class="stat stat-reduction">
+      <span class="stat-label">Fewer alarms</span>
+      <span class="stat-value">{% if reduction is none %}–{% else %}{{ "%.0f" | format(reduction) }}%{% endif %}</span>
+      <span class="stat-note">alerts vs motion triggers</span>
+    </div>
+  </section>
+
+  <p class="definition"><strong>Motion trigger</strong> = {{ definition }} (like a typical NVR motion alarm with a cooldown). <strong>Motion only</strong> = a motion trigger with no detected object on that camera within 10 s.</p>
+
+  <section class="card" aria-labelledby="per-site-title">
+    <h2 id="per-site-title">Per site</h2>
+    <table class="table table-num">
+      <thead>
+        <tr><th scope="col">Site</th><th scope="col">Motion triggers</th><th scope="col">Alerts</th><th scope="col">Review</th><th scope="col">Dismissed</th><th scope="col">Motion only</th></tr>
+      </thead>
+      <tbody>
+        {% for s in per_site %}
+        <tr data-testid="noise-site-row">
+          <th scope="row">{{ s.name }}</th>
+          <td>{{ s.metrics.motion_triggers }}</td>
+          <td class="n-alert">{{ s.metrics.alerts }}</td>
+          <td class="n-review">{{ s.metrics.reviews }}</td>
+          <td>{{ s.metrics.dismissed }}</td>
+          <td>{{ s.metrics.motion_only }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr><th scope="row">All sites</th><td>{{ total.motion_triggers }}</td><td class="n-alert">{{ total.alerts }}</td><td class="n-review">{{ total.reviews }}</td><td>{{ total.dismissed }}</td><td>{{ total.motion_only }}</td></tr>
+      </tfoot>
+    </table>
+  </section>
+
+  <section class="card" aria-labelledby="dismissed-title">
+    <h2 id="dismissed-title">Dismissed events <span class="muted">— not shown to the guard, kept for inspection</span></h2>
+    {% if dismissed %}
+    <ul class="dismissed-grid">
+      {% for d in dismissed %}
+      <li class="dcard" data-testid="dismissed-card">
+        <div class="thumb">
+          {% if d.has_snapshot %}
+          <img src="/api/v1/incidents/{{ d.incident_id | urlencode }}/snapshot" alt="Snapshot: {{ d.site_name }}, {{ d.camera }}" loading="lazy" data-fallback="Snapshot unavailable">
+          {% else %}
+          <span class="thumb-empty">No snapshot</span>
+          {% endif %}
+        </div>
+        <div class="dcard-body">
+          <p class="dcard-reason">{{ d.reasons | join("; ") if d.reasons else "No reason recorded" }}</p>
+          <p class="muted">{{ d.site_name }} · {{ d.camera }} · {{ d.time }} <span class="tz">{{ d.tz }}</span></p>
+          <p class="muted small">{{ d.labels | join(", ") if d.labels else "no object" }} · score {{ "%.2f" | format(d.top_score) }}</p>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="empty-inline muted">No dismissed events in the last 12 hours.</p>
+    {% endif %}
+  </section>
+</main>
+{% endblock %}

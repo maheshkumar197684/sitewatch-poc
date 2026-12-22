@@ -1,0 +1,706 @@
+// Guard console: live sites, queue and incident detail over the operator API + SSE.
+// Security: every value from the server is placed with textContent / attributes only
+// (never as HTML markup). Requests are same-origin; the session cookie is SameSite=Strict.
+"use strict";
+
+(function () {
+  const API = "/api/v1";
+  const SITES_POLL_MS = 20000;
+  const RETRY_MS = 3000;
+
+  const STATUS_LABEL = {
+    open: "Open",
+    acknowledged: "Acknowledged",
+    escalated: "Escalated",
+    false_alarm: "False alarm",
+    auto_closed: "Auto-closed",
+  };
+
+  const state = {
+    sites: new Map(),
+    queue: [],
+    selected: null, // incident id
+    incident: null, // full incident JSON for the selected id
+    mediaTab: "snapshot",
+    queueAlertIds: null, // Set of ALERT ids in the last rendered queue (null before first load)
+    muted: false,
+    audio: null,
+    source: null,
+    busy: false,
+  };
+
+  // ---------- DOM helpers -------------------------------------------------------------
+
+  const $ = (id) => document.getElementById(id);
+
+  function el(tag, opts, children) {
+    const node = document.createElement(tag);
+    if (opts) {
+      if (opts.cls) node.className = opts.cls;
+      if (opts.text !== undefined && opts.text !== null) node.textContent = String(opts.text);
+      if (opts.attrs) {
+        for (const [k, v] of Object.entries(opts.attrs)) {
+          if (v !== undefined && v !== null && v !== false) node.setAttribute(k, String(v));
+        }
+      }
+      if (opts.data) {
+        for (const [k, v] of Object.entries(opts.data)) node.dataset[k] = String(v);
+      }
+    }
+    for (const c of children || []) {
+      if (c === null || c === undefined || c === false) continue;
+      node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    }
+    return node;
+  }
+
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  function icon(kind) {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("class", "vicon");
+    const p = document.createElementNS(SVG_NS, "path");
+    if (kind === "ALERT") {
+      // warning triangle with exclamation mark
+      p.setAttribute("d", "M8 1.2 15.3 14H.7zM7.1 5.6v4.3h1.8V5.6zm0 5.4v1.8h1.8V11z");
+      p.setAttribute("fill-rule", "evenodd");
+    } else {
+      // eye: "have a look"
+      p.setAttribute(
+        "d",
+        "M8 3.5C4.4 3.5 1.6 6 .6 8c1 2 3.8 4.5 7.4 4.5s6.4-2.5 7.4-4.5c-1-2-3.8-4.5-7.4-4.5zm0 7.2A2.7 2.7 0 1 1 8 5.3a2.7 2.7 0 0 1 0 5.4z"
+      );
+    }
+    p.setAttribute("fill", "currentColor");
+    svg.append(p);
+    return svg;
+  }
+
+  function verdictChip(verdict, small) {
+    const v = verdict === "ALERT" ? "alert" : verdict === "REVIEW" ? "review" : "dismissed";
+    return el("span", { cls: "vchip vchip-" + v + (small ? " vchip-sm" : "") }, [
+      verdict === "DISMISSED" ? null : icon(verdict),
+      verdict,
+    ]);
+  }
+
+  // ---------- time ----------------------------------------------------------------------
+
+  const fmtCache = new Map();
+  function formatter(tz, seconds) {
+    const key = tz + "|" + seconds;
+    if (!fmtCache.has(key)) {
+      let f;
+      try {
+        f = new Intl.DateTimeFormat("en-US", {
+          timeZone: tz,
+          hour: "2-digit",
+          minute: "2-digit",
+          second: seconds ? "2-digit" : undefined,
+          hourCycle: "h23",
+          timeZoneName: "short",
+        });
+      } catch (e) {
+        f = null;
+      }
+      fmtCache.set(key, f);
+    }
+    return fmtCache.get(key);
+  }
+
+  // Site-local time when the site has a zone, otherwise UTC labelled as such.
+  function siteTime(iso, siteId, seconds) {
+    if (!iso) return { time: "–", zone: "" };
+    const d = new Date(iso);
+    const site = state.sites.get(siteId);
+    const tz = (site && site.timezone) || "UTC";
+    const f = formatter(tz, seconds) || formatter("UTC", seconds);
+    const parts = {};
+    for (const p of f.formatToParts(d)) parts[p.type] = p.value;
+    const time = parts.hour + ":" + parts.minute + (seconds ? ":" + parts.second : "");
+    return { time: time, zone: parts.timeZoneName || "UTC" };
+  }
+
+  function timeNode(iso, siteId, seconds, cls) {
+    const t = siteTime(iso, siteId, seconds);
+    return el("span", { cls: cls || "time" }, [t.time, " ", el("small", { cls: "tz", text: t.zone })]);
+  }
+
+  function durationText(inc) {
+    const start = Date.parse(inc.started_at);
+    const end = Date.parse(inc.ended_at || inc.updated_at);
+    if (!isFinite(start) || !isFinite(end) || end < start) return null;
+    const s = Math.round((end - start) / 1000);
+    if (s < 60) return s + " s";
+    return Math.floor(s / 60) + " min " + (s % 60) + " s";
+  }
+
+  function siteName(siteId) {
+    const s = state.sites.get(siteId);
+    return s ? s.name : siteId;
+  }
+
+  function summary(inc) {
+    const bits = [];
+    bits.push(inc.reasons && inc.reasons.length ? inc.reasons[0] : (inc.labels || []).join(", "));
+    const dur = durationText(inc);
+    if (dur) bits.push(dur);
+    bits.push(Number(inc.top_score).toFixed(2));
+    return bits.filter(Boolean).join(" · ");
+  }
+
+  // ---------- API -------------------------------------------------------------------------
+
+  async function api(path, init) {
+    const res = await fetch(API + path, Object.assign({ credentials: "same-origin" }, init || {}));
+    if (res.status === 401) {
+      window.location.assign("/login");
+      throw new Error("signed out");
+    }
+    return res;
+  }
+
+  async function getJSON(path) {
+    const res = await api(path);
+    if (!res.ok) throw new Error(path + " -> HTTP " + res.status);
+    return res.json();
+  }
+
+  // ---------- sites -----------------------------------------------------------------------
+
+  async function loadSites() {
+    const sites = await getJSON("/sites");
+    state.sites = new Map(sites.map((s) => [s.site_id, s]));
+    renderSites();
+  }
+
+  function renderSites() {
+    const list = $("sites");
+    const items = [];
+    for (const s of state.sites.values()) {
+      const cams = Object.values(s.cameras || {});
+      const camsOff = cams.filter((c) => c !== "online").length;
+      const online = !!s.online;
+      const row = el("li", { cls: "site" + (online ? "" : " is-offline"), data: { testid: "site-row" } }, [
+        el("span", { cls: "dot " + (online ? (camsOff ? "dot-warn" : "dot-on") : "dot-off"), attrs: { "aria-hidden": "true" } }),
+        el("span", { cls: "site-main" }, [
+          el("span", { cls: "site-name", text: s.name }),
+          el("span", { cls: "site-status" }, [
+            online
+              ? el("span", { cls: "ok", text: "Online" })
+              : el("span", { cls: "offline", text: "OFFLINE" }),
+            online && cams.length
+              ? el("span", {
+                  cls: camsOff ? "warn" : "muted",
+                  text: camsOff ? camsOff + " of " + cams.length + " cameras offline" : cams.length + (cams.length === 1 ? " camera" : " cameras"),
+                })
+              : null,
+          ]),
+          s.config_error
+            ? el("span", { cls: "config-error", attrs: { title: s.config_error } }, [
+                el("span", { cls: "badge badge-error", text: "Config error" }),
+                el("span", { cls: "config-error-text", text: s.config_error }),
+              ])
+            : null,
+        ]),
+        el("span", {
+          cls: "open-count" + (s.open_incidents ? " has-open" : ""),
+          text: s.open_incidents,
+          attrs: { title: "Open incidents", "aria-label": s.open_incidents + " open incidents" },
+        }),
+      ]);
+      items.push(row);
+    }
+    if (!items.length) items.push(el("li", { cls: "placeholder muted", text: "No sites configured." }));
+    list.replaceChildren(...items);
+  }
+
+  // ---------- queue -----------------------------------------------------------------------
+
+  async function loadQueue() {
+    const items = await getJSON("/incidents?status=open&verdict=ALERT,REVIEW&limit=200");
+    const prev = state.queueAlertIds;
+    const alerts = new Set(items.filter((i) => i.verdict === "ALERT").map((i) => i.incident_id));
+    const fresh = prev === null ? new Set() : new Set([...alerts].filter((id) => !prev.has(id)));
+    state.queueAlertIds = alerts;
+    state.queue = items;
+    if (items.some((i) => i.demo_time)) $("demo-time").hidden = false;
+    renderQueue(fresh);
+    if (fresh.size) playTone();
+    if (state.selected === null && prev === null && items.length) select(items[0].incident_id);
+  }
+
+  function renderQueue(fresh) {
+    const box = $("queue");
+    $("queue-count").textContent = String(state.queue.length);
+    if (!state.queue.length) {
+      box.replaceChildren(
+        el("div", { cls: "queue-empty" }, [
+          el("span", { cls: "queue-empty-mark", attrs: { "aria-hidden": "true" }, text: "✓" }),
+          el("p", { text: "All clear — no open incidents." }),
+          el("p", { cls: "muted small", text: "New ALERTs appear here with a tone." }),
+        ])
+      );
+      return;
+    }
+    const rows = state.queue.map((inc) => {
+      const v = inc.verdict === "ALERT" ? "alert" : "review";
+      const selected = inc.incident_id === state.selected;
+      const row = el(
+        "button",
+        {
+          cls: "qrow qrow-" + v + (selected ? " is-selected" : "") + (fresh.has(inc.incident_id) ? " is-new" : ""),
+          attrs: { type: "button", "aria-pressed": selected ? "true" : "false" },
+          data: { testid: "queue-row", id: inc.incident_id },
+        },
+        [
+          el("span", { cls: "qrow-top" }, [
+            verdictChip(inc.verdict),
+            el("span", { cls: "qrow-where" }, [
+              el("span", { cls: "qrow-site", text: siteName(inc.site_id) }),
+              el("span", { cls: "sep", text: " · " }),
+              el("span", { cls: "qrow-cam", text: inc.camera }),
+            ]),
+            timeNode(inc.started_at, inc.site_id, false, "qrow-time"),
+          ]),
+          el("span", { cls: "qrow-sub", text: summary(inc) }),
+        ]
+      );
+      row.addEventListener("click", () => select(inc.incident_id));
+      return row;
+    });
+    box.replaceChildren(...rows);
+  }
+
+  function moveSelection(delta) {
+    if (!state.queue.length) return;
+    let idx = state.queue.findIndex((i) => i.incident_id === state.selected);
+    idx = idx < 0 ? 0 : Math.min(state.queue.length - 1, Math.max(0, idx + delta));
+    select(state.queue[idx].incident_id);
+    const btn = document.querySelector('.qrow[data-id="' + CSS.escape(state.queue[idx].incident_id) + '"]');
+    if (btn) btn.focus();
+  }
+
+  // ---------- detail ----------------------------------------------------------------------
+
+  async function select(id) {
+    if (state.selected !== id) {
+      state.mediaTab = "snapshot";
+      setFeedback("", "");
+      closeForms();
+    }
+    state.selected = id;
+    document.querySelectorAll(".qrow").forEach((r) => {
+      const on = r.dataset.id === id;
+      r.classList.toggle("is-selected", on);
+      r.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    await loadDetail();
+  }
+
+  async function loadDetail() {
+    const id = state.selected;
+    if (id === null) return;
+    const res = await api("/incidents/" + encodeURIComponent(id));
+    if (id !== state.selected) return;
+    if (!res.ok) {
+      state.incident = null;
+      $("detail-body").replaceChildren(el("p", { cls: "muted", text: "This incident is no longer available." }));
+      $("actions").hidden = true;
+      return;
+    }
+    state.incident = await res.json();
+    renderDetail();
+  }
+
+  function mediaBox(inc) {
+    const id = encodeURIComponent(inc.incident_id);
+    const stamp = encodeURIComponent(inc.updated_at || "");
+    const tabs = el("div", { cls: "tabs", attrs: { role: "tablist", "aria-label": "Media" } });
+    const panel = el("div", { cls: "media", attrs: { role: "tabpanel" } });
+    for (const [key, label] of [["snapshot", "Snapshot"], ["clip", "Clip"]]) {
+      const b = el("button", {
+        cls: "tab",
+        text: label,
+        attrs: { type: "button", role: "tab", "aria-selected": state.mediaTab === key ? "true" : "false" },
+      });
+      b.addEventListener("click", () => {
+        state.mediaTab = key;
+        renderDetail();
+      });
+      tabs.append(b);
+    }
+    if (state.mediaTab === "snapshot") {
+      if (inc.has_snapshot) {
+        const img = el("img", {
+          attrs: {
+            src: API + "/incidents/" + id + "/snapshot?v=" + stamp,
+            alt: "Snapshot from " + siteName(inc.site_id) + ", " + inc.camera,
+          },
+          data: { fallback: "Snapshot could not be displayed" },
+        });
+        panel.append(img);
+      } else {
+        panel.append(el("span", { cls: "media-empty", text: "No snapshot yet" }));
+      }
+    } else if (inc.has_clip) {
+      const video = el("video", {
+        attrs: { src: API + "/incidents/" + id + "/clip?v=" + stamp, controls: "", preload: "metadata", playsinline: "" },
+      });
+      panel.append(video);
+    } else {
+      panel.append(
+        el("span", { cls: "media-empty" }, [
+          el("span", { text: "Clip pending" }),
+          el("small", { cls: "muted", text: "The site uploads the clip after the event ends." }),
+        ])
+      );
+    }
+    const caption = el("p", {
+      cls: "media-caption muted small",
+      text: state.mediaTab === "snapshot" ? "Bounding box drawn by the detector." : "Short clip around the event.",
+    });
+    return el("div", { cls: "media-wrap" }, [tabs, panel, caption]);
+  }
+
+  function renderDetail() {
+    const inc = state.incident;
+    if (!inc) return;
+    $("detail-empty").hidden = true;
+    const body = $("detail-body");
+    const dur = durationText(inc);
+    const meta = el("p", { cls: "detail-meta" }, [
+      "Started ",
+      timeNode(inc.started_at, inc.site_id, true),
+      dur ? " · " + dur : "",
+      " · score " + Number(inc.top_score).toFixed(2),
+    ]);
+    const head = el("div", { cls: "detail-head" }, [
+      el("div", { cls: "detail-title-row" }, [
+        verdictChip(inc.verdict),
+        el("h3", { cls: "detail-title" }, [
+          el("span", { text: siteName(inc.site_id) }),
+          el("span", { cls: "sep", text: " · " }),
+          el("span", { text: inc.camera }),
+        ]),
+        el("span", { cls: "status status-" + inc.status, text: STATUS_LABEL[inc.status] || inc.status }),
+        inc.demo_time ? el("span", { cls: "badge badge-demo badge-xs", text: "DEMO TIME" }) : null,
+      ]),
+      meta,
+    ]);
+
+    const rules = (inc.rule_ids || []).length
+      ? el("span", { cls: "chips" }, inc.rule_ids.map((r) => el("span", { cls: "chip mono", text: r })))
+      : el("span", { cls: "muted", text: "No specific rule — safety bias (person during monitored hours)" });
+    const reasons = (inc.reasons || []).length
+      ? el("ul", { cls: "reasons" }, inc.reasons.map((r) => el("li", { text: r })))
+      : el("span", { cls: "muted", text: "None recorded" });
+    const why = el("section", { cls: "why" }, [
+      el("h4", { text: "Why" }),
+      el("dl", { cls: "why-list" }, [
+        el("div", {}, [el("dt", { text: "Rule" }), el("dd", {}, [rules])]),
+        el("div", {}, [el("dt", { text: "Reasons" }), el("dd", {}, [reasons])]),
+        el("div", {}, [
+          el("dt", { text: "Objects" }),
+          el("dd", { text: (inc.labels || []).join(", ") || "–" }),
+        ]),
+        el("div", {}, [el("dt", { text: "Incident" }), el("dd", { cls: "mono small", text: inc.incident_id })]),
+      ]),
+    ]);
+    const ai = inc.description
+      ? el("section", { cls: "ai" }, [
+          el("h4", { text: "AI description — verify visually" }),
+          el("p", { text: inc.description }),
+        ])
+      : null;
+    body.replaceChildren(head, mediaBox(inc), why, ai || "");
+    body.hidden = false;
+    const actions = $("actions");
+    actions.hidden = false;
+    const closed = inc.status === "auto_closed";
+    for (const b of actions.querySelectorAll(".action-buttons button")) b.disabled = closed || state.busy;
+    if (closed) setFeedback("This incident was auto-closed by the site and cannot be actioned.", "error");
+  }
+
+  // ---------- actions ---------------------------------------------------------------------
+
+  function setFeedback(text, kind) {
+    const f = $("action-feedback");
+    f.textContent = text;
+    f.className = "feedback" + (kind ? " feedback-" + kind : "");
+  }
+
+  function closeForms() {
+    for (const [btn, form] of [["btn-escalate", "form-escalate"], ["btn-false", "form-false"]]) {
+      $(form).hidden = true;
+      $(btn).setAttribute("aria-expanded", "false");
+    }
+  }
+
+  function openForm(btnId, formId, focusId) {
+    const wasOpen = !$(formId).hidden;
+    closeForms();
+    if (wasOpen) return;
+    $(formId).hidden = false;
+    $(btnId).setAttribute("aria-expanded", "true");
+    $(focusId).focus();
+  }
+
+  async function act(body, successText) {
+    const id = state.selected;
+    if (id === null || state.busy) return;
+    state.busy = true;
+    const buttons = document.querySelectorAll("#actions button");
+    buttons.forEach((b) => (b.disabled = true));
+    setFeedback("Saving…", "");
+    try {
+      const res = await api("/incidents/" + encodeURIComponent(id) + "/actions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (res.ok) {
+        closeForms();
+        $("escalate-note").value = "";
+        $("false-note").value = "";
+        $("false-reason").selectedIndex = 0;
+        setFeedback(successText, "ok");
+        state.incident = await res.json();
+      } else if (res.status === 409) {
+        setFeedback("This incident was auto-closed by the site and cannot be actioned.", "error");
+      } else if (res.status === 404) {
+        setFeedback("This incident no longer exists.", "error");
+      } else if (res.status === 422) {
+        setFeedback("Check the form and try again.", "error");
+      } else if (res.status === 403) {
+        setFeedback("The console refused the request. Reload the page and try again.", "error");
+      } else {
+        setFeedback("Action failed (HTTP " + res.status + "). Try again.", "error");
+      }
+    } catch (e) {
+      setFeedback("Cannot reach the console. Try again.", "error");
+    } finally {
+      state.busy = false;
+      buttons.forEach((b) => (b.disabled = false));
+      if (state.incident) renderDetail();
+      refreshSoon({ queue: true, sites: true });
+    }
+  }
+
+  function wireActions() {
+    $("btn-ack").addEventListener("click", () => act({ action: "acknowledge" }, "Acknowledged."));
+    $("btn-escalate").addEventListener("click", () => openForm("btn-escalate", "form-escalate", "escalate-note"));
+    $("btn-false").addEventListener("click", () => openForm("btn-false", "form-false", "false-reason"));
+    $("form-escalate").addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const note = $("escalate-note").value.trim();
+      if (!note) {
+        setFeedback("Add a note: who you called or what you saw.", "error");
+        $("escalate-note").focus();
+        return;
+      }
+      act({ action: "escalate", note: note }, "Escalated. Note saved to the audit trail.");
+    });
+    $("form-false").addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const reason = $("false-reason").value;
+      if (!reason) {
+        setFeedback("Choose a reason.", "error");
+        $("false-reason").focus();
+        return;
+      }
+      act(
+        { action: "false_alarm", reason: reason, note: $("false-note").value.trim() },
+        "False alarm recorded: " + reason + "."
+      );
+    });
+    document.querySelectorAll("#actions [data-cancel]").forEach((b) =>
+      b.addEventListener("click", () => {
+        closeForms();
+        setFeedback("", "");
+      })
+    );
+  }
+
+  // ---------- header metrics ------------------------------------------------------------
+
+  async function loadHeader() {
+    const m = await getJSON("/metrics/noise");
+    const box = $("noise-header");
+    const set = (k, v) => {
+      const n = box.querySelector('[data-k="' + k + '"]');
+      if (n) n.textContent = String(v);
+    };
+    set("motion", m.motion_triggers);
+    set("motion-word", m.motion_triggers === 1 ? "motion trigger" : "motion triggers");
+    set("alerts", m.alerts);
+    set("alerts-word", m.alerts === 1 ? "alert" : "alerts");
+    set("reviews", m.reviews);
+  }
+
+  // ---------- sound -----------------------------------------------------------------------
+
+  function unlockAudio() {
+    if (state.muted) return;
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    try {
+      if (!state.audio) state.audio = new Ctx();
+      if (state.audio.state === "suspended") state.audio.resume().then(renderSound, renderSound);
+    } catch (e) {
+      state.audio = null;
+    }
+    renderSound();
+  }
+
+  function playTone() {
+    const ctx = state.audio;
+    if (state.muted || !ctx || ctx.state !== "running") return; // browsers block audio until a click
+    const t = ctx.currentTime + 0.01;
+    [
+      [0, 880],
+      [0.2, 660],
+    ].forEach(([dt, freq]) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.0001, t + dt);
+      gain.gain.exponentialRampToValueAtTime(0.22, t + dt + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + dt + 0.16);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t + dt);
+      osc.stop(t + dt + 0.18);
+    });
+  }
+
+  function renderSound() {
+    const btn = $("sound-toggle");
+    const label = $("sound-label");
+    const ready = state.audio && state.audio.state === "running";
+    btn.setAttribute("aria-pressed", state.muted ? "false" : "true");
+    btn.classList.toggle("is-muted", state.muted);
+    btn.classList.toggle("is-pending", !state.muted && !ready);
+    label.textContent = state.muted ? "Muted" : ready ? "Sound on" : "Click to enable sound";
+  }
+
+  function wireSound() {
+    try {
+      state.muted = window.localStorage.getItem("sitewatch.muted") === "1";
+    } catch (e) {
+      state.muted = false;
+    }
+    $("sound-toggle").addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      state.muted = !state.muted;
+      try {
+        window.localStorage.setItem("sitewatch.muted", state.muted ? "1" : "0");
+      } catch (e) {
+        /* private mode: keep the in-memory value */
+      }
+      unlockAudio();
+      renderSound();
+    });
+    const unlock = () => unlockAudio();
+    document.addEventListener("pointerdown", unlock, { passive: true });
+    document.addEventListener("keydown", unlock);
+    renderSound();
+  }
+
+  // ---------- live stream -----------------------------------------------------------------
+
+  function setLive(kind) {
+    const ind = $("live-indicator");
+    ind.dataset.state = kind;
+    ind.textContent = kind === "live" ? "LIVE" : kind === "connecting" ? "CONNECTING" : "RECONNECTING";
+  }
+
+  const pending = { queue: false, sites: false, header: false, detail: false };
+  let timer = null;
+  function refreshSoon(what) {
+    for (const k of Object.keys(what)) if (what[k]) pending[k] = true;
+    if (timer !== null) return;
+    timer = setTimeout(async () => {
+      timer = null;
+      const todo = Object.assign({}, pending);
+      for (const k of Object.keys(pending)) pending[k] = false;
+      try {
+        if (todo.sites) await loadSites();
+        const jobs = [];
+        if (todo.queue) jobs.push(loadQueue());
+        if (todo.header) jobs.push(loadHeader());
+        if (todo.detail) jobs.push(loadDetail());
+        await Promise.all(jobs);
+      } catch (e) {
+        /* transient; the next event or poll retries */
+      }
+    }, 120);
+  }
+
+  function connect() {
+    if (state.source) state.source.close();
+    setLive(state.source ? "reconnecting" : "connecting");
+    const es = new EventSource(API + "/stream");
+    state.source = es;
+    es.addEventListener("open", () => {
+      setLive("live");
+      // Anything that happened while disconnected is picked up by a full refresh.
+      refreshSoon({ queue: true, sites: true, header: true, detail: true });
+    });
+    es.addEventListener("incident", (ev) => {
+      let d = {};
+      try {
+        d = JSON.parse(ev.data);
+      } catch (e) {
+        /* ignore malformed */
+      }
+      refreshSoon({ queue: true, sites: true, header: true, detail: d.incident_id === state.selected });
+    });
+    es.addEventListener("media", (ev) => {
+      let d = {};
+      try {
+        d = JSON.parse(ev.data);
+      } catch (e) {
+        /* ignore malformed */
+      }
+      if (d.incident_id === state.selected) refreshSoon({ detail: true });
+    });
+    es.addEventListener("site", () => refreshSoon({ sites: true }));
+    es.addEventListener("metrics", () => refreshSoon({ header: true }));
+    es.addEventListener("error", async () => {
+      setLive("reconnecting");
+      if (es.readyState !== EventSource.CLOSED) return; // the browser retries by itself
+      try {
+        await api("/sites"); // redirects to /login if the session ended
+      } catch (e) {
+        /* offline: retry below */
+      }
+      setTimeout(connect, RETRY_MS);
+    });
+  }
+
+  // ---------- start -----------------------------------------------------------------------
+
+  document.addEventListener("DOMContentLoaded", async () => {
+    wireActions();
+    wireSound();
+    $("queue").addEventListener("keydown", (ev) => {
+      if (ev.key === "ArrowDown" || ev.key === "j") {
+        ev.preventDefault();
+        moveSelection(1);
+      } else if (ev.key === "ArrowUp" || ev.key === "k") {
+        ev.preventDefault();
+        moveSelection(-1);
+      }
+    });
+    try {
+      await loadSites();
+      await Promise.all([loadQueue(), loadHeader()]);
+    } catch (e) {
+      /* the stream's open event refreshes again */
+    }
+    connect();
+    setInterval(() => refreshSoon({ sites: true }), SITES_POLL_MS);
+  });
+})();

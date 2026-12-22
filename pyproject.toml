@@ -37,9 +37,12 @@ packages = ["src/sitewatch"]
 testpaths = ["tests"]
 markers = [
     "stack: needs the live Docker Compose stack (skipped unless SITEWATCH_STACK=1)",
+    "e2e: real-browser UI tests (Playwright + Chromium; skipped if Chromium is not installed)",
 ]
 filterwarnings = [
     "ignore:Using .httpx. with .starlette.testclient. is deprecated",
+    # pytest-base-url (pulled in by pytest-playwright) still defines a session fixture as a method.
+    "ignore:Session-scoped fixtures defined as instance methods are deprecated",
 ]
 
 [tool.ruff]

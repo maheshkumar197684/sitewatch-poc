@@ -20,6 +20,7 @@ from sitewatch.console.operator_api import audit_json
 from sitewatch.console.operator_api import router as operator_router
 from sitewatch.console.session import CredentialChecker, LoginRateLimiter, SessionManager
 from sitewatch.console.settings import ConsoleSettings, load_sites
+from sitewatch.console.web import install_web
 from sitewatch.logging_utils import setup_logging
 
 
@@ -52,6 +53,7 @@ def create_app(settings: ConsoleSettings, clock: Clock | None = None) -> FastAPI
     app.include_router(ingest_router)
     app.include_router(login_router)
     app.include_router(operator_router)
+    install_web(app)  # pages, /static and security headers (CSP) on every response
 
     @app.exception_handler(RequestValidationError)
     async def _validation(_req: Request, exc: RequestValidationError) -> JSONResponse:

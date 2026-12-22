@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Demo results{% endblock %}
+{% block body_class %}page-scroll{% endblock %}
+{% block main %}
+<main class="page">
+  <div class="page-head">
+    <div>
+      <h1>Demo results</h1>
+      <p class="muted">Recorded scenario scored against its ground-truth labels</p>
+    </div>
+  </div>
+
+  <section class="card empty-card" data-testid="results-empty">
+    <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="9" y="6" width="30" height="36" rx="3" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M16 16h16M16 23h16M16 30h9" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>
+    <h2>No scoring report yet</h2>
+    <p class="muted">Play the recorded scenario, then score the run. Staged events caught (with detection time), events missed, false alerts and detection latency will appear here.</p>
+  </section>
+
+  <section class="card" aria-labelledby="targets-title">
+    <h2 id="targets-title">What the report is measured against</h2>
+    <table class="table">
+      <thead><tr><th scope="col">Metric</th><th scope="col">Target</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Staged real events caught (recall)</th><td>≥ 95%, and every staged intruder in the scripted run</td></tr>
+        <tr><th scope="row">Reduction from motion triggers to alerts</th><td>≥ 90%</td></tr>
+        <tr><th scope="row">False alerts (alerts with no real event)</th><td>≤ 5% of alerts</td></tr>
+        <tr><th scope="row">Time from event start to alert in the console</th><td>≤ 5 s</td></tr>
+      </tbody>
+    </table>
+  </section>
+</main>
+{% endblock %}

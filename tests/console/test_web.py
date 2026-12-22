@@ -1,0 +1,156 @@
+"""Server-rendered console pages: auth gate, security headers, escaping (no browser needed)."""
+
+import re
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from tests.conftest import FakeClock
+from tests.console import test_operator_api as _api
+from tests.console.test_operator_api import Ingest, login
+
+# Reuse the operator-API fixtures (real login + real ingest with site keys).
+authed = _api.authed
+ingest = _api.ingest
+seeded = _api.seeded
+
+PAGES = ["/", "/noise", "/results", "/audit", "/next-phase"]
+WEB_DIR = Path("src/sitewatch/console")
+
+
+@pytest.mark.parametrize("path", PAGES)
+def test_pages_redirect_to_login_without_session(client: TestClient, path: str) -> None:
+    r = client.get(path, follow_redirects=False)
+    assert r.status_code == 303
+    assert r.headers["location"] == "/login"
+
+
+def test_login_page_is_public_with_form(client: TestClient) -> None:
+    r = client.get("/login")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/html")
+    assert 'action="/login"' in r.text and 'method="post"' in r.text
+
+
+def test_login_page_redirects_when_signed_in(authed: TestClient) -> None:
+    r = authed.get("/login", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/"
+
+
+@pytest.mark.parametrize("path", PAGES)
+def test_pages_render_with_security_headers(authed: TestClient, path: str) -> None:
+    r = authed.get(path)
+    assert r.status_code == 200
+    csp = r.headers["content-security-policy"]
+    for directive in (
+        "default-src 'self'",
+        "frame-ancestors 'none'",
+        "base-uri 'none'",
+        "form-action 'self'",
+        "img-src 'self'",
+    ):
+        assert directive in csp
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["cache-control"] == "no-store"
+    assert "<main" in r.text
+
+
+def test_login_page_and_api_carry_csp(client: TestClient, authed: TestClient) -> None:
+    assert "default-src 'self'" in client.get("/login").headers["content-security-policy"]
+    assert "default-src 'self'" in authed.get("/api/v1/sites").headers["content-security-policy"]
+
+
+def test_static_assets_served(client: TestClient) -> None:
+    css = client.get("/static/css/app.css")
+    assert css.status_code == 200 and css.headers["content-type"].startswith("text/css")
+    js = client.get("/static/js/console.js")
+    assert js.status_code == 200 and "javascript" in js.headers["content-type"]
+
+
+def test_header_shows_tonight_numbers(authed: TestClient, seeded: None, clock: FakeClock) -> None:
+    clock.advance(60)  # seeded incidents start exactly "now"; the window is [now-12h, now)
+    text = re.sub(r"<[^>]+>", "", authed.get("/").text)
+    assert re.search(r"\d+ motion triggers → 2 alerts · 1 review", text)
+
+
+def test_demo_time_badge_only_when_present(authed: TestClient, ingest: Ingest) -> None:
+    ingest.incident("plain", verdict="ALERT")
+    assert 'data-testid="demo-time" hidden' in authed.get("/").text
+    ingest.incident("demo", verdict="ALERT", demo_time=True)
+    assert 'data-testid="demo-time" hidden' not in authed.get("/").text
+
+
+def test_noise_page_counts_definition_and_dismissed(authed: TestClient, seeded: None) -> None:
+    text = authed.get("/noise").text
+    assert "motion OFF→ON, counted at most once per 30 s per camera" in text
+    assert '<p class="dcard-reason">cat</p>' in text  # the dismissed reason from the seed
+    assert "No dismissed events" not in text
+
+
+def test_user_text_is_escaped_on_server_pages(
+    authed: TestClient,
+    ingest: Ingest,
+) -> None:
+    evil = "<script>alert(1)</script>"
+    ingest.incident("x-1", verdict="DISMISSED", reasons=[evil], camera="c<i>1</i>")
+    ingest.incident("x-2", verdict="ALERT")
+    r = authed.post("/api/v1/incidents/x-2/actions", json={"action": "escalate", "note": evil})
+    assert r.status_code == 200
+    for path in ("/noise", "/audit"):
+        text = authed.get(path).text
+        assert evil not in text
+        assert "&lt;script&gt;alert(1)&lt;/script&gt;" in text
+    assert "c<i>1</i>" not in authed.get("/noise").text
+
+
+def test_results_empty_state(authed: TestClient) -> None:
+    assert "No scoring report yet" in authed.get("/results").text
+
+
+def test_next_phase_is_labelled_mockup(authed: TestClient) -> None:
+    text = authed.get("/next-phase").text
+    assert "Next phase — not live" in text
+    assert 'type="range"' in text
+
+
+def test_audit_filters(authed: TestClient, seeded: None) -> None:
+    authed.post("/api/v1/incidents/alert-new/actions", json={"action": "acknowledge"})
+    rows = authed.get("/audit").text.count('data-testid="audit-row"')
+    assert rows >= 5
+    only = authed.get("/audit", params={"action": "acknowledge"}).text
+    assert only.count('data-testid="audit-row"') == 1
+    by_incident = authed.get("/audit", params={"incident": "alert-new"}).text
+    assert by_incident.count('data-testid="audit-row"') == 2  # created + acknowledge
+    by_actor = authed.get("/audit", params={"actor": "op"}).text
+    assert by_actor.count('data-testid="audit-row"') == 1
+    assert authed.get("/audit", params={"action": "nope"}).status_code == 200
+
+
+def test_false_alarm_reasons_come_from_the_api_list(authed: TestClient) -> None:
+    text = authed.get("/").text
+    for reason in ("insect/spider", "authorised person", "other"):
+        assert f'<option value="{reason}">' in text
+
+
+def test_api_security_unchanged_for_pages(authed: TestClient, seeded: None) -> None:
+    r = authed.post(
+        "/api/v1/incidents/alert-new/actions",
+        json={"action": "acknowledge"},
+        headers={"Origin": "http://evil.example"},
+    )
+    assert r.status_code == 403
+    assert login(TestClient(authed.app), password="wrong").status_code == 401
+
+
+def test_templates_have_no_inline_script_style_or_handlers() -> None:
+    for path in (WEB_DIR / "templates").glob("*.html"):
+        text = path.read_text(encoding="utf-8")
+        assert not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", text), path
+        assert not re.search(r"\son[a-z]+\s*=", text), path
+        assert not re.search(r"\sstyle\s*=", text), path
+        assert "|safe" not in text.replace(" ", ""), path
+    for path in (WEB_DIR / "static" / "js").glob("*.js"):
+        text = path.read_text(encoding="utf-8")
+        assert "innerHTML" not in text and "insertAdjacentHTML" not in text, path
+        assert "eval(" not in text and "document.write" not in text, path

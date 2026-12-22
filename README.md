@@ -18,6 +18,20 @@ uv run pytest
 - `eclipse-mosquitto:2.0.23`, `bluenviron/mediamtx:1.23.0-ffmpeg`, `python:3.12.16-slim-trixie`,
   `ghcr.io/astral-sh/uv:0.14.0`, `ollama/ollama:0.40.25` (profile `enrich`)
 
+## Guard console UI
+
+Server-rendered pages (`/`, `/noise`, `/results`, `/audit`, `/next-phase`, `/login`) in
+`src/sitewatch/console/{web.py,templates,static}`. Plain CSS and plain JavaScript with the
+browser's `EventSource`: no third-party front-end assets are vendored (no htmx), no CDN, no
+external fonts. Every response carries `Content-Security-Policy: default-src 'self'` (plus
+`frame-ancestors 'none'`, `base-uri 'none'`, `form-action 'self'`).
+
+```
+uv run playwright install chromium                     # once; e2e tests skip without it
+uv run pytest tests/e2e -v                             # real-browser UI tests (run by default too)
+uv run python -m tests.e2e.capture_screens <out-dir>   # 1920x1080 screenshots with demo data
+```
+
 ## Demo stack (Docker Compose)
 
 ```

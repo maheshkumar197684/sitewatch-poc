@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Audit trail{% endblock %}
+{% block body_class %}page-scroll{% endblock %}
+{% block main %}
+<main class="page">
+  <div class="page-head">
+    <div>
+      <h1>Audit trail</h1>
+      <p class="muted">Every incident and every guard action, newest first · times in UTC</p>
+    </div>
+  </div>
+
+  <form class="filters card" method="get" action="/audit" role="search" aria-label="Filter audit trail">
+    <div class="field">
+      <label for="f-action">Action</label>
+      <select id="f-action" name="action">
+        <option value="">All actions</option>
+        {% for a in actions %}
+        <option value="{{ a }}"{% if a == f_action %} selected{% endif %}>{{ a | replace("_", " ") }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="f-actor">Actor</label>
+      <input id="f-actor" name="actor" value="{{ f_actor }}" placeholder="e.g. guard or system:retail-c">
+    </div>
+    <div class="field">
+      <label for="f-incident">Incident</label>
+      <input id="f-incident" name="incident" value="{{ f_incident }}" placeholder="incident id">
+    </div>
+    <div class="field field-buttons">
+      <button type="submit" class="btn btn-primary">Filter</button>
+      <a class="btn btn-ghost" href="/audit">Clear</a>
+    </div>
+  </form>
+
+  <section class="card">
+    <p class="muted small table-caption">{{ rows | length }} shown{% if f_action or f_actor or f_incident %} (filtered){% endif %} · latest {{ fetch_limit }} entries searched</p>
+    {% if rows %}
+    <table class="table audit">
+      <thead>
+        <tr><th scope="col">Time (UTC)</th><th scope="col">Actor</th><th scope="col">Action</th><th scope="col">Incident</th><th scope="col">Details</th></tr>
+      </thead>
+      <tbody>
+        {% for r in rows %}
+        <tr data-testid="audit-row">
+          <td class="nowrap"><span class="muted small">{{ r.date }}</span> {{ r.time }}</td>
+          <td><span class="actor {{ 'actor-guard' if r.is_guard else 'actor-system' }}">{{ r.actor }}</span></td>
+          <td><span class="action-name action-{{ r.kind }}">{{ r.action | replace("_", " ") }}</span></td>
+          <td class="mono">{% if r.incident_id %}<a href="/audit?incident={{ r.incident_id | urlencode }}">{{ r.incident_id }}</a>{% else %}<span class="muted">—</span>{% endif %}</td>
+          <td>
+            {% if r.detail %}
+            <dl class="kv">
+              {% for k, v in r.detail %}
+              <div><dt>{{ k }}</dt><dd>{{ v }}</dd></div>
+              {% endfor %}
+            </dl>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="empty-inline muted">No audit entries match.</p>
+    {% endif %}
+  </section>
+</main>
+{% endblock %}

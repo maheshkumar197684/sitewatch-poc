@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Console{% endblock %}
+{% block body_class %}page-console{% endblock %}
+{% block head %}<script src="/static/js/console.js" defer></script>{% endblock %}
+{% block topbar_tools %}
+    <span class="live" id="live-indicator" data-testid="live-indicator" data-state="connecting" role="status">CONNECTING</span>
+    <button type="button" class="btn btn-ghost btn-sm sound" id="sound-toggle" aria-pressed="true" title="Tone on new ALERT">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor"/><path class="wave" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path class="mute-x" d="m16 9 6 6m0-6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      <span id="sound-label">Sound on</span>
+    </button>
+{% endblock %}
+{% block main %}
+<main class="console">
+  <aside class="panel sites-panel" aria-labelledby="sites-title">
+    <h2 class="panel-title" id="sites-title">Sites</h2>
+    <ul class="sites" id="sites" aria-live="polite">
+      <li class="placeholder muted">Loading sites…</li>
+    </ul>
+    <a class="panel-link" href="/noise">Noise vs alerts <span aria-hidden="true">→</span></a>
+  </aside>
+
+  <section class="panel queue-panel" aria-labelledby="queue-title">
+    <h2 class="panel-title" id="queue-title">Incident queue <span class="live-tag">live</span><span class="count-chip" id="queue-count" aria-label="open incidents">0</span></h2>
+    <p class="queue-legend muted"><span class="vchip vchip-alert vchip-sm">ALERT</span> first, then <span class="vchip vchip-review vchip-sm">REVIEW</span> · newest first</p>
+    <div class="queue" id="queue" aria-live="polite">
+      <p class="placeholder muted">Loading queue…</p>
+    </div>
+  </section>
+
+  <section class="panel detail-panel" aria-labelledby="detail-title" id="detail" data-testid="detail">
+    <h2 class="panel-title" id="detail-title">Incident detail</h2>
+    <div id="detail-empty" class="empty-state">
+      <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="10" width="36" height="26" rx="3" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M18 40h12" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>
+      <p>Select an incident from the queue.</p>
+    </div>
+    <div id="detail-body" hidden></div>
+
+    <div id="actions" class="actions" hidden>
+      <div class="action-buttons">
+        <button type="button" class="btn btn-ack" id="btn-ack">Acknowledge</button>
+        <button type="button" class="btn btn-escalate" id="btn-escalate" aria-controls="form-escalate" aria-expanded="false">Escalate</button>
+        <button type="button" class="btn btn-false" id="btn-false" aria-controls="form-false" aria-expanded="false">False alarm</button>
+      </div>
+      <form id="form-escalate" class="action-form" hidden>
+        <label for="escalate-note">Note</label>
+        <textarea id="escalate-note" maxlength="500" rows="2" required placeholder="Who you called, what you saw"></textarea>
+        <div class="form-row">
+          <button type="submit" class="btn btn-primary">Confirm</button>
+          <button type="button" class="btn btn-ghost" data-cancel>Cancel</button>
+        </div>
+      </form>
+      <form id="form-false" class="action-form" hidden>
+        <label for="false-reason">Reason</label>
+        <select id="false-reason" required>
+          <option value="" selected disabled>Choose a reason…</option>
+          {% for r in reasons %}
+          <option value="{{ r }}">{{ r }}</option>
+          {% endfor %}
+        </select>
+        <label for="false-note">Details (optional)</label>
+        <textarea id="false-note" maxlength="500" rows="2" placeholder="Anything the next shift should know"></textarea>
+        <div class="form-row">
+          <button type="submit" class="btn btn-primary">Confirm</button>
+          <button type="button" class="btn btn-ghost" data-cancel>Cancel</button>
+        </div>
+      </form>
+      <p class="feedback" id="action-feedback" data-testid="action-feedback" role="status" aria-live="polite"></p>
+    </div>
+  </section>
+</main>
+{% endblock %}
