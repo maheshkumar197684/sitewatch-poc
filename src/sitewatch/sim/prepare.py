@@ -19,6 +19,7 @@ WIDTH: Final = 640
 HEIGHT: Final = 360
 FPS: Final = 15
 SYNTH_SECONDS: Final = 60
+MOTION_SECONDS: Final = 10  # per synth clip, i.e. ~10 s of motion per minute when looped
 VIDEO_SUFFIXES: Final = frozenset({".mp4", ".mov", ".mkv", ".avi", ".m4v", ".webm"})
 
 # Keyframe every FPS frames (1 s), no scene-cut keyframes, so segments are regular.
@@ -60,17 +61,22 @@ def prepare_command(src: Path, dst: Path, ffmpeg: str = "ffmpeg") -> list[str]:
 
 
 def synth_command(dst: Path, seconds: int = SYNTH_SECONDS, ffmpeg: str = "ffmpeg") -> list[str]:
-    """A 96x96 test-pattern tile (lavfi testsrc2) sliding across a static grey frame, with the
-    same encoding as prepared clips.
+    """A static grey 640x360 frame; for MOTION_SECONDS of every clip a 96x96 test-pattern tile
+    (lavfi testsrc2) slides across it. Same encoding as prepared clips.
 
-    The motion is deliberately local: a full-frame test pattern changes almost every pixel,
-    which Frigate discards as a lightning/IR switch, so it would never run the detector.
+    The motion is local and intermittent on purpose: a full-frame test pattern changes almost
+    every pixel, which Frigate discards as a lightning/IR switch (the detector never runs), and
+    constant motion would saturate the CPU detector and record every second to disk.
     """
     tile = 96
+    start = max(0, (seconds - MOTION_SECONDS) // 2)
+    end = min(seconds, start + MOTION_SECONDS)
+    speed = (WIDTH - tile) / max(1, end - start)
     graph = (
         f"color=c=0x404040:s={WIDTH}x{HEIGHT}:r={FPS}:d={seconds}[bg];"
         f"testsrc2=s={tile}x{tile}:r={FPS}:d={seconds}[fg];"
-        f"[bg][fg]overlay=x='mod(t*60,{WIDTH - tile})':y={(HEIGHT - tile) // 2}:shortest=1"
+        f"[bg][fg]overlay=x='(t-{start})*{speed:.3f}':y={(HEIGHT - tile) // 2}"
+        f":enable='between(t,{start},{end})':shortest=1"
     )
     return [
         ffmpeg,

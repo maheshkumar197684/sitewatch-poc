@@ -78,6 +78,18 @@ def test_commands() -> None:
     assert multi[multi.index("-f") + 1] == "concat"
 
 
+def test_published_streams_never_carry_audio() -> None:
+    url = "rtsp://m:8554/wh_dock"
+    for cmd in (
+        run.once_command(Path("a.mp4"), url),
+        run.loop_command([Path("a.mp4")], url),
+        run.loop_command([Path("a.mp4"), Path("b.mp4")], url, Path("l.txt")),
+    ):
+        out = cmd[cmd.index("-i") + 2 :]  # output options follow the input
+        assert "-an" in out
+        assert out[out.index("-map") + 1] == "0:v:0"
+
+
 def test_prepare_and_synth_encoding() -> None:
     for cmd in (prepare_command(Path("in.mov"), Path("out.mp4")), synth_command(Path("s.mp4"))):
         assert "-an" in cmd
@@ -88,6 +100,7 @@ def test_prepare_and_synth_encoding() -> None:
     synth = synth_command(Path("s.mp4"))
     graph = synth[synth.index("-i") + 1]
     assert "color=c=0x404040:s=640x360:r=15:d=60" in graph and "testsrc2=s=96x96" in graph
+    assert "enable='between(t,25,35)'" in graph  # ~10 s of motion per 60 s clip
 
 
 class FakeProc:

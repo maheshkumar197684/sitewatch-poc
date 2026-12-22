@@ -56,3 +56,17 @@ Noise: insect or spider at the lens, rain, headlights, swaying trees, cat/dog/bi
 passing car. Staged intruders: perimeter walk (`con_yard`), door entry (`wh_dock`),
 loitering at an entrance for over 2 minutes (`ret_entrance`), someone leaving the care-home
 exit at night (`care_exit`).
+
+## Disk use
+
+Frigate records the fake cameras into `${SITEWATCH_DATA_DIR}/frigate` (on C:). The demo
+profile (`config/frigate/demo.yml`) keeps motion/alert/detection recordings for 1 day
+(`live.yml` keeps the spec's 3 days).
+
+- Synth clips: ~21 kbit/s per camera (static frame, a moving tile ~10 s per minute), so under
+  ~1 GB/day for all four cameras even if every segment were kept.
+- Prepared real clips: ~0.5-1 Mbit/s per camera at 640x360/15 fps. Clips with constant
+  motion, looped, can reach 5-10 GB/day per camera, i.e. 20-40 GB/day for four.
+
+Run `docker compose --profile demo down` when you are not demoing (data and volumes are
+kept). Frigate prunes recordings older than the retention on its hourly cleanup.

@@ -37,6 +37,12 @@ birdseye:
 telemetry:
   version_check: false
 
+ffmpeg:
+  output_args:
+    # No audio in recordings (global constraint). 0.18's default is
+    # preset-record-generic-audio-aac, which keeps the camera's audio.
+    record: preset-record-generic
+
 detect:
   enabled: true
   width: 640

@@ -101,7 +101,8 @@ def camera_url(rtsp: str, camera: str) -> str:
 
 
 def _output(url: str) -> list[str]:
-    return ["-c", "copy", "-f", "rtsp", "-rtsp_transport", "tcp", url]
+    # First video stream only, never audio (global constraint), even for an unprepared clip.
+    return ["-map", "0:v:0", "-an", "-c", "copy", "-f", "rtsp", "-rtsp_transport", "tcp", url]
 
 
 def _base(ffmpeg: str) -> list[str]:

@@ -13,7 +13,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         return
     skip = pytest.mark.skip(reason="live stack test; set SITEWATCH_STACK=1")
     for item in items:
-        if "stack" in item.keywords:
+        if item.get_closest_marker("stack") is not None:
             item.add_marker(skip)
 
 

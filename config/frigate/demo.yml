@@ -37,27 +37,34 @@ birdseye:
 telemetry:
   version_check: false
 
+ffmpeg:
+  output_args:
+    # No audio in recordings (global constraint). 0.18's default is
+    # preset-record-generic-audio-aac, which keeps the camera's audio.
+    record: preset-record-generic
+
 detect:
   enabled: true
   width: 640
   height: 360
   fps: 5
 
-# 0.18 replaced record.retain with per-kind retention: keep motion segments, alert and
-# detection recordings for 3 days (the agent fetches incident clips from recordings).
+# 0.18 replaced record.retain with per-kind retention (the agent fetches incident clips
+# from recordings). Demo profile only: 1 day, because looping demo clips are in motion much
+# of the time and would fill the disk; live.yml keeps the spec's 3-day default.
 record:
   enabled: true
   continuous:
     days: 0
   motion:
-    days: 3
+    days: 1
   alerts:
     retain:
-      days: 3
+      days: 1
       mode: motion
   detections:
     retain:
-      days: 3
+      days: 1
       mode: motion
 
 snapshots:

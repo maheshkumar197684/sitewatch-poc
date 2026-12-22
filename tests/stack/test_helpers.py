@@ -2,7 +2,7 @@
 
 import json
 
-from tests.stack.helpers import published_ports
+from tests.stack.helpers import play_commands, published_ports
 
 CONSOLE = {
     "Service": "console",
@@ -28,3 +28,18 @@ def test_published_ports_json_lines_and_array() -> None:
         "0.0.0.0:1883",
     ]
     assert published_ports("") == []
+
+
+def test_play_stops_loop_plays_once_then_restarts() -> None:
+    stop, play, start = play_commands("con_yard_intruder.mp4")
+    assert stop[-2:] == ["stop", "sim"]
+    assert play[-6:] == [
+        "--no-deps",
+        "sim",
+        "sitewatch-sim",
+        "run",
+        "--clip",
+        "con_yard_intruder.mp4",
+    ]
+    assert "--rm" in play and "--loop" not in play
+    assert start[-2:] == ["start", "sim"]

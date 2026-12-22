@@ -40,6 +40,16 @@ def operator_password() -> str:
     return (data_dir / "operator-password.txt").read_text(encoding="utf-8").strip()
 
 
+def play_commands(clip: str) -> tuple[list[str], list[str], list[str]]:
+    """docker compose commands for a one-off playback: stop the loop, play once, restart."""
+    compose = ["docker", "compose", "--profile", "demo"]
+    return (
+        [*compose, "stop", "sim"],
+        [*compose, "run", "--rm", "--no-deps", "sim", "sitewatch-sim", "run", "--clip", clip],
+        [*compose, "start", "sim"],
+    )
+
+
 class Stack:
     """A logged-in operator session against the running console, plus sim playback."""
 
@@ -53,13 +63,15 @@ class Stack:
         return list(resp.json())
 
     def play(self, clip: str) -> None:
-        """Publish one manifest clip once from the sim container (replaces the looping publisher
-        on that camera's MediaMTX path while it plays)."""
-        subprocess.run(
-            ["docker", "compose", "exec", "-T", "sim", "sitewatch-sim", "run", "--clip", clip],
-            cwd=REPO,
-            check=True,
-        )
+        """Publish one manifest clip once. The looping sim is stopped first: MediaMTX lets a new
+        publisher take over a path, so the loop and the one-off would keep kicking each other
+        out. The sim is started again even if playback fails."""
+        stop, play, start = play_commands(clip)
+        subprocess.run(stop, cwd=REPO, check=True)
+        try:
+            subprocess.run(play, cwd=REPO, check=True)
+        finally:
+            subprocess.run(start, cwd=REPO, check=True)
 
     def wait_for_incident(self, camera: str, verdict: str, timeout: float) -> dict[str, Any]:
         deadline = time.monotonic() + timeout
