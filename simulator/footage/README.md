@@ -86,12 +86,12 @@ uv run --env-file .env sitewatch-sim run --manifest simulator/footage/manifest.y
 #    not the hash) in .env; the password is never logged.
 uv run --env-file .env sitewatch-sim score \
   --run "$SITEWATCH_DATA_DIR/results/run-<ts>.json" \
-  --console http://localhost:8000 \
+  --console http://127.0.0.1:8080 \
   --manifest simulator/footage/manifest.yaml
 ```
 
 This writes `results/score-<ts>.json` and `.md` and prints their paths. Open
-`http://localhost:8000/results`; it shows the newest `score-*.json`.
+`http://127.0.0.1:8080/results`; it shows the newest `score-*.json`.
 
 - `--console` should be `localhost` or a trusted network: the operator password is sent over
   plain HTTP. Do not point it at an untrusted network.

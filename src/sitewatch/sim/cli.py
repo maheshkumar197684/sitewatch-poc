@@ -4,7 +4,7 @@
     sitewatch-sim synth --out <dir> [--seconds 60]
     sitewatch-sim zones-edit --profile demo-phone
     sitewatch-sim run [--loop] [--synth] [--clip NAME] --manifest ... --rtsp rtsp://mediamtx:8554
-    sitewatch-sim score --run results/run-<ts>.json --console http://localhost:8000
+    sitewatch-sim score --run results/run-<ts>.json --console http://127.0.0.1:8080
     sitewatch-sim soak --hours 24 --out <dir>/soak.csv [--interval 300]   (on the host)
 
 Env defaults: SITEWATCH_CLIPS_DIR (else $SITEWATCH_DATA_DIR/clips), SITEWATCH_RESULTS_DIR
@@ -106,7 +106,7 @@ def build_parser(env: Mapping[str, str]) -> argparse.ArgumentParser:
 
     c = sub.add_parser("score", help="score a run file against the labels, using the console")
     c.add_argument("--run", type=Path, required=True, help="results/run-<ts>.json from `run`")
-    c.add_argument("--console", required=True, help="console base URL, e.g. http://localhost:8000")
+    c.add_argument("--console", required=True, help="console base URL, e.g. http://127.0.0.1:8080")
     c.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     c.add_argument(
         "--until",

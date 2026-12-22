@@ -62,6 +62,7 @@ def test_central_outage_loses_nothing(stack: Stack) -> None:
     if not demo_time:
         pytest.skip("needs DEMO_SITE_TIME (e.g. 23:00) so CON-01's 18:00-06:00 window is active")
     _pending, dead_before = outbox_counts()
+    assert dead_before is not None, "could not read the site agent's outbox"
     event_id = f"stacktest-{int(time.time())}-{secrets.token_hex(3)}"
     stack.stop("console")
     try:
