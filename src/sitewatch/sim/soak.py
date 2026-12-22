@@ -259,9 +259,12 @@ class SoakSummary:
         return "PASS"
 
 
-def summarise(samples: Sequence[Sample], final_pending: int | None = None) -> SoakSummary:
+def summarise(
+    samples: Sequence[Sample], final_pending: int | None = None, *, final: bool = False
+) -> SoakSummary:
     """Summarise the samples. `final_pending` is the drained-outbox check at the end (the lowest
-    of a few readings); defaults to the last sample's reading."""
+    of a few readings). Interim summaries (`final=False`) fall back to the last sample's
+    reading; the final summary never does: an unreadable final check (None) is a FAIL."""
     if not samples:
         raise ValueError("no samples")
     first, last = samples[0], samples[-1]
@@ -284,7 +287,7 @@ def summarise(samples: Sequence[Sample], final_pending: int | None = None) -> So
         services[name] = summ
 
     pendings = [s.outbox_pending for s in samples if s.outbox_pending is not None]
-    final = final_pending if final_pending is not None else last.outbox_pending
+    final_value = final_pending if final or final_pending is not None else last.outbox_pending
     dead = [s.outbox_dead_letter for s in samples if s.outbox_dead_letter is not None]
     out = SoakSummary(
         started=first.at,
@@ -292,7 +295,7 @@ def summarise(samples: Sequence[Sample], final_pending: int | None = None) -> So
         samples=len(samples),
         services=services,
         max_pending=max(pendings) if pendings else None,
-        final_pending=final,
+        final_pending=final_value,
         final_dead_letter=dead[-1] if dead else None,
         dead_letter_delta=dead[-1] - dead[0] if dead else None,
     )
@@ -313,10 +316,14 @@ def summarise(samples: Sequence[Sample], final_pending: int | None = None) -> So
             out.warnings.append(
                 f"{summ.service} memory grew {summ.mem_start:.0f} -> {summ.mem_end:.0f} MiB"
             )
-    if final is None:
-        out.problems.append("outbox pending_count could not be read at the end")
-    elif final > 0:
-        out.problems.append(f"outbox not drained: pending_count {final} at the end")
+    if final_value is None:
+        out.problems.append(
+            "final outbox state could not be read"
+            if final
+            else "outbox pending_count could not be read at the end"
+        )
+    elif final_value > 0:
+        out.problems.append(f"outbox not drained: pending_count {final_value} at the end")
     if out.dead_letter_delta:
         out.warnings.append(f"{out.dead_letter_delta} item(s) dead-lettered during the soak")
     return out
@@ -365,11 +372,17 @@ def final_drain_check(
     checks: int = FINAL_DRAIN_CHECKS,
     spacing_s: float = FINAL_DRAIN_SPACING_S,
 ) -> int | None:
-    """Lowest outbox pending_count over a few readings (heartbeats are always in flight)."""
+    """Lowest outbox pending_count over a few readings (heartbeats are always in flight).
+    None when no reading succeeded; a failing docker call counts as an unreadable reading and
+    never aborts the soak (the final summary must still be written)."""
     readings: list[int] = []
     for i in range(checks):
-        found = containers(runner)
-        pending, _dead = outbox_counts(runner, found.get(AGENT_SERVICE))
+        try:
+            found = containers(runner)
+            pending, _dead = outbox_counts(runner, found.get(AGENT_SERVICE))
+        except SoakError as exc:
+            log.warning("final outbox reading failed: %s", exc)
+            pending = None
         if pending is not None:
             readings.append(pending)
             if pending == 0:
@@ -426,6 +439,11 @@ def run_soak(
             sleep(min(interval_s, remaining))
     if not samples:
         raise SoakError("no sample could be taken (is Docker running?)")
-    summary = summarise(samples, final_pending=final_drain_check(runner, sleep))
+    try:
+        final_pending = final_drain_check(runner, sleep)
+    except SoakError as exc:  # defensive: recorded as unreadable, never aborts the summary
+        log.warning("final outbox check failed: %s", exc)
+        final_pending = None
+    summary = summarise(samples, final_pending=final_pending, final=True)
     md_path.write_text(render_markdown(summary, out), encoding="utf-8")
     return summary

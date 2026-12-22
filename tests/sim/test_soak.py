@@ -270,3 +270,86 @@ def test_cli_soak_wires_arguments(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
     out = tmp_path / "soak.csv"
     assert main(["soak", "--hours", "0.5", "--out", str(out), "--interval", "60"]) == 0
     assert seen == {"hours": 0.5, "out": out, "interval_s": 60.0}
+
+
+def test_final_summary_unreadable_outbox_fails_never_uses_last_sample() -> None:
+    samples = [_sample(0, pending=0), _sample(5, pending=0)]
+    summary = summarise(samples, final_pending=None, final=True)
+    assert summary.verdict == "FAIL" and summary.final_pending is None
+    assert summary.problems == ["final outbox state could not be read"]
+    # interim summaries still use the last sample
+    assert summarise(samples).verdict == "PASS"
+
+
+def test_final_drain_check_tolerates_docker_errors() -> None:
+    fake = FakeDocker()
+    fake.fail_ps = True
+    assert final_drain_check(fake, lambda _s: None, checks=3) is None
+    calls: list[int] = []
+
+    def flaky(args: Sequence[str]) -> str:
+        if list(args[:2]) == ["docker", "ps"]:
+            calls.append(1)
+            if len(calls) == 1:
+                raise SoakError("docker ps failed")
+        return fake_ok(args)
+
+    fake_ok = FakeDocker()
+    fake_ok.pending = [0]
+    assert final_drain_check(flaky, lambda _s: None, checks=3) == 0
+
+
+def test_run_soak_final_check_error_still_writes_summary_and_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    fake, clock = FakeDocker(), FakeTime()
+    out = tmp_path / "soak.csv"
+
+    def docker_dies_at_the_end(args: Sequence[str]) -> str:
+        if clock.t >= 600:
+            raise SoakError("docker ps failed")
+        return fake(args)
+
+    summary = run_soak(
+        600 / 3600,
+        out,
+        interval_s=300,
+        runner=docker_dies_at_the_end,
+        now=clock.now,
+        sleep=clock.sleep,
+        monotonic=clock.monotonic,
+    )
+    assert summary.samples == 2  # t = 0, 300; the t = 600 sample failed
+    assert summary.verdict == "FAIL"
+    assert "final outbox state could not be read" in summary.problems
+    md = out.with_suffix(".md").read_text(encoding="utf-8")
+    assert md.startswith("# Soak summary: FAIL") and "final outbox state could not be read" in md
+    with out.open(encoding="utf-8") as fh:
+        assert len(list(csv.DictReader(fh))) == 2 * 4
+
+    def raising_check(*_a: Any, **_k: Any) -> int | None:
+        raise SoakError("boom")
+
+    monkeypatch.setattr("sitewatch.sim.soak.final_drain_check", raising_check)
+    clock2 = FakeTime()
+    summary = run_soak(
+        0.1,
+        tmp_path / "s2.csv",
+        interval_s=600,
+        runner=FakeDocker(),
+        now=clock2.now,
+        sleep=clock2.sleep,
+        monotonic=clock2.monotonic,
+    )
+    assert summary.problems == ["final outbox state could not be read"]
+    assert (tmp_path / "s2.md").read_text(encoding="utf-8").startswith("# Soak summary: FAIL")
+
+
+def test_cli_soak_exits_1_when_final_state_unreadable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def fake_run(hours: float, out: Path, *, interval_s: float) -> Any:
+        return summarise([_sample(0)], final_pending=None, final=True)
+
+    monkeypatch.setattr("sitewatch.sim.cli.run_soak", fake_run)
+    assert main(["soak", "--hours", "0.5", "--out", str(tmp_path / "s.csv")]) == 1
