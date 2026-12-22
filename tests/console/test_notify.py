@@ -27,7 +27,7 @@ from sitewatch.console.notify import (
     build_request,
     send_test_push,
 )
-from sitewatch.console.settings import ConsoleSettings, NotifySettings
+from sitewatch.console.settings import ConsoleSettings, NotifySettings, url_class
 from sitewatch.contracts import IncidentUpsert
 from tests.conftest import FakeClock, valid_incident_kwargs
 
@@ -715,7 +715,8 @@ BASE = {"NTFY_URL": "http://ntfy:80", "NTFY_TOPIC": TOPIC, "NTFY_PUBLISHER_TOKEN
         ({**BASE, "NTFY_BIND": "laptop.local"}, "IP address"),
         # R41: the console->ntfy URL and the phone-facing URL are gated too.
         ({**BASE, "NTFY_URL": "http://192.168.1.20:2586"}, "NTFY_URL is a LAN address"),
-        ({**BASE, "NTFY_URL": "http://ntfy.example.org"}, "NTFY_URL is a LAN address"),
+        ({**BASE, "NTFY_URL": "http://ntfy.example.org"}, "NTFY_URL uses a host name over plain"),
+        ({**BASE, "NTFY_BASE_URL": "http://laptop.lan:2586"}, "uses a host name over plain HTTP"),
         ({**BASE, "NTFY_BASE_URL": "http://192.168.1.20:2586"}, "NTFY_BASE_URL is a LAN"),
         ({**BASE, "NTFY_URL": "http://0.0.0.0:2586"}, "wildcard"),
         ({**BASE, "CONSOLE_PUBLIC_URL": "http://konsole.bü/"}, "CONSOLE_PUBLIC_URL"),
@@ -742,7 +743,6 @@ def test_loopback_and_tailscale_binds_are_accepted(bind: str) -> None:
 @pytest.mark.parametrize(
     "url",
     [
-        "http://ntfy:80",  # compose service: stays on the compose network
         "http://127.0.0.1:2586",
         "http://100.101.102.103:2586",
         "https://ntfy.example.org",
@@ -753,6 +753,23 @@ def test_safe_ntfy_urls_are_accepted(url: str) -> None:
     s = NotifySettings.from_env({**BASE, "NTFY_URL": url, "NTFY_BASE_URL": url})
     s.validate()
     assert s.transport_warning() is None
+
+
+def test_compose_service_name_is_internal_only_for_the_console_ntfy_url() -> None:
+    assert url_class("http://ntfy:80", allow_internal=True) == "internal"
+    assert url_class("http://ntfy:80") == "compose"
+    assert url_class("http://NTFY:2586/") == "compose"
+    s = NotifySettings.from_env({**BASE, "NTFY_URL": "http://ntfy:80"})
+    s.validate()  # the console, inside compose
+    assert s.public_base_url == "http://127.0.0.1:2586"  # never the compose URL
+
+
+@pytest.mark.parametrize("flag", ["false", "true"])
+def test_base_url_on_the_compose_service_name_is_refused(flag: str) -> None:
+    env = {**BASE, "NTFY_BASE_URL": "http://ntfy:80", "NTFY_ALLOW_CLEARTEXT_LAN": flag}
+    with pytest.raises(ValueError) as exc:
+        NotifySettings.from_env(env).validate()
+    assert "NTFY_BASE_URL must not use the compose service name" in str(exc.value)
 
 
 def test_lan_ntfy_url_needs_flag_and_is_named_in_the_warning() -> None:
@@ -876,6 +893,39 @@ def test_cli_push_test_warns_in_cleartext_lan_mode(
     )
     assert cli.main(["push-test"]) == 0
     assert "WARNING: CLEARTEXT LAN MODE" in capsys.readouterr().err
+
+
+def test_cli_push_test_defaults_to_localhost_never_the_compose_url(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fake: FakeNtfy
+) -> None:
+    from sitewatch import cli
+    from sitewatch.console import notify
+
+    push_env(monkeypatch)
+    monkeypatch.delenv("NTFY_BASE_URL")  # only NTFY_URL=http://ntfy:80 is set
+    real = notify.send_test_push
+    monkeypatch.setattr(
+        notify,
+        "send_test_push",
+        lambda s, b, transport=None: real(s, b, transport=fake.transport()),
+    )
+    assert cli.main(["push-test"]) == 0
+    assert str(fake.requests[0].url) == "http://127.0.0.1:2586/" + TOPIC
+    assert "127.0.0.1:2586" in capsys.readouterr().out
+
+
+def test_cli_push_test_refuses_the_compose_service_name(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fake: FakeNtfy
+) -> None:
+    from sitewatch import cli
+    from sitewatch.console import notify
+
+    push_env(monkeypatch, NTFY_BASE_URL="http://ntfy:80", NTFY_ALLOW_CLEARTEXT_LAN="true")
+    monkeypatch.setattr(notify, "send_test_push", lambda *a, **k: pytest.fail("sent"))  # type: ignore[misc]
+    assert cli.main(["push-test"]) == 1
+    err = capsys.readouterr().err
+    assert "compose service name" in err and PASSWORD not in err
+    assert fake.requests == []
 
 
 def test_cli_push_test_reports_status_without_secrets(

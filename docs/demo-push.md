@@ -98,7 +98,8 @@ From the repo folder on the laptop:
 uv run --env-file .env sitewatch push-test
 ```
 
-It prints `push-test sent to http://<ip>:2586/<topic>: HTTP 200`, and the phone shows
+It publishes to `NTFY_BASE_URL` (default `http://127.0.0.1:2586`), never to the
+compose-internal `NTFY_URL`. It prints `push-test sent to http://<ip>:2586/<topic>: HTTP 200`, and the phone shows
 "SiteWatch test" within a few seconds. Then play an intruder clip, or walk in front of the
 iPhone camera. The ALERT appears in the console and on the phone. The Audit page records each
 attempt: "push sent", "push failed", or "push deferred".

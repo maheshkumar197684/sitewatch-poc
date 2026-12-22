@@ -78,15 +78,16 @@ def _check_rtsp(env_name: str) -> int:
 
 
 def _push_test() -> int:
-    """Send a "SiteWatch test" push. Publishes to NTFY_BASE_URL (the published ntfy URL the phone
-    uses, reachable from this laptop); NTFY_URL is the compose-internal one (http://ntfy:80)."""
+    """Send a "SiteWatch test" push from the laptop. Publishes to NTFY_BASE_URL (the published
+    ntfy URL the phone uses; default http://127.0.0.1:2586), never to NTFY_URL, which is the
+    compose-internal http://ntfy:80 and means nothing (or something else) on the host."""
     import httpx
 
     from sitewatch.console import notify
 
     settings = NotifySettings.from_env()
-    base_url = settings.base_url or settings.url
-    if not settings.enabled or not base_url:
+    base_url = settings.public_base_url
+    if not settings.enabled:
         print("NTFY_URL is not set: phone push is off (see docs/demo-push.md)", file=sys.stderr)
         return 1
     try:

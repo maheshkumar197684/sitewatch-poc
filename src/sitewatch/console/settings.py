@@ -47,15 +47,21 @@ def bind_class(host: str) -> str:
 COMPOSE_NTFY_HOST = "ntfy"  # the compose service name: traffic stays on the compose network
 
 
-def url_class(url: str) -> str:
-    """Transport class of an ntfy URL: 'tls' (https), 'internal' (the compose service name),
-    or bind_class() of its host ('loopback', 'tailscale', 'wildcard', 'lan', 'name')."""
+DEFAULT_BASE_URL = "http://127.0.0.1:2586"  # ntfy as published on the laptop (compose)
+
+
+def url_class(url: str, allow_internal: bool = False) -> str:
+    """Transport class of an ntfy URL: 'tls' (https); for the compose service name 'ntfy',
+    'internal' when allow_internal (only NTFY_URL as the console uses it, inside compose) and
+    otherwise 'compose' (on the host 'ntfy' resolves through the host's DNS / hosts file, maybe
+    to a LAN machine); else bind_class() of the host ('loopback', 'tailscale', 'wildcard',
+    'lan', 'name')."""
     parts = urlsplit(url)
     if parts.scheme.lower() == "https":
         return "tls"
     host = (parts.hostname or "").lower()
     if host == COMPOSE_NTFY_HOST:
-        return "internal"
+        return "internal" if allow_internal else "compose"
     return bind_class(host)
 
 
@@ -104,12 +110,19 @@ class NotifySettings:
             attach_snapshot=_flag(env.get("NTFY_ATTACH_SNAPSHOT"), True),
         )
 
+    @property
+    def public_base_url(self) -> str:
+        """The phone-facing URL, also what `sitewatch push-test` publishes to from the host.
+        Never the compose-internal NTFY_URL."""
+        return self.base_url or DEFAULT_BASE_URL
+
     def _transports(self) -> list[tuple[str, str]]:
         """(variable name, class) of every path a push or a login travels."""
-        out = [("NTFY_URL", url_class(self.url)), ("NTFY_BIND", bind_class(self.bind))]
-        if self.base_url:
-            out.append(("NTFY_BASE_URL", url_class(self.base_url)))
-        return out
+        return [
+            ("NTFY_URL", url_class(self.url, allow_internal=True)),  # console, inside compose
+            ("NTFY_BIND", bind_class(self.bind)),
+            ("NTFY_BASE_URL", url_class(self.public_base_url)),  # phone, and push-test (host)
+        ]
 
     def validate(self) -> None:
         """Raises ValueError (naming variables, never values) when push is on but unsafe or
@@ -141,9 +154,16 @@ class NotifySettings:
         for name, kind in self._transports():
             if kind == "wildcard":
                 raise ValueError(f"{name} must not be a wildcard address (0.0.0.0 / ::)")
-            if kind not in _SAFE and not self.allow_cleartext_lan:
+            if kind == "compose":
                 raise ValueError(
-                    f"{name} is a LAN address: ntfy traffic (logins, alert text, snapshots) "
+                    f"{name} must not use the compose service name '{COMPOSE_NTFY_HOST}': it "
+                    "only resolves inside compose (on the laptop it could resolve anywhere). "
+                    f"Use {DEFAULT_BASE_URL} or http://<laptop-tailscale-ip>:2586"
+                )
+            if kind not in _SAFE and not self.allow_cleartext_lan:
+                what = "uses a host name over plain HTTP" if kind == "name" else "is a LAN address"
+                raise ValueError(
+                    f"{name} {what}: ntfy traffic (logins, alert text, snapshots) "
                     "would cross that network as cleartext HTTP. Use loopback, the laptop's "
                     "Tailscale 100.x address, the compose service, or https; or set "
                     "NTFY_ALLOW_CLEARTEXT_LAN=true for a plain Wi-Fi demo (docs/demo-push.md)"
