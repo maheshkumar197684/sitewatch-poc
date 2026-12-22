@@ -4,6 +4,7 @@ import re
 
 import pytest
 from playwright.sync_api import Page, Request, Route, expect
+
 from tests.e2e.support import OPERATOR_PASSWORD, OPERATOR_USER, Ingest, Seeded
 
 pytestmark = pytest.mark.e2e

@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 
 from playwright.sync_api import Browser, Page, expect, sync_playwright
+
 from tests.e2e.support import OPERATOR_PASSWORD, OPERATOR_USER, Ingest, live_server
 
 # A synthetic night-time CCTV frame drawn on a canvas, with the detector's bounding box.

@@ -15,10 +15,10 @@ import httpx
 import uvicorn
 from argon2 import PasswordHasher
 from fastapi import FastAPI
-from tests.conftest import FakeClock
 
 from sitewatch.console.app import create_app
 from sitewatch.console.settings import ConsoleSettings
+from tests.conftest import FakeClock
 
 SESSION_SECRET = "e2e-session-secret-0123456789-abcdefghijklmnop"
 OPERATOR_USER = "guard"
