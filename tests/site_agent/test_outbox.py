@@ -5,6 +5,7 @@ import httpx
 import pytest
 
 from sitewatch.site_agent.central_client import (
+    CentralAuthRejected,
     CentralClient,
     CentralRejected,
     CentralUnavailable,
@@ -343,3 +344,107 @@ def test_unsafe_incident_ids_rejected_by_agent(bad: str) -> None:
         with pytest.raises(CentralRejected):
             central.client().send(item(kind, key=bad))
     assert central.requests == []
+
+
+# --- R46: per-site isolation in the forwarder -------------------------------------
+
+
+class RecordingClient:
+    """Stands in for CentralClient: records keys, or raises a fixed exception."""
+
+    def __init__(self, site_id: str, exc: Exception | None = None) -> None:
+        self.site_id = site_id
+        self.exc = exc
+        self.sent: list[str] = []
+        self.calls = 0
+
+    def send(self, item: OutboxItem) -> None:
+        self.calls += 1
+        if self.exc is not None:
+            raise self.exc
+        self.sent.append(item.key)
+
+
+def test_no_client_backlog_cannot_starve_healthy_site_alert(
+    tmp_path, clock: FakeClock, caplog: pytest.LogCaptureFixture
+) -> None:
+    ob = Outbox(tmp_path / "o.db")
+    for i in range(50):
+        ob.enqueue("incident", f"orphan{i}", b"{}", JSON, 1, site_id="removed-site")
+    ob.enqueue("incident", "alert1", b"{}", JSON, 1, site_id="good")
+    good = RecordingClient("good")
+    fw = Forwarder(ob, {"good": good}, clock)  # type: ignore[dict-item]
+    assert fw.run_once() == 1
+    assert good.sent == ["alert1"]
+    # orphaned items are kept (not deleted, not dead-lettered) and the problem is visible
+    assert ob.pending_count() == 50 and ob.dead_letter_count() == 0
+    warnings = [r for r in caplog.records if "removed-site" in r.getMessage()]
+    assert len(warnings) == 1 and warnings[0].levelname == "WARNING"
+    fw.run_once()
+    assert len([r for r in caplog.records if "removed-site" in r.getMessage()]) == 1
+
+
+def test_no_client_items_delivered_once_key_added(tmp_path, clock: FakeClock) -> None:
+    ob = Outbox(tmp_path / "o.db")
+    ob.enqueue("incident", "late", b"{}", JSON, 1, site_id="later")
+    Forwarder(ob, {}, clock).run_once()
+    later = RecordingClient("later")
+    assert Forwarder(ob, {"later": later}, clock).run_once() == 1  # type: ignore[dict-item]
+    assert later.sent == ["late"] and ob.pending_count() == 0
+
+
+def test_bad_key_site_cannot_starve_healthy_site_alert(tmp_path, clock: FakeClock) -> None:
+    ob = Outbox(tmp_path / "o.db")
+    for i in range(80):
+        ob.enqueue("incident", f"bad{i}", b"{}", JSON, 1, site_id="bad")
+    ob.enqueue("incident", "alert1", b"{}", JSON, 1, site_id="good")
+    good = RecordingClient("good")
+    bad = RecordingClient("bad", CentralAuthRejected("central refused credentials (401)"))
+    fw = Forwarder(ob, {"good": good, "bad": bad}, clock)  # type: ignore[dict-item]
+    assert fw.run_once() == 1
+    assert good.sent == ["alert1"]
+    # the bad site was tried once this pass, then skipped; its items stay queued
+    assert bad.calls == 1 and ob.pending_count() == 80 and ob.dead_letter_count() == 0
+
+
+def test_bad_key_via_http_401_is_per_site(tmp_path, clock: FakeClock) -> None:
+    ob = Outbox(tmp_path / "o.db")
+    for i in range(3):
+        ob.enqueue("incident", f"bad{i}", b"{}", JSON, 1, site_id="bad")
+    ob.enqueue("incident", "alert1", b"{}", JSON, 1, site_id="good")
+    bad_central = FakeCentral(status=401)
+    good_central = FakeCentral()
+    fw = Forwarder(
+        ob, {"bad": bad_central.client("bad"), "good": good_central.client("good")}, clock
+    )
+    assert fw.run_once() == 1
+    assert good_central.received_keys == ["alert1"] and len(bad_central.requests) == 1
+
+
+def test_central_down_still_stops_whole_pass(tmp_path, clock: FakeClock) -> None:
+    ob = Outbox(tmp_path / "o.db")
+    ob.enqueue("incident", "a1", b"{}", JSON, 1, site_id="a")
+    ob.enqueue("incident", "b1", b"{}", JSON, 1, site_id="b")
+    a = RecordingClient("a", CentralUnavailable("central returned 503"))
+    b = RecordingClient("b", CentralUnavailable("central returned 503"))
+    fw = Forwarder(ob, {"a": a, "b": b}, clock)  # type: ignore[dict-item]
+    assert fw.run_once() == 0
+    assert a.calls + b.calls == 1
+
+
+def test_due_is_fair_across_sites_incidents_first(tmp_path) -> None:
+    ob = Outbox(tmp_path / "o.db")
+    for i in range(5):
+        ob.enqueue("incident", f"a{i}", b"{}", JSON, 1, site_id="a")
+    ob.enqueue("heartbeat", "b", b"{}", JSON, site_id="b")
+    ob.enqueue("incident", "b0", b"{}", JSON, 1, site_id="b")
+    due = ob.due(NOW, limit=3)
+    assert [(i.site_id, i.key) for i in due] == [("a", "a0"), ("b", "b0"), ("a", "a1")]
+    assert [i.key for i in ob.due(NOW, site_ids={"b"})] == ["b0", "b"]
+    assert ob.due(NOW, site_ids=set()) == []
+
+
+def test_401_403_raise_auth_rejected() -> None:
+    for status in (401, 403):
+        with pytest.raises(CentralAuthRejected):
+            FakeCentral(status=status).client().send(item("incident"))

@@ -19,6 +19,14 @@ class CentralUnavailable(Exception):
     """Central unreachable or erroring; retry later."""
 
 
+class CentralAuthRejected(CentralUnavailable):
+    """Central refused this site's credentials (401/403): a per-site failure (R46).
+
+    Retryable (the key may be fixed or rotated back) but says nothing about other
+    sites, so the forwarder backs off this site only and keeps delivering the rest.
+    """
+
+
 class CentralRejected(Exception):
     """Central permanently refused the item (4xx other than 409)."""
 
@@ -75,32 +83,48 @@ class CentralClient:
                 self.site_id,
                 status,
             )
-            raise CentralUnavailable(f"central refused credentials ({status})")
+            raise CentralAuthRejected(f"central refused credentials ({status})")
         if status >= 500 or status in (408, 429):
             raise CentralUnavailable(f"central returned {status}")
         raise CentralRejected(f"central rejected {item.kind} {item.key} with {status}", status)
 
 
+_NO_CLIENT_WARN_EVERY_S = 300.0
+
+
 class Forwarder:
+    """Sends due outbox items, isolating sites from each other (R46).
+
+    - Items of sites without a client (no key in SITE_API_KEYS, or a site removed from
+      config) are never fetched, so they cannot fill the batch; they stay pending and
+      are delivered once a key appears. A WARNING names such sites (rate-limited).
+    - 401/403 for one site backs off that item and skips the rest of that site's items
+      this pass; other sites continue.
+    - Transport errors, 5xx, 408 and 429 mean central itself is unavailable: the item
+      backs off and the whole pass stops.
+    """
+
     def __init__(self, outbox: Outbox, clients: Mapping[str, CentralClient], clock: Clock) -> None:
         self._outbox = outbox
         self._clients = clients
         self._clock = clock
-        self._warned_sites: set[str] = set()
+        self._no_client_warned_at: dict[str, float] = {}
 
     def run_once(self) -> int:
+        now = self._clock.now()
         try:
-            items = self._outbox.due(self._clock.now())
+            self._warn_sites_without_client(now.timestamp())
+            items = self._outbox.due(now, site_ids=self._clients.keys())
         except sqlite3.Error:
             log.exception("outbox read failed")
             return 0
         sent = 0
+        skipped_sites: set[str] = set()
         for item in items:
+            if item.site_id in skipped_sites:
+                continue
             client = self._clients.get(item.site_id)
-            if client is None:
-                if item.site_id not in self._warned_sites:
-                    self._warned_sites.add(item.site_id)
-                    log.error("no central client for site %s; leaving items pending", item.site_id)
+            if client is None:  # due() already filters these; defensive only
                 continue
             try:
                 try:
@@ -113,6 +137,14 @@ class Forwarder:
                     continue
                 self._outbox.mark_sent(item.id, item.version)
                 sent += 1
+            except CentralAuthRejected as exc:
+                log.warning(
+                    "site %s: %s; backing off this site only",
+                    item.site_id,
+                    redact_url(str(exc)),
+                )
+                self._mark_failed(item)
+                skipped_sites.add(item.site_id)
             except CentralUnavailable as exc:
                 log.warning("central unavailable: %s", redact_url(str(exc)))
                 self._mark_failed(item)
@@ -121,11 +153,30 @@ class Forwarder:
                 log.exception("outbox update failed")
                 return sent
             except Exception as exc:
-                log.error("unexpected error sending %s: %s", item.kind, redact_url(str(exc)))
+                log.error(
+                    "unexpected error sending %s for site %s: %s",
+                    item.kind,
+                    item.site_id,
+                    redact_url(str(exc)),
+                )
                 log.exception("send failure details")
                 self._mark_failed(item)
-                return sent
+                skipped_sites.add(item.site_id)
         return sent
+
+    def _warn_sites_without_client(self, now_ts: float) -> None:
+        orphaned = self._outbox.pending_sites() - set(self._clients)
+        for site_id in sorted(orphaned):
+            last = self._no_client_warned_at.get(site_id)
+            if last is not None and now_ts - last < _NO_CLIENT_WARN_EVERY_S:
+                continue
+            self._no_client_warned_at[site_id] = now_ts
+            log.warning(
+                "site %s has pending outbox items but no central client (no key in "
+                "SITE_API_KEYS, or site removed from config); they stay queued until a key "
+                "is configured",
+                site_id[:64],
+            )
 
     def _mark_failed(self, item: OutboxItem) -> None:
         try:

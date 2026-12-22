@@ -2,6 +2,7 @@
 
 import sqlite3
 import threading
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -107,13 +108,33 @@ class Outbox:
             )
             self._db.commit()
 
-    def due(self, now: datetime, limit: int = 50) -> list[OutboxItem]:
+    def due(
+        self, now: datetime, limit: int = 50, site_ids: Collection[str] | None = None
+    ) -> list[OutboxItem]:
+        """Items ready to send, fair across sites.
+
+        Ordered by kind priority (incidents first), then round-robin across sites
+        (ROW_NUMBER per site), then age, so one site's backlog can never fill the batch
+        ahead of another site's incident. ``site_ids`` restricts the batch to sites the
+        caller can actually deliver for; other sites' items stay pending untouched.
+        """
+        params: list[object] = [now.timestamp()]
+        site_filter = ""
+        if site_ids is not None:
+            ids = sorted(site_ids)
+            if not ids:
+                return []
+            site_filter = f" AND site_id IN ({','.join('?' * len(ids))})"
+            params.extend(ids)
+        params.append(limit)
         with self._lock:
             rows = self._db.execute(
                 "SELECT id, kind, key, body, content_type, seq, attempts, site_id, version "
-                "FROM outbox "
-                "WHERE next_attempt_at <= ? ORDER BY priority, id LIMIT ?",
-                (now.timestamp(), limit),
+                "FROM (SELECT *, ROW_NUMBER() OVER "
+                "(PARTITION BY site_id ORDER BY priority, id) AS site_rank "
+                f"FROM outbox WHERE next_attempt_at <= ?{site_filter}) "
+                "ORDER BY priority, site_rank, id LIMIT ?",
+                params,
             ).fetchall()
         return [
             OutboxItem(
@@ -129,6 +150,12 @@ class Outbox:
             )
             for r in rows
         ]
+
+    def pending_sites(self) -> set[str]:
+        """Site ids that have at least one pending item (due or backing off)."""
+        with self._lock:
+            rows = self._db.execute("SELECT DISTINCT site_id FROM outbox").fetchall()
+        return {str(r[0]) for r in rows}
 
     def mark_sent(self, item_id: int, version: int) -> None:
         with self._lock:
