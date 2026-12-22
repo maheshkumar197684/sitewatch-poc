@@ -35,6 +35,9 @@ packages = ["src/sitewatch"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "stack: needs the live Docker Compose stack (skipped unless SITEWATCH_STACK=1)",
+]
 filterwarnings = [
     "ignore:Using .httpx. with .starlette.testclient. is deprecated",
 ]

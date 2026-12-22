@@ -1,0 +1,16 @@
+# Demo footage for the fake RTSP cameras. Schema: simulator/footage/README.md.
+# Only this manifest and labels/*.yaml are committed; clip files live in
+# ${SITEWATCH_DATA_DIR}/clips (prepared) and ${SITEWATCH_DATA_DIR}/clips/src (originals).
+#
+# Empty until footage is recorded/approved. While empty, `sitewatch-sim run` plays the
+# placeholder <camera>_synth.mp4 clips made by `sitewatch-sim synth --out <clips dir>`.
+#
+# Example entry (labels go in labels/con_yard_intruder.yaml):
+#
+# clips:
+#   - file: con_yard_intruder.mp4
+#     camera: con_yard            # wh_dock | con_yard | ret_entrance | care_exit
+#     description: Person climbs the perimeter fence and walks to the equipment yard at night
+#     licence: self-recorded      # self-recorded | pexels | pixabay | cc0
+#     source_url: ""              # required unless licence is self-recorded
+clips: []

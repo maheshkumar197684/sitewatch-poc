@@ -1,3 +1,4 @@
+import io
 from pathlib import Path
 
 import pytest
@@ -38,3 +39,14 @@ def test_hash_password(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
     monkeypatch.setattr("getpass.getpass", lambda _p="": "hunter2")
     assert cli.main(["hash-password"]) == 0
     assert PasswordHasher().verify(capsys.readouterr().out.strip(), "hunter2")
+
+
+def test_hash_password_stdin(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    monkeypatch.setattr("sys.stdin", io.StringIO("s3cret pass\r\n"))
+    assert cli.main(["hash-password", "--stdin"]) == 0
+    assert PasswordHasher().verify(capsys.readouterr().out.strip(), "s3cret pass")
+
+
+def test_hash_password_stdin_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    assert cli.main(["hash-password", "--stdin"]) == 1

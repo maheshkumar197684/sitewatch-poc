@@ -16,11 +16,14 @@ from sitewatch.console.settings import read_sites_doc
 DEFAULT_SITES_FILE = Path("config/console/sites.yaml")
 
 
-def _hash_password() -> int:
-    first = getpass.getpass("Password: ")
-    if first != getpass.getpass("Repeat password: "):
-        print("passwords do not match", file=sys.stderr)
-        return 1
+def _hash_password(from_stdin: bool = False) -> int:
+    if from_stdin:
+        first = sys.stdin.readline().rstrip("\r\n")
+    else:
+        first = getpass.getpass("Password: ")
+        if first != getpass.getpass("Repeat password: "):
+            print("passwords do not match", file=sys.stderr)
+            return 1
     if not first:
         print("password must not be empty", file=sys.stderr)
         return 1
@@ -57,13 +60,16 @@ def _new_site_key(site_id: str, sites_file: Path) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="sitewatch")
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("hash-password", help="print an argon2 hash for the operator password")
+    hp = sub.add_parser("hash-password", help="print an argon2 hash for the operator password")
+    hp.add_argument(
+        "--stdin", action="store_true", help="read the password from the first line of stdin"
+    )
     nk = sub.add_parser("new-site-key", help="generate an API key for a site")
     nk.add_argument("site_id")
     nk.add_argument("--sites-file", type=Path, default=DEFAULT_SITES_FILE)
     args = parser.parse_args(argv)
     if args.command == "hash-password":
-        return _hash_password()
+        return _hash_password(args.stdin)
     return _new_site_key(args.site_id, args.sites_file)
 
 

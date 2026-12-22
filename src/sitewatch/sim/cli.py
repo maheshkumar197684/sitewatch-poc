@@ -1,0 +1,121 @@
+"""`sitewatch-sim`: prepare clips, synthesise placeholder clips, publish them as RTSP cameras.
+
+    sitewatch-sim prepare <src> <dst>
+    sitewatch-sim synth --out <dir> [--seconds 60]
+    sitewatch-sim run [--loop] [--synth] [--clip NAME] --manifest ... --rtsp rtsp://mediamtx:8554
+
+Env defaults: SITEWATCH_CLIPS_DIR (else $SITEWATCH_DATA_DIR/clips), SITEWATCH_RESULTS_DIR
+(else $SITEWATCH_DATA_DIR/results), LOG_LEVEL.
+"""
+
+import argparse
+import logging
+import os
+import signal
+import subprocess
+import sys
+import threading
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from pathlib import Path
+
+from sitewatch.logging_utils import setup_logging
+from sitewatch.sim.footage import FootageError, load_manifest
+from sitewatch.sim.prepare import SYNTH_SECONDS, prepare, synth
+from sitewatch.sim.run import SimError, plan, run_loop, run_once, write_run_file
+
+log = logging.getLogger(__name__)
+
+DEFAULT_MANIFEST = Path("simulator/footage/manifest.yaml")
+DEFAULT_RTSP = "rtsp://mediamtx:8554"
+
+
+def _data_subdir(env: Mapping[str, str], var: str, sub: str) -> Path:
+    if env.get(var):
+        return Path(env[var])
+    return Path(env.get("SITEWATCH_DATA_DIR") or "data") / sub
+
+
+def build_parser(env: Mapping[str, str]) -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="sitewatch-sim")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("prepare", help="convert footage to 640x360 15 fps H.264, no audio")
+    p.add_argument("src", type=Path, help="a video file or a directory of videos")
+    p.add_argument("dst", type=Path, help="output file, or directory")
+
+    s = sub.add_parser("synth", help="write a <camera>_synth.mp4 test pattern per demo camera")
+    s.add_argument("--out", type=Path, required=True)
+    s.add_argument("--seconds", type=int, default=SYNTH_SECONDS)
+
+    r = sub.add_parser("run", help="publish clips to MediaMTX")
+    r.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
+    r.add_argument("--rtsp", default=DEFAULT_RTSP, help="MediaMTX RTSP base URL")
+    r.add_argument(
+        "--clips-dir", type=Path, default=_data_subdir(env, "SITEWATCH_CLIPS_DIR", "clips")
+    )
+    r.add_argument(
+        "--results-dir", type=Path, default=_data_subdir(env, "SITEWATCH_RESULTS_DIR", "results")
+    )
+    r.add_argument("--loop", action="store_true", help="repeat forever; no run file")
+    r.add_argument(
+        "--synth",
+        action="store_true",
+        help="play <camera>_synth.mp4 per demo camera (automatic when the manifest is empty)",
+    )
+    r.add_argument("--clip", help="play only this clip (manifest file name)")
+    r.add_argument("--health-file", type=Path, help="touched while every publisher is running")
+    return parser
+
+
+def _install_stop() -> threading.Event:
+    stop = threading.Event()
+
+    def request_stop(signum: int, _frame: object) -> None:
+        log.info("signal %d received; stopping", signum)
+        stop.set()
+
+    signal.signal(signal.SIGINT, request_stop)
+    signal.signal(signal.SIGTERM, request_stop)
+    return stop
+
+
+def _run(args: argparse.Namespace) -> int:
+    manifest = load_manifest(args.manifest)
+    playlists = plan(manifest, args.clips_dir, synth=args.synth, only=args.clip)
+    stop = _install_stop()
+    if args.loop:
+        run_loop(playlists, args.rtsp, stop, health_file=args.health_file)
+        return 0
+    started = datetime.now(UTC)
+    entries = run_once(playlists, args.rtsp, stop)
+    path = write_run_file(entries, args.results_dir, started)
+    log.info("run file written: %s", path)
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    env = os.environ
+    setup_logging(env.get("LOG_LEVEL", "INFO"))
+    args = build_parser(env).parse_args(argv)
+    try:
+        if args.command == "prepare":
+            for out in prepare(args.src, args.dst):
+                print(out)
+            return 0
+        if args.command == "synth":
+            for out in synth(args.out, args.seconds):
+                print(out)
+            return 0
+        return _run(args)
+    except (FootageError, SimError, FileNotFoundError, ValueError) as exc:
+        log.error("%s", exc)
+        return 2
+    except subprocess.CalledProcessError as exc:
+        stderr = exc.stderr.decode(errors="replace")[-2000:] if exc.stderr else ""
+        log.error("ffmpeg failed (exit %s): %s", exc.returncode, stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

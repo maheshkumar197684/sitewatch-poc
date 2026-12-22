@@ -1,0 +1,235 @@
+# SiteWatch PoC stack (Docker Desktop / WSL2 laptop, or a Raspberry Pi 5).
+#
+#   docker compose --profile demo up -d --build    # + MediaMTX and the clip simulator
+#   docker compose up -d                            # live cameras (FRIGATE_PROFILE=live)
+#   docker compose --profile enrich up -d ollama    # optional local LLM (not used yet)
+#
+# Copy .env.example to .env and fill it in first (see the comments there). Only the console
+# (127.0.0.1:8080) and Frigate's authenticated UI (127.0.0.1:8971) are published, and only
+# on localhost. MQTT, RTSP and Frigate's unauthenticated API (:5000) stay on the compose network.
+
+name: sitewatch
+
+x-sitewatch-image: &sitewatch-image
+  image: sitewatch:local
+  build:
+    context: .
+  init: true
+  restart: unless-stopped
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2.0.23
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/mosquitto/entrypoint.sh"]
+    environment:
+      MQTT_USER: ${MQTT_USER:?set MQTT_USER in .env}
+      MQTT_PASSWORD: ${MQTT_PASSWORD:?set MQTT_PASSWORD in .env}
+    volumes:
+      - ./config/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./config/mosquitto/entrypoint.sh:/mosquitto/entrypoint.sh:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          mosquitto_sub -h 127.0.0.1 -p 1883 -u "$$MQTT_USER" -P "$$MQTT_PASSWORD"
+          -t '$$SYS/broker/uptime' -C 1 -W 5 > /dev/null
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  mediamtx:
+    # The -ffmpeg variant is Alpine-based; the plain tag is FROM scratch and has no shell or
+    # wget for a healthcheck. The sim service runs its own ffmpeg.
+    image: bluenviron/mediamtx:1.23.0-ffmpeg
+    profiles: [demo]
+    restart: unless-stopped
+    volumes:
+      - ./simulator/mediamtx.yml:/mediamtx.yml:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9997/v3/paths/list"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  sim:
+    <<: *sitewatch-image
+    profiles: [demo]
+    command:
+      - sitewatch-sim
+      - run
+      - --loop
+      - --manifest
+      - simulator/footage/manifest.yaml
+      - --rtsp
+      - rtsp://mediamtx:8554
+      - --health-file
+      - /tmp/sim.alive
+    environment:
+      SITEWATCH_CLIPS_DIR: /clips
+      SITEWATCH_RESULTS_DIR: /results
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - ./simulator/footage:/app/simulator/footage:ro
+      - ${SITEWATCH_DATA_DIR:?set SITEWATCH_DATA_DIR in .env}/clips:/clips:ro
+      - ${SITEWATCH_DATA_DIR}/results:/results
+    depends_on:
+      mediamtx:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os,sys,time; sys.exit(0 if time.time() - os.path.getmtime('/tmp/sim.alive') < 30 else 1)"
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  frigate:
+    image: ghcr.io/blakeblackshear/frigate:0.18.4
+    restart: unless-stopped
+    # 4 cameras x 640x360 need ~30 MB of frame buffers (Frigate's shm formula); 256 MB leaves
+    # room for logs and later higher-resolution live sub-streams.
+    shm_size: 256mb
+    environment:
+      FRIGATE_MQTT_USER: ${MQTT_USER}
+      FRIGATE_MQTT_PASSWORD: ${MQTT_PASSWORD}
+      # Live profile only (config/frigate/live.yml); empty in the demo profile.
+      FRIGATE_RTSP_WH_DOCK: ${FRIGATE_RTSP_WH_DOCK:-}
+      FRIGATE_RTSP_CON_YARD: ${FRIGATE_RTSP_CON_YARD:-}
+      FRIGATE_RTSP_RET_ENTRANCE: ${FRIGATE_RTSP_RET_ENTRANCE:-}
+      FRIGATE_RTSP_CARE_EXIT: ${FRIGATE_RTSP_CARE_EXIT:-}
+    volumes:
+      # The camera config is the git-tracked file, read-only (edit it, not the Frigate UI).
+      - ./config/frigate/${FRIGATE_PROFILE:-demo}.yml:/config/config.yml:ro
+      # Frigate's SQLite DB and model cache: a named volume (SQLite locking is unreliable on
+      # Windows bind mounts).
+      - frigate-config:/config
+      - ${SITEWATCH_DATA_DIR}/frigate:/media/frigate
+      - type: tmpfs
+        target: /tmp/cache
+        tmpfs:
+          size: 1000000000
+    ports:
+      - "127.0.0.1:8971:8971"
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+      mediamtx:
+        condition: service_healthy
+        required: false
+    healthcheck:
+      # Frigate answers /api/version even in "safe mode" (invalid config, no cameras), so check
+      # that the loaded config is not the safe-mode one.
+      test:
+        - CMD-SHELL
+        - >-
+          curl --fail --silent --show-error http://127.0.0.1:5000/api/config
+          | grep -q '"safe_mode":false'
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 180s
+
+  console:
+    <<: *sitewatch-image
+    command: ["sitewatch-console"]
+    environment:
+      SITEWATCH_BIND: 0.0.0.0
+      SITEWATCH_DATA_DIR: /data
+      SITEWATCH_SITES_FILE: /app/config/console/sites.yaml
+      SITEWATCH_SESSION_SECRET: ${SITEWATCH_SESSION_SECRET:?set SITEWATCH_SESSION_SECRET in .env}
+      SITEWATCH_OPERATOR_USER: ${SITEWATCH_OPERATOR_USER:-operator}
+      SITEWATCH_OPERATOR_PASSWORD_HASH: ${SITEWATCH_OPERATOR_PASSWORD_HASH:?set SITEWATCH_OPERATOR_PASSWORD_HASH in .env}
+    volumes:
+      # Must exist on the host first (`uv run sitewatch new-site-key <site>`), or Docker
+      # creates a directory in its place.
+      - ./config/console/sites.yaml:/app/config/console/sites.yaml:ro
+      - ${SITEWATCH_DATA_DIR}/db:/data/db
+      - ${SITEWATCH_DATA_DIR}/media:/data/media
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      # Any HTTP answer from the API (401 without a session) means the server is serving.
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import sys, urllib.request, urllib.error
+          try:
+              urllib.request.urlopen("http://127.0.0.1:8080/api/v1/sites", timeout=4)
+          except urllib.error.HTTPError as e:
+              sys.exit(0 if e.code == 401 else 1)
+          except OSError:
+              sys.exit(1)
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  site-agent:
+    <<: *sitewatch-image
+    command: ["sitewatch-agent"]
+    environment:
+      MQTT_HOST: mosquitto
+      MQTT_PORT: "1883"
+      MQTT_USER: ${MQTT_USER}
+      MQTT_PASSWORD: ${MQTT_PASSWORD}
+      FRIGATE_URL: http://frigate:5000
+      CENTRAL_URL: http://console:8080
+      SITE_API_KEYS: ${SITE_API_KEYS:?set SITE_API_KEYS in .env}
+      SITES_DIR: /app/config/sites
+      TEMPLATES_DIR: /app/config/rules/templates
+      OUTBOX_DB: /data/outbox/outbox.db
+      DEMO_SITE_TIME: ${DEMO_SITE_TIME:-}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # Docker Desktop bind mounts do not deliver inotify events; poll for hot reload.
+      WATCHFILES_FORCE_POLLING: "true"
+    volumes:
+      - ./config/sites:/app/config/sites:ro
+      - ./config/rules/templates:/app/config/rules/templates:ro
+      - ${SITEWATCH_DATA_DIR}/outbox:/data/outbox
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+      console:
+        condition: service_healthy
+      frigate:
+        condition: service_started
+    healthcheck:
+      # The agent enqueues a heartbeat per site every 30 s, so the outbox DB (or its WAL)
+      # changes at least that often while the tick loop is alive.
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import glob, os, sys, time
+          files = glob.glob("/data/outbox/outbox.db*")
+          sys.exit(0 if files and time.time() - max(map(os.path.getmtime, files)) < 120 else 1)
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  ollama:
+    image: ollama/ollama:0.40.25
+    profiles: [enrich]
+    restart: unless-stopped
+    volumes:
+      - ollama-models:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  frigate-config:
+  ollama-models:

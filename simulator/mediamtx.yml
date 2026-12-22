@@ -1,0 +1,53 @@
+# MediaMTX 1.23 for the demo profile: the sim service publishes one RTSP path per fake
+# camera and Frigate reads them. Nothing is published to the host; only containers on the
+# compose network can reach rtsp://mediamtx:8554/<camera>.
+logLevel: info
+logDestinations: [stdout]
+
+# No credentials inside the private Docker network: anyone on it may publish/read the four
+# camera paths only. The API is for the container's own healthcheck (localhost only).
+authMethod: internal
+authInternalUsers:
+  - user: any
+    pass:
+    ips: []
+    permissions:
+      - action: publish
+        path: "~^(wh_dock|con_yard|ret_entrance|care_exit)$"
+      - action: read
+        path: "~^(wh_dock|con_yard|ret_entrance|care_exit)$"
+  - user: any
+    pass:
+    ips: ["127.0.0.1", "::1"]
+    permissions:
+      - action: api
+
+api: true
+apiAddress: 127.0.0.1:9997
+
+# RTSP over TCP only (no UDP ports, works through Docker NAT, no packet loss on replays).
+rtsp: true
+rtspTransports: [tcp]
+rtspEncryption: "no"
+rtspAddress: :8554
+
+# Every other protocol off.
+rtmp: false
+hls: false
+webrtc: false
+srt: false
+playback: false
+metrics: false
+pprof: false
+
+pathDefaults:
+  source: publisher
+  # A one-off `sitewatch-sim run --clip ...` may take over a camera from the looping
+  # publisher; the looping one reconnects with backoff when it ends.
+  overridePublisher: true
+
+paths:
+  wh_dock:
+  con_yard:
+  ret_entrance:
+  care_exit:
