@@ -93,16 +93,20 @@ uv run --env-file .env sitewatch-sim score \
 This writes `results/score-<ts>.json` and `.md` and prints their paths. Open
 `http://localhost:8000/results`; it shows the newest `score-*.json`.
 
+- `--console` should be `localhost` or a trusted network: the operator password is sent over
+  plain HTTP. Do not point it at an untrusted network.
 - Run the clips on the same machine as the console (or with synced clocks): latency compares
   the console's receive time with the run file's wall clock. Incidents from a site with a
   skewed clock are listed as "times approximate" and left out of the latency figures.
 - The scoring window is the first clip's start minus 5 s up to now (`--until <ISO time>` to
-  fix the end). Motion triggers and incidents from outside the run but inside that window
-  are counted, so score soon after the run and do not run other footage meanwhile.
+  fix the end; it bounds incidents and motion triggers alike). Motion
+  triggers and incidents from outside the run but inside that window are counted, so score soon after the run and do not run other footage meanwhile.
 - A real event is caught when an incident on the same camera, at or above its expected
   verdict, overlaps the labelled span by up to 5 s either side. A REVIEW does not satisfy
   an expected ALERT. A false ALERT is an ALERT overlapping no real event (a noise event
-  counts as no real event).
+  counts as no real event; the report names the noise event). Extra ALERTs on a real event
+  beyond the one counted as its catch are reported as `duplicate_alerts`: not false, not
+  rewarded, and they still count in `alerts` and so lower `reduction`.
 - With fewer than 5 real events the recall target shows "insufficient sample", not
   pass/fail. The report always states "Measured on N labelled events in M clips - test
   footage, not field data". Do not quote these numbers as field performance.

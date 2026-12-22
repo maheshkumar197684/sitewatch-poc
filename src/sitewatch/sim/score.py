@@ -13,13 +13,20 @@ import statistics
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Final, Literal
+from typing import Any, Final
 
 import httpx
-from pydantic import AwareDatetime, BaseModel, Field
 
-from sitewatch.console.db import NoiseMetrics
 from sitewatch.contracts import Verdict
+from sitewatch.results_model import (
+    EventResult,
+    IncidentView,
+    NoiseCounts,
+    NoiseLike,
+    ScoreReport,
+    Status,
+    TargetResult,
+)
 from sitewatch.sim.footage import LabelEvent, Labels, RunEntry, load_labels, load_manifest
 
 log = logging.getLogger(__name__)
@@ -32,68 +39,9 @@ TARGET_REDUCTION: Final = 0.90
 TARGET_FALSE_ALERT_RATE: Final = 0.05
 TARGET_LATENCY_S: Final = 5.0
 
-Status = Literal["pass", "fail", "insufficient_sample", "n/a"]
-
 
 class ScoreError(RuntimeError):
     """Scoring could not run (missing labels, console unreachable, bad credentials)."""
-
-
-class IncidentView(BaseModel):
-    """The slice of the console's incident JSON used for scoring."""
-
-    incident_id: str
-    camera: str
-    verdict: Verdict
-    started_at: AwareDatetime
-    ended_at: AwareDatetime | None = None
-    first_alert_received_at: AwareDatetime | None = None
-    clock_skew: bool = False
-
-
-class TargetResult(BaseModel):
-    label: str
-    target: str
-    value: str
-    status: Status
-
-
-class EventResult(BaseModel):
-    event_id: str
-    clip: str
-    camera: str
-    description: str
-    expected: str
-    caught: bool
-    incident_id: str | None = None
-    verdict: str | None = None
-    latency_s: float | None = None
-    times_approximate: bool = False
-
-
-class ScoreReport(BaseModel):
-    generated_at: AwareDatetime
-    run_start: AwareDatetime | None = None
-    clips: int
-    labelled_events: int
-    real_events: int
-    caught: int
-    missed: list[str]
-    recall: float | None
-    alerts: int
-    reviews: int
-    false_alerts: int
-    false_alert_ids: list[str]
-    false_alert_rate: float | None
-    motion_triggers: int
-    reduction: float | None
-    to_check_reduction: float | None
-    latency_p50_s: float | None
-    latency_max_s: float | None
-    clock_skew_incident_ids: list[str]
-    per_event: list[EventResult]
-    targets: dict[str, TargetResult]
-    sample_statement: str = Field(max_length=300)
 
 
 def _end(inc: IncidentView, now: datetime) -> datetime:
@@ -160,7 +108,7 @@ def score(
     run: Sequence[RunEntry],
     labels: Mapping[str, Labels],
     incidents: Sequence[IncidentView],
-    noise: NoiseMetrics,
+    noise: NoiseLike,
     *,
     now: datetime | None = None,
 ) -> ScoreReport:
@@ -229,10 +177,27 @@ def score(
                 latencies.append(result.latency_s)
         per_event.append(result)
 
-    false_ids = [
-        a.incident_id
+    false_alerts_list = [
+        a
         for a in alerts
         if not any(a.camera == e.camera and _overlaps(a, lo, hi, now) for e, _ev, lo, hi in real)
+    ]
+    false_ids = [a.incident_id for a in false_alerts_list]
+    notes: list[str] = []
+    for a in false_alerts_list:
+        on_noise = [
+            f"{ev.id}: {ev.description}"
+            for e, ev, lo, hi in windows
+            if ev.kind == "noise" and a.camera == e.camera and _overlaps(a, lo, hi, now)
+        ]
+        if on_noise:
+            notes.append(f"{a.incident_id} on noise {'; '.join(on_noise)}")
+    # Extra ALERTs on a real event: overlap one but are not the incident counted as a catch.
+    counted = {p.incident_id for p in per_event if p.incident_id is not None}
+    duplicate_ids = [
+        a.incident_id
+        for a in alerts
+        if a.incident_id not in counted and a.incident_id not in false_ids
     ]
     caught = sum(1 for p in per_event if p.caught)
     missed = [p.event_id for p in per_event if not p.caught]
@@ -260,6 +225,9 @@ def score(
         false_alerts=len(false_ids),
         false_alert_ids=false_ids,
         false_alert_rate=fa_rate,
+        false_alert_notes=notes,
+        duplicate_alerts=len(duplicate_ids),
+        duplicate_alert_ids=duplicate_ids,
         motion_triggers=triggers,
         reduction=reduction,
         to_check_reduction=to_check,
@@ -269,7 +237,7 @@ def score(
         per_event=per_event,
         targets=_targets(len(real), caught, missed_alert_events, recall, reduction, fa_rate, lmax),
         sample_statement=(
-            f"Measured on {labelled} labelled events in {clips} clips "
+            f"Measured on {labelled} labelled events ({len(real)} real) in {clips} clips "
             "- test footage, not field data."
         ),
     )
@@ -298,7 +266,11 @@ def render_markdown(r: ScoreReport) -> str:
         f"- Fewer items to check than raw motion triggers: {_pct(r.to_check_reduction)} "
         f"(ALERTs + REVIEW); reduction to ALERTs only: {_pct(r.reduction)}",
         f"- Alert latency p50 / max: {f(r.latency_p50_s, ' s')} / {f(r.latency_max_s, ' s')}",
-        f"- False ALERTs: {r.false_alerts} ({_pct(r.false_alert_rate)})",
+        f"- False ALERTs: {r.false_alerts} ({_pct(r.false_alert_rate)})"
+        + (f"; {'; '.join(r.false_alert_notes)}" if r.false_alert_notes else ""),
+        f"- Duplicate ALERTs (extra ALERTs on a real event beyond the one counted as its catch; "
+        f"not false, not rewarded): {r.duplicate_alerts}"
+        + (f" ({', '.join(r.duplicate_alert_ids)})" if r.duplicate_alert_ids else ""),
         f"- Missed: {', '.join(r.missed) if r.missed else 'none'}",
     ]
     if r.clock_skew_incident_ids:
@@ -369,8 +341,8 @@ def labels_for_run(run: Sequence[RunEntry], manifest_path: Path) -> dict[str, La
 # --- console client ----------------------------------------------------------------
 
 
-def _noise_from_json(data: Mapping[str, Any]) -> NoiseMetrics:
-    return NoiseMetrics(
+def _noise_from_json(data: Mapping[str, Any]) -> NoiseCounts:
+    return NoiseCounts(
         motion_triggers=int(data["motion_triggers"]),
         alerts=int(data["alerts"]),
         reviews=int(data["reviews"]),
@@ -387,7 +359,7 @@ def fetch_console(
     until: datetime,
     *,
     transport: httpx.BaseTransport | None = None,
-) -> tuple[list[IncidentView], NoiseMetrics]:
+) -> tuple[list[IncidentView], NoiseCounts]:
     """Log in as the operator; page through every incident updated since `since`."""
     try:
         with httpx.Client(base_url=base_url, timeout=15, transport=transport) as http:
@@ -412,6 +384,8 @@ def fetch_console(
                 params={"since": since.isoformat(), "until": until.isoformat()},
             )
             n.raise_for_status()
+            # `until` bounds the incidents too, like the noise window.
+            incidents = [i for i in incidents if i.started_at <= until]
             return incidents, _noise_from_json(n.json())
     except httpx.HTTPError as exc:
         raise ScoreError(f"console request failed: {type(exc).__name__}: {exc}") from None

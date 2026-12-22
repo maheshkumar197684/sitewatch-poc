@@ -87,6 +87,10 @@
     {% if r.false_alert_ids %}
     <p class="table-caption" data-testid="false-alert-ids">False alerts: {{ r.false_alert_ids | join(", ") }}</p>
     {% endif %}
+    {% if r.false_alert_notes %}
+    <p class="table-caption" data-testid="false-alert-notes">False alerts on labelled noise: {{ r.false_alert_notes | join("; ") }}</p>
+    {% endif %}
+    <p class="table-caption" data-testid="duplicate-alerts">Duplicate alerts: {{ r.duplicate_alerts }}{% if r.duplicate_alert_ids %} ({{ r.duplicate_alert_ids | join(", ") }}){% endif %}. Extra alerts on a real event beyond the one counted as its catch; not false alerts, but not rewarded either.</p>
     {% if r.clock_skew_incident_ids %}
     <p class="table-caption" data-testid="skew-note"><span class="badge badge-skew">TIMES APPROXIMATE</span>Site clock skew on {{ r.clock_skew_incident_ids | join(", ") }}; excluded from latency, still counted as caught or missed.</p>
     {% endif %}

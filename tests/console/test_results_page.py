@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from sitewatch.console.settings import ConsoleSettings
-from sitewatch.sim.score import EventResult, ScoreReport, TargetResult
+from sitewatch.results_model import EventResult, ScoreReport, TargetResult
 from tests.console import test_operator_api as _api
 
 authed = _api.authed
@@ -27,6 +27,9 @@ def make_report(**over: object) -> ScoreReport:
         "reviews": 1,
         "false_alerts": 1,
         "false_alert_ids": ["fa-<b>1</b>"],
+        "false_alert_notes": ["fa-<b>1</b> on noise n1: cat"],
+        "duplicate_alerts": 3,
+        "duplicate_alert_ids": ["dup-1", "dup-2", "dup-3"],
         "false_alert_rate": 0.5,
         "motion_triggers": 40,
         "reduction": 0.95,
@@ -93,6 +96,8 @@ def test_report_is_rendered_and_escaped(authed: TestClient, results_dir: Path) -
     assert "<script>alert(1)</script>" not in r.text
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in r.text
     assert "fa-<b>1</b>" not in r.text
+    assert "on noise n1: cat" in r.text
+    assert "Duplicate alerts" in r.text and "dup-2" in r.text
     assert "No scoring report yet" not in r.text
 
 

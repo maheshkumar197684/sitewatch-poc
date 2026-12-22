@@ -14,7 +14,7 @@ from typing import Final
 
 from pydantic import ValidationError
 
-from sitewatch.sim.score import ScoreReport
+from sitewatch.results_model import ScoreReport
 
 _NAME: Final = re.compile(r"^score-\d{8}T\d{6}Z\.json$")
 MAX_BYTES: Final = 1_000_000

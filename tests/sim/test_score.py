@@ -188,7 +188,7 @@ def test_small_sample_recall_is_insufficient() -> None:
     r = score(RUN, LABELS, [alert(cam="con_yard", at=12)], noise(5), now=NOW)
     assert r.real_events == 2 and r.targets["recall"].status == "insufficient_sample"
     assert r.clips == 2 and r.labelled_events == 3
-    assert "Measured on 3 labelled events in 2 clips" in r.sample_statement
+    assert "Measured on 3 labelled events (2 real) in 2 clips" in r.sample_statement
     assert "not field data" in r.sample_statement
 
 
@@ -242,3 +242,32 @@ def test_missing_labels_is_an_error() -> None:
 
     with pytest.raises(ScoreError, match="con_yard_night.mp4"):
         score(RUN, {}, [], noise(1), now=NOW)
+
+
+def test_fragmented_alerts_on_one_event_are_duplicates() -> None:
+    incs = [alert("con_yard", 12 + 4 * k, dur=3, iid=f"frag{k}") for k in range(5)]
+    r = score(RUN, LABELS, incs, noise(100), now=NOW)
+    assert r.caught == 1 and r.false_alerts == 0
+    assert r.duplicate_alerts == 4 and len(r.duplicate_alert_ids) == 4
+    assert r.per_event[0].incident_id not in r.duplicate_alert_ids
+    assert r.alerts == 5 and r.reduction == pytest.approx(0.95)
+
+
+def test_alert_catching_two_events_is_not_a_duplicate() -> None:
+    labels = {
+        "c.mp4": Labels(
+            events=[
+                LabelEvent("e1", "real", "a", 10, 20, "ALERT", 12.0),
+                LabelEvent("e2", "real", "b", 22, 30, "ALERT", 24.0),
+            ]
+        )
+    }
+    run = [RunEntry(clip="c.mp4", camera="con_yard", wall_start=T0)]
+    r = score(run, labels, [alert("con_yard", 11, dur=20)], noise(3), now=NOW)
+    assert r.duplicate_alerts == 0
+
+
+def test_false_alert_on_noise_event_is_named() -> None:
+    r = score(RUN, LABELS, [alert("con_yard", 52, dur=4, iid="inc-9")], noise(5), now=NOW)
+    assert r.false_alert_notes == ["inc-9 on noise con-cat-1: cat"]
+    assert r.duplicate_alerts == 0

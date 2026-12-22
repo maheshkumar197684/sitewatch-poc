@@ -7,9 +7,10 @@ from pathlib import Path
 import httpx
 import pytest
 
+from sitewatch.results_model import ScoreReport
 from sitewatch.sim import cli
 from sitewatch.sim.footage import RunEntry
-from sitewatch.sim.score import ScoreError, ScoreReport, fetch_console
+from sitewatch.sim.score import ScoreError, fetch_console
 from tests.e2e.support import (
     NOW,
     OPERATOR_PASSWORD,
@@ -106,7 +107,7 @@ def test_score_cli_against_live_console(tmp_path: Path, monkeypatch: pytest.Monk
             assert r.status_code == 303
             page = http.get("/results")
         assert page.status_code == 200
-        assert "Measured on 3 labelled events in 2 clips" in page.text
+        assert "Measured on 3 labelled events (2 real) in 2 clips" in page.text
         assert "con-intruder-1" in page.text and "wh-forklift-1" in page.text
         assert "Insufficient sample" in page.text
 
@@ -192,3 +193,24 @@ def test_fetch_login_failure_does_not_leak_password() -> None:
             "http://console", "u", "s3cret-pw", NOW, NOW, transport=httpx.MockTransport(handler)
         )
     assert "s3cret-pw" not in str(exc.value)
+
+
+def test_until_bounds_incidents_too() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/login":
+            return httpx.Response(303)
+        if request.url.path == "/api/v1/incidents":
+            early, late = _incident_row(1), _incident_row(2)
+            late["started_at"] = "2026-12-22T09:00:00+00:00"
+            return httpx.Response(200, json=[early, late])
+        return httpx.Response(
+            200,
+            json={"motion_triggers": 1, "alerts": 0, "reviews": 0, "dismissed": 0,
+                  "motion_only": 0},
+        )  # fmt: skip
+
+    incidents, _ = fetch_console(
+        "http://console", "u", "p", NOW, NOW + timedelta(hours=1),
+        transport=httpx.MockTransport(handler),
+    )  # fmt: skip
+    assert [i.incident_id for i in incidents] == ["i1"]
