@@ -1,5 +1,5 @@
 import os
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -396,3 +396,70 @@ def test_repo_cross_site_claims_forbidden(client: TestClient, hdr, repo: Reposit
     assert repo.upsert_incident(inc) is UpsertResult.FORBIDDEN
     m = repo.get_media("m1", "snapshot")
     assert m is not None and m.site_id == "retail-c" and m.path == "p"
+
+
+# --- timestamp plausibility (R38) ------------------------------------------------------
+# Console clock is START = 2026-12-21 23:00 UTC; window is [now - 30 days, now + 2 days].
+
+NOW = datetime(2026, 12, 21, 23, 0, tzinfo=UTC)
+JUST_FUTURE = NOW + timedelta(days=2) - timedelta(minutes=1)
+TOO_FUTURE = NOW + timedelta(days=2) + timedelta(minutes=1)
+JUST_PAST = NOW - timedelta(days=30) + timedelta(minutes=1)
+TOO_PAST = NOW - timedelta(days=30) - timedelta(minutes=1)
+
+
+@pytest.mark.parametrize("field", ["started_at", "updated_at", "ended_at", "condition_met_at"])
+def test_incident_times_too_far_in_future_rejected(client: TestClient, hdr, field: str) -> None:
+    r = put(client, hdr, inc_json(**{field: TOO_FUTURE}))
+    assert r.status_code == 422
+    assert r.json()["detail"] == f"{field} is more than 2 days in the future"
+
+
+@pytest.mark.parametrize("field", ["started_at", "updated_at", "ended_at", "condition_met_at"])
+def test_incident_times_too_far_in_past_rejected(client: TestClient, hdr, field: str) -> None:
+    r = put(client, hdr, inc_json(**{field: TOO_PAST}))
+    assert r.status_code == 422
+    assert r.json()["detail"] == f"{field} is more than 30 days in the past"
+
+
+def test_incident_times_at_the_edges_accepted(client: TestClient, hdr) -> None:
+    future = inc_json(started_at=JUST_FUTURE, updated_at=JUST_FUTURE, ended_at=JUST_FUTURE)
+    assert put(client, hdr, future).status_code == 200
+    past = inc_json(incident_id="inc-2", started_at=JUST_PAST, updated_at=JUST_PAST)
+    assert put(client, hdr, past, iid="inc-2").status_code == 200
+
+
+def test_extreme_year_9999_rejected(client: TestClient, hdr) -> None:
+    far = datetime(9999, 12, 31, 23, 30, tzinfo=UTC)
+    r = put(client, hdr, inc_json(started_at=far, updated_at=far))
+    assert r.status_code == 422
+
+
+def _motion(client: TestClient, hdr, when: datetime):
+    body = {"site_id": SITE, "camera": "yard", "trigger_times": [NOW.isoformat(), when.isoformat()]}
+    return client.post("/api/v1/ingest/motion", json=body, headers=hdr(SITE))
+
+
+def test_motion_trigger_times_bounded(client: TestClient, hdr) -> None:
+    assert _motion(client, hdr, TOO_FUTURE).status_code == 422
+    r = _motion(client, hdr, TOO_PAST)
+    assert r.status_code == 422 and "30 days in the past" in r.json()["detail"]
+    assert _motion(client, hdr, JUST_PAST).json() == {"inserted": 2}
+
+
+def _heartbeat(client: TestClient, hdr, sent_at: datetime):
+    body = {
+        "site_id": SITE,
+        "sent_at": sent_at.isoformat(),
+        "cameras": {"yard": "online"},
+        "config_version": "v1",
+        "config_error": None,
+    }
+    return client.post("/api/v1/ingest/heartbeats", json=body, headers=hdr(SITE))
+
+
+def test_heartbeat_sent_at_not_stored_so_not_bounded(client: TestClient, hdr) -> None:
+    # The console records heartbeats at its own clock; a skewed agent clock must not make the
+    # site look offline.
+    assert _heartbeat(client, hdr, TOO_FUTURE).status_code == 200
+    assert _heartbeat(client, hdr, TOO_PAST).status_code == 200

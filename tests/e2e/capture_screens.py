@@ -285,6 +285,9 @@ def main(out: Path) -> None:
         page.get_by_label("Note").fill("Called site supervisor; police requested.")
         page.get_by_role("button", name="Confirm").click()
         expect(page.get_by_test_id("action-feedback")).to_contain_text("Escalated")
+        expect(page.get_by_test_id("escalated-row")).to_have_count(1)
+        page.wait_for_timeout(300)
+        page.screenshot(path=str(out / "console-escalated.png"))
         for name, path in [
             ("noise", "/noise"),
             ("results", "/results"),

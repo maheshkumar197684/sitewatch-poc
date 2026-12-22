@@ -10,7 +10,7 @@
     </button>
 {% endblock %}
 {% block main %}
-<main class="console">
+<main class="console" data-server-now="{{ server_now }}" data-window-hours="{{ tonight.window_hours }}">
   <aside class="panel sites-panel" aria-labelledby="sites-title">
     <h2 class="panel-title" id="sites-title">Sites</h2>
     <ul class="sites" id="sites" aria-live="polite">
@@ -25,6 +25,12 @@
     <div class="queue" id="queue" aria-live="polite">
       <p class="placeholder muted">Loading queue…</p>
     </div>
+    <section class="escalated-wrap" aria-labelledby="escalated-title">
+      <h3 class="panel-subtitle" id="escalated-title">Escalated / in progress <span class="count-chip count-chip-sm" id="escalated-count">0</span></h3>
+      <div class="escalated" id="escalated">
+        <p class="muted small escalated-none">Loading…</p>
+      </div>
+    </section>
   </section>
 
   <section class="panel detail-panel" aria-labelledby="detail-title" id="detail" data-testid="detail">

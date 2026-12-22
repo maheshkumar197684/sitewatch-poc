@@ -114,8 +114,13 @@ def _zone(name: str | None) -> ZoneInfo:
 
 def local_time(value: datetime, tz: str | None) -> tuple[str, str]:
     """('23:42', 'CST') in the site's zone, or the UTC time labelled UTC."""
-    local = value.astimezone(_zone(tz))
-    return local.strftime("%H:%M"), local.tzname() or "UTC"
+    try:
+        local = value.astimezone(_zone(tz))
+        return local.strftime("%H:%M"), local.tzname() or "UTC"
+    except (OverflowError, ValueError):
+        # Extreme timestamps (e.g. year 9999 shifted east) cannot be converted: show UTC.
+        utc = value.astimezone(UTC)
+        return utc.strftime("%H:%M"), "UTC"
 
 
 def plural(n: int, word: str) -> str:
@@ -181,7 +186,12 @@ def console_page(request: Request) -> Response:
     user = _operator(request)
     if user is None:
         return _redirect("/login")
-    return _render("console.html", **_base(request, user, "console"), reasons=FALSE_ALARM_REASONS)
+    return _render(
+        "console.html",
+        **_base(request, user, "console"),
+        reasons=FALSE_ALARM_REASONS,
+        server_now=_now(request).astimezone(UTC).isoformat(),
+    )
 
 
 @dataclass(frozen=True)
@@ -248,10 +258,13 @@ def noise_page(request: Request) -> Response:
     dismissed = repo.query_incidents(
         verdicts=[Verdict.DISMISSED], since=since, limit=DISMISSED_LIMIT
     )
+    # Honest figure: everything a guard has to look at (ALERT + REVIEW) vs the motion triggers
+    # a motion-alarm NVR would have raised in the same window.
+    to_check = total.alerts + total.reviews
     reduction = (
         None
         if total.motion_triggers == 0
-        else max(0.0, 100.0 * (1 - total.alerts / total.motion_triggers))
+        else max(0.0, 100.0 * (1 - to_check / total.motion_triggers))
     )
     return _render(
         "noise.html",

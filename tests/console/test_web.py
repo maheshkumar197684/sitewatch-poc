@@ -1,12 +1,14 @@
 """Server-rendered console pages: auth gate, security headers, escaping (no browser needed)."""
 
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.conftest import FakeClock
+from sitewatch.console.web import local_time
+from tests.conftest import FakeClock, valid_incident_kwargs
 from tests.console import test_operator_api as _api
 from tests.console.test_operator_api import Ingest, login
 
@@ -16,7 +18,7 @@ ingest = _api.ingest
 seeded = _api.seeded
 
 PAGES = ["/", "/noise", "/results", "/audit", "/next-phase"]
-WEB_DIR = Path("src/sitewatch/console")
+WEB_DIR = Path(__file__).resolve().parents[2] / "src" / "sitewatch" / "console"
 
 
 @pytest.mark.parametrize("path", PAGES)
@@ -144,13 +146,62 @@ def test_api_security_unchanged_for_pages(authed: TestClient, seeded: None) -> N
 
 
 def test_templates_have_no_inline_script_style_or_handlers() -> None:
-    for path in (WEB_DIR / "templates").glob("*.html"):
+    templates = sorted((WEB_DIR / "templates").glob("*.html"))
+    scripts = sorted((WEB_DIR / "static" / "js").glob("*.js"))
+    assert len(templates) >= 7 and len(scripts) >= 4  # never pass vacuously
+    for path in templates:
         text = path.read_text(encoding="utf-8")
         assert not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", text), path
         assert not re.search(r"\son[a-z]+\s*=", text), path
         assert not re.search(r"\sstyle\s*=", text), path
         assert "|safe" not in text.replace(" ", ""), path
-    for path in (WEB_DIR / "static" / "js").glob("*.js"):
+    for path in scripts:
         text = path.read_text(encoding="utf-8")
         assert "innerHTML" not in text and "insertAdjacentHTML" not in text, path
         assert "eval(" not in text and "document.write" not in text, path
+
+
+def test_local_time_falls_back_to_utc_on_overflow() -> None:
+    far = datetime(9999, 12, 31, 23, 30, tzinfo=UTC)
+    assert local_time(far, "Asia/Tokyo") == ("23:30", "UTC")
+    assert local_time(datetime(2026, 12, 22, 5, 40, tzinfo=UTC), "America/Chicago") == (
+        "23:40",
+        "CST",
+    )
+    assert local_time(datetime(2026, 12, 22, 5, 40, tzinfo=UTC), "Not/AZone") == ("05:40", "UTC")
+
+
+def test_noise_page_renders_extreme_timestamp(authed: TestClient, repo, clock: FakeClock) -> None:
+    # Stored before the ingest bounds existed (or by any other path): must not 500 the page.
+    from sitewatch.console.settings import SiteRecord
+    from sitewatch.contracts import IncidentUpsert
+
+    repo.upsert_sites([SiteRecord("warehouse-a", "Warehouse A", "warehouse", "Asia/Tokyo", "")])
+    far = datetime(9999, 12, 31, 23, 30, tzinfo=UTC)
+    body = valid_incident_kwargs(
+        incident_id="far", site_id="warehouse-a", verdict="DISMISSED", started_at=far
+    )
+    repo.upsert_incident(IncidentUpsert(**body))
+    noise = authed.get("/noise")
+    assert noise.status_code == 200
+    assert '23:30 <span class="tz">UTC</span>' in noise.text
+    assert authed.get("/audit").status_code == 200
+
+
+def test_noise_reduction_counts_alerts_and_review(
+    authed: TestClient, ingest: Ingest, clock: FakeClock, hdr
+) -> None:
+    ingest.incident("a-1", verdict="ALERT")
+    ingest.incident("r-1", verdict="REVIEW")
+    times = [datetime(2026, 12, 21, 22, m, tzinfo=UTC).isoformat() for m in range(20)]
+    r = authed.post(
+        "/api/v1/ingest/motion",
+        json={"site_id": "warehouse-a", "camera": "front", "trigger_times": times},
+        headers=hdr("warehouse-a"),
+    )
+    assert r.json() == {"inserted": 20}
+    clock.advance(120)
+    text = authed.get("/noise").text
+    # 1 - (1 alert + 1 review) / 20 triggers = 90 %, not the alert-only 95 %.
+    assert re.search(r'data-testid="reduction">90%<', text)
+    assert "alerts + review vs motion triggers, in this window" in text

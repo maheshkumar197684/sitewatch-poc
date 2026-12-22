@@ -7,6 +7,8 @@
   const API = "/api/v1";
   const SITES_POLL_MS = 20000;
   const RETRY_MS = 3000;
+  const AGO_TICK_MS = 30000;
+  const FLASH_MS = 1800; // must match .qrow.is-new animation (0.6 s x 3)
 
   const STATUS_LABEL = {
     open: "Open",
@@ -23,6 +25,10 @@
     incident: null, // full incident JSON for the selected id
     mediaTab: "snapshot",
     queueAlertIds: null, // Set of ALERT ids in the last rendered queue (null before first load)
+    flashUntil: new Map(), // incident id -> epoch ms when its new-ALERT flash ends
+    escalated: [],
+    clockOffset: 0, // server clock - browser clock (ms); the console may run on a demo clock
+    windowHours: 12,
     muted: false,
     audio: null,
     source: null,
@@ -136,6 +142,36 @@
     return Math.floor(s / 60) + " min " + (s % 60) + " s";
   }
 
+  function serverNow() {
+    return Date.now() + state.clockOffset;
+  }
+
+  // "just now", "4 min ago", "2 h 5 min ago": queue rows mix site time zones, so this is the
+  // comparable figure.
+  function agoText(iso) {
+    const t = Date.parse(iso);
+    if (!isFinite(t)) return "";
+    const min = Math.floor((serverNow() - t) / 60000);
+    if (min < 1) return "just now";
+    if (min < 60) return min + " min ago";
+    const h = Math.floor(min / 60);
+    if (h < 48) return h + " h " + (min % 60) + " min ago";
+    return Math.floor(h / 24) + " days ago";
+  }
+
+  function whenNode(inc) {
+    return el("span", { cls: "qrow-when" }, [
+      timeNode(inc.started_at, inc.site_id, false, "qrow-time"),
+      el("span", { cls: "qrow-ago", data: { ago: inc.started_at }, text: agoText(inc.started_at) }),
+    ]);
+  }
+
+  function refreshAgo() {
+    document.querySelectorAll("[data-ago]").forEach((n) => {
+      n.textContent = agoText(n.dataset.ago);
+    });
+  }
+
   function siteName(siteId) {
     const s = state.sites.get(siteId);
     return s ? s.name : siteId;
@@ -222,16 +258,32 @@
     const items = await getJSON("/incidents?status=open&verdict=ALERT,REVIEW&limit=200");
     const prev = state.queueAlertIds;
     const alerts = new Set(items.filter((i) => i.verdict === "ALERT").map((i) => i.incident_id));
-    const fresh = prev === null ? new Set() : new Set([...alerts].filter((id) => !prev.has(id)));
+    const fresh = prev === null ? [] : [...alerts].filter((id) => !prev.has(id));
+    const now = Date.now();
+    for (const id of fresh) state.flashUntil.set(id, now + FLASH_MS);
     state.queueAlertIds = alerts;
     state.queue = items;
     if (items.some((i) => i.demo_time)) $("demo-time").hidden = false;
-    renderQueue(fresh);
-    if (fresh.size) playTone();
+    renderQueue();
+    if (fresh.length) playTone();
     if (state.selected === null && prev === null && items.length) select(items[0].incident_id);
   }
 
-  function renderQueue(fresh) {
+  // Keeps a new-ALERT flash running for its full duration even when rows are rebuilt:
+  // the rebuilt row resumes the animation where the old one was (negative delay).
+  function applyFlash(row, id) {
+    const until = state.flashUntil.get(id);
+    if (until === undefined) return;
+    const left = until - Date.now();
+    if (left <= 0) {
+      state.flashUntil.delete(id);
+      return;
+    }
+    row.classList.add("is-new");
+    row.style.animationDelay = "-" + (FLASH_MS - left) + "ms"; // CSSOM, allowed by the CSP
+  }
+
+  function renderQueue() {
     const box = $("queue");
     $("queue-count").textContent = String(state.queue.length);
     if (!state.queue.length) {
@@ -250,7 +302,7 @@
       const row = el(
         "button",
         {
-          cls: "qrow qrow-" + v + (selected ? " is-selected" : "") + (fresh.has(inc.incident_id) ? " is-new" : ""),
+          cls: "qrow qrow-" + v + (selected ? " is-selected" : ""),
           attrs: { type: "button", "aria-pressed": selected ? "true" : "false" },
           data: { testid: "queue-row", id: inc.incident_id },
         },
@@ -262,9 +314,52 @@
               el("span", { cls: "sep", text: " · " }),
               el("span", { cls: "qrow-cam", text: inc.camera }),
             ]),
-            timeNode(inc.started_at, inc.site_id, false, "qrow-time"),
+            whenNode(inc),
           ]),
           el("span", { cls: "qrow-sub", text: summary(inc) }),
+        ]
+      );
+      applyFlash(row, inc.incident_id);
+      row.addEventListener("click", () => select(inc.incident_id));
+      return row;
+    });
+    box.replaceChildren(...rows);
+  }
+
+  // ---------- escalated / in progress -----------------------------------------------------
+
+  async function loadEscalated() {
+    const since = new Date(serverNow() - state.windowHours * 3600000).toISOString();
+    state.escalated = await getJSON(
+      "/incidents?status=escalated&limit=50&since=" + encodeURIComponent(since)
+    );
+    renderEscalated();
+  }
+
+  function renderEscalated() {
+    const box = $("escalated");
+    $("escalated-count").textContent = String(state.escalated.length);
+    if (!state.escalated.length) {
+      box.replaceChildren(el("p", { cls: "muted small escalated-none", text: "No escalated incidents." }));
+      return;
+    }
+    const rows = state.escalated.map((inc) => {
+      const selected = inc.incident_id === state.selected;
+      const row = el(
+        "button",
+        {
+          cls: "erow" + (selected ? " is-selected" : ""),
+          attrs: { type: "button", "aria-pressed": selected ? "true" : "false" },
+          data: { testid: "escalated-row", id: inc.incident_id },
+        },
+        [
+          verdictChip(inc.verdict, true),
+          el("span", { cls: "erow-where" }, [
+            el("span", { cls: "qrow-site", text: siteName(inc.site_id) }),
+            el("span", { cls: "sep", text: " · " }),
+            el("span", { cls: "qrow-cam", text: inc.camera }),
+          ]),
+          whenNode(inc),
         ]
       );
       row.addEventListener("click", () => select(inc.incident_id));
@@ -291,7 +386,7 @@
       closeForms();
     }
     state.selected = id;
-    document.querySelectorAll(".qrow").forEach((r) => {
+    document.querySelectorAll(".qrow, .erow").forEach((r) => {
       const on = r.dataset.id === id;
       r.classList.toggle("is-selected", on);
       r.setAttribute("aria-pressed", on ? "true" : "false");
@@ -420,10 +515,18 @@
     actions.hidden = false;
     const closed = inc.status === "auto_closed";
     for (const b of actions.querySelectorAll(".action-buttons button")) b.disabled = closed || state.busy;
-    if (closed) setFeedback("This incident was auto-closed by the site and cannot be actioned.", "error");
+    if (closed) setFeedback(conflictText(inc), "error");
   }
 
   // ---------- actions ---------------------------------------------------------------------
+
+  // R27: the API answers 409 both for incidents the site dismissed and for auto-closed ones.
+  function conflictText(inc) {
+    if (inc && inc.verdict === "DISMISSED") {
+      return "Already dismissed by the site — nothing to action. It is listed under Noise vs alerts.";
+    }
+    return "This incident was auto-closed by the site and cannot be actioned.";
+  }
 
   function setFeedback(text, kind) {
     const f = $("action-feedback");
@@ -468,7 +571,14 @@
         setFeedback(successText, "ok");
         state.incident = await res.json();
       } else if (res.status === 409) {
-        setFeedback("This incident was auto-closed by the site and cannot be actioned.", "error");
+        let current = state.incident;
+        try {
+          const r = await api("/incidents/" + encodeURIComponent(id));
+          if (r.ok) current = await r.json();
+        } catch (e) {
+          /* keep what we have */
+        }
+        setFeedback(conflictText(current), "error");
       } else if (res.status === 404) {
         setFeedback("This incident no longer exists.", "error");
       } else if (res.status === 422) {
@@ -541,33 +651,37 @@
 
   // ---------- sound -----------------------------------------------------------------------
 
+  function audioReady() {
+    return !!state.audio && state.audio.state === "running";
+  }
+
+  // Create/resume the AudioContext. Must run inside a user gesture (click, tap, key).
+  // Returns a promise that settles once the context is running (or failed to start).
   function unlockAudio() {
-    if (state.muted) return;
+    if (state.muted) return Promise.resolve();
     const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return;
+    if (!Ctx) return Promise.resolve();
+    let p = Promise.resolve();
     try {
       if (!state.audio) state.audio = new Ctx();
-      if (state.audio.state === "suspended") state.audio.resume().then(renderSound, renderSound);
+      if (state.audio.state === "suspended") p = state.audio.resume();
     } catch (e) {
       state.audio = null;
     }
-    renderSound();
+    return p.then(renderSound, renderSound);
   }
 
-  function playTone() {
+  function beep(notes, level) {
     const ctx = state.audio;
-    if (state.muted || !ctx || ctx.state !== "running") return; // browsers block audio until a click
+    if (state.muted || !ctx || ctx.state !== "running") return; // browsers block audio until a gesture
     const t = ctx.currentTime + 0.01;
-    [
-      [0, 880],
-      [0.2, 660],
-    ].forEach(([dt, freq]) => {
+    notes.forEach(([dt, freq]) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = "sine";
       osc.frequency.value = freq;
       gain.gain.setValueAtTime(0.0001, t + dt);
-      gain.gain.exponentialRampToValueAtTime(0.22, t + dt + 0.02);
+      gain.gain.exponentialRampToValueAtTime(level, t + dt + 0.02);
       gain.gain.exponentialRampToValueAtTime(0.0001, t + dt + 0.16);
       osc.connect(gain).connect(ctx.destination);
       osc.start(t + dt);
@@ -575,14 +689,37 @@
     });
   }
 
+  function playTone() {
+    beep(
+      [
+        [0, 880],
+        [0.2, 660],
+      ],
+      0.22
+    );
+  }
+
+  function playBlip() {
+    beep([[0, 990]], 0.08); // short, quiet confirmation that sound works
+  }
+
   function renderSound() {
     const btn = $("sound-toggle");
     const label = $("sound-label");
-    const ready = state.audio && state.audio.state === "running";
+    const ready = audioReady();
     btn.setAttribute("aria-pressed", state.muted ? "false" : "true");
     btn.classList.toggle("is-muted", state.muted);
     btn.classList.toggle("is-pending", !state.muted && !ready);
     label.textContent = state.muted ? "Muted" : ready ? "Sound on" : "Click to enable sound";
+    btn.title = state.muted ? "Unmute the ALERT tone" : ready ? "Mute the ALERT tone" : "Enable the ALERT tone";
+  }
+
+  function persistMuted(muted) {
+    try {
+      window.localStorage.setItem("sitewatch.muted", muted ? "1" : "0");
+    } catch (e) {
+      /* private mode: keep the in-memory value */
+    }
   }
 
   function wireSound() {
@@ -591,20 +728,31 @@
     } catch (e) {
       state.muted = false;
     }
-    $("sound-toggle").addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      state.muted = !state.muted;
-      try {
-        window.localStorage.setItem("sitewatch.muted", state.muted ? "1" : "0");
-      } catch (e) {
-        /* private mode: keep the in-memory value */
+    const toggle = $("sound-toggle");
+    toggle.addEventListener("click", () => {
+      if (state.muted) {
+        // Explicit unmute.
+        state.muted = false;
+        persistMuted(false);
+        unlockAudio().then(playBlip);
+      } else if (!audioReady()) {
+        // Sound is on but the browser has not allowed it yet: this click only unlocks it.
+        unlockAudio().then(playBlip);
+      } else {
+        // Explicit mute: the only path that stores "muted".
+        state.muted = true;
+        persistMuted(true);
       }
-      unlockAudio();
       renderSound();
     });
-    const unlock = () => unlockAudio();
-    document.addEventListener("pointerdown", unlock, { passive: true });
-    document.addEventListener("keydown", unlock);
+    // Any other gesture on the page also unlocks audio (taps count via click/touchend).
+    const unlock = (ev) => {
+      if (ev.target instanceof Element && ev.target.closest("#sound-toggle")) return;
+      if (!audioReady()) unlockAudio();
+    };
+    for (const type of ["pointerdown", "click", "touchend", "keydown"]) {
+      document.addEventListener(type, unlock, { passive: true, capture: true });
+    }
     renderSound();
   }
 
@@ -628,7 +776,7 @@
       try {
         if (todo.sites) await loadSites();
         const jobs = [];
-        if (todo.queue) jobs.push(loadQueue());
+        if (todo.queue) jobs.push(loadQueue(), loadEscalated());
         if (todo.header) jobs.push(loadHeader());
         if (todo.detail) jobs.push(loadDetail());
         await Promise.all(jobs);
@@ -683,6 +831,11 @@
   // ---------- start -----------------------------------------------------------------------
 
   document.addEventListener("DOMContentLoaded", async () => {
+    const root = document.querySelector("main.console");
+    const serverAt = root ? Date.parse(root.dataset.serverNow || "") : NaN;
+    if (isFinite(serverAt)) state.clockOffset = serverAt - Date.now();
+    const hours = root ? Number(root.dataset.windowHours) : NaN;
+    if (hours > 0) state.windowHours = hours;
     wireActions();
     wireSound();
     $("queue").addEventListener("keydown", (ev) => {
@@ -696,11 +849,12 @@
     });
     try {
       await loadSites();
-      await Promise.all([loadQueue(), loadHeader()]);
+      await Promise.all([loadQueue(), loadEscalated(), loadHeader()]);
     } catch (e) {
       /* the stream's open event refreshes again */
     }
     connect();
     setInterval(() => refreshSoon({ sites: true }), SITES_POLL_MS);
+    setInterval(refreshAgo, AGO_TICK_MS);
   });
 })();

@@ -228,3 +228,97 @@ def test_all_pages_render_without_csp_violations(
     expect(page.get_by_text("No scoring report yet")).to_be_visible()
     # Broken demo snapshot bytes produce an image error, which is fine; CSP errors are not.
     assert [p for p in problems if "Content Security Policy" in p or "Uncaught" in p] == []
+
+
+# --- fix round 1 (R38) -------------------------------------------------------------------
+
+
+def test_sound_toggle_first_click_enables_not_mutes(page: Page, console_url: str) -> None:
+    login(page, console_url)
+    toggle = page.locator("#sound-toggle")
+    expect(page.locator("#sound-label")).to_have_text("Click to enable sound")
+    toggle.click()
+    expect(page.locator("#sound-label")).to_have_text("Sound on")
+    expect(toggle).to_have_attribute("aria-pressed", "true")
+    assert page.evaluate("localStorage.getItem('sitewatch.muted')") != "1"
+    page.reload()
+    expect(page.get_by_test_id("live-indicator")).to_have_text("LIVE")
+    expect(page.locator("#sound-label")).not_to_have_text("Muted")
+    # A second click (sound already running) is an explicit mute, and that one persists.
+    page.locator("#sound-toggle").click()
+    expect(page.locator("#sound-label")).to_have_text("Sound on")
+    page.locator("#sound-toggle").click()
+    expect(page.locator("#sound-label")).to_have_text("Muted")
+    page.reload()
+    expect(page.locator("#sound-label")).to_have_text("Muted")
+    page.locator("#sound-toggle").click()  # explicit unmute
+    expect(page.locator("#sound-label")).to_have_text("Sound on")
+
+
+def test_any_click_on_the_page_unlocks_sound(page: Page, console_url: str, seeded: Seeded) -> None:
+    login(page, console_url)
+    expect(page.locator("#sound-label")).to_have_text("Click to enable sound")
+    page.get_by_test_id("queue-row").nth(1).click()
+    expect(page.locator("#sound-label")).to_have_text("Sound on")
+
+
+def test_escalated_incidents_stay_visible(page: Page, console_url: str, seeded: Seeded) -> None:
+    login(page, console_url)
+    expect(page.get_by_test_id("escalated-row")).to_have_count(0)
+    first = page.get_by_test_id("queue-row").first
+    first.click()
+    page.get_by_role("button", name="Escalate").click()
+    page.get_by_label("Note").fill("Police called")
+    page.get_by_role("button", name="Confirm").click()
+    expect(page.get_by_test_id("queue-row")).to_have_count(seeded.open_count - 1)
+    escalated = page.get_by_test_id("escalated-row")
+    expect(escalated).to_have_count(1)
+    expect(escalated).to_contain_text("Construction B")
+    page.get_by_test_id("queue-row").first.click()
+    escalated.click()
+    expect(page.get_by_test_id("detail")).to_contain_text("Escalated")
+    expect(page.get_by_test_id("detail")).to_contain_text("Construction B")
+
+
+def test_queue_rows_show_minutes_ago(page: Page, console_url: str, ingest: Ingest) -> None:
+    ingest.incident(verdict="ALERT", ago_s=125)
+    ingest.incident(verdict="REVIEW", ago_s=20)
+    login(page, console_url)
+    rows = page.get_by_test_id("queue-row")
+    expect(rows.nth(0)).to_contain_text("2 min ago")
+    expect(rows.nth(1)).to_contain_text("just now")
+
+
+def test_new_alert_flash_survives_rebuilds(page: Page, console_url: str, ingest: Ingest) -> None:
+    login(page, console_url)
+    ingest.incident(verdict="ALERT", camera="gate")
+    row = page.get_by_test_id("queue-row").filter(has_text="gate")
+    expect(row).to_have_class(re.compile(r"\bis-new\b"))
+    ingest.incident(verdict="REVIEW", camera="dock")  # forces a queue rebuild
+    expect(page.get_by_test_id("queue-row")).to_have_count(2)
+    expect(row).to_have_class(re.compile(r"\bis-new\b"))
+    assert row.evaluate("el => el.style.animationDelay").startswith("-")
+    expect(page.get_by_test_id("queue-row").filter(has_text="dock")).not_to_have_class(
+        re.compile(r"\bis-new\b")
+    )
+
+
+def test_conflict_on_dismissed_says_already_dismissed(
+    page: Page, console_url: str, seeded: Seeded
+) -> None:
+    def conflict(route: Route, _request: Request) -> None:
+        route.fulfill(status=409, content_type="application/json", body='{"detail": "x"}')
+
+    def as_dismissed(route: Route, _request: Request) -> None:
+        response = route.fetch()
+        body = response.json()
+        body["verdict"] = "DISMISSED"
+        route.fulfill(response=response, json=body)
+
+    login(page, console_url)
+    page.get_by_test_id("queue-row").first.click()
+    expect(page.get_by_test_id("detail")).to_contain_text("ALERT")
+    page.route(re.compile(r".*/api/v1/incidents/[^/]+/actions$"), conflict)
+    page.route(re.compile(r".*/api/v1/incidents/[^/?]+$"), as_dismissed)
+    page.get_by_role("button", name="Acknowledge").click()
+    expect(page.get_by_test_id("action-feedback")).to_contain_text("Already dismissed by the site")

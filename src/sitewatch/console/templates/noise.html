@@ -38,9 +38,9 @@
       <span class="stat-note">no object detected</span>
     </div>
     <div class="stat stat-reduction">
-      <span class="stat-label">Fewer alarms</span>
-      <span class="stat-value">{% if reduction is none %}–{% else %}{{ "%.0f" | format(reduction) }}%{% endif %}</span>
-      <span class="stat-note">alerts vs motion triggers</span>
+      <span class="stat-label">Fewer to check</span>
+      <span class="stat-value" data-testid="reduction">{% if reduction is none %}–{% else %}{{ reduction | round(0, "floor") | int }}%{% endif %}</span>
+      <span class="stat-note">alerts + review vs motion triggers, in this window</span>
     </div>
   </section>
 
