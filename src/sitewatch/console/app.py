@@ -84,6 +84,6 @@ def create_app(
 
 
 def main() -> None:
-    setup_logging("INFO")
+    setup_logging(os.environ.get("LOG_LEVEL", "INFO"))
     app = create_app(ConsoleSettings.from_env())
     uvicorn.run(app, host=os.environ.get("SITEWATCH_BIND", "127.0.0.1"), port=8080)

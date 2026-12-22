@@ -148,7 +148,7 @@ attempt: "push sent", "push failed", or "push deferred".
 - **How long it is kept.** The snapshot shows a person. ntfy keeps it on this laptop for **at
   most 1 hour** (`attachment-expiry-duration`, `cache-duration`), under
   `C:\cctv-data\ntfy\attachments`, and then deletes it. The console keeps its own copy as usual.
-- **The trade-off.** With snapshots, the guard sees who it is before opening the console. But
+- **The trade-off.** With snapshots, the guard sees what triggered it before opening the console. But
   for that hour, whoever obtains the link can fetch the image. If that is not acceptable, set
   `NTFY_ATTACH_SNAPSHOT=false` and restart the console: pushes are then text-only, and the
   snapshot stays in the console.

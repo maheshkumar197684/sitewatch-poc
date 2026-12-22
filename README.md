@@ -157,7 +157,15 @@ Development only (tests and tooling; never in the image):
 | ruff | 0.17.8 | MIT |
 | text-unidecode | 1.3 | Artistic-1.0 OR GPL-2.0-or-later (flag: not permissive; dev-only, pulled in by pytest-playwright -> python-slugify, never shipped) |
 
-Everything shipped is permissive (MIT, BSD, Apache-2.0, PSF, MIT-0), with two notes: certifi is
-MPL-2.0 (fine for unmodified use) and paho-mqtt is dual-licensed with a BSD option.
+Every shipped Python package is permissive (MIT, BSD, Apache-2.0, PSF, MIT-0), with two notes:
+certifi is MPL-2.0 (fine for unmodified use) and paho-mqtt is dual-licensed with a BSD option.
+This statement covers the Python packages only, not the container images:
+
+- The `sitewatch:local` image currently also contains Debian's `ffmpeg` (a GPL build). Only the
+  simulator invokes it, as a separate program (subprocess); no SiteWatch code links it. Before
+  any install at a customer, split the image so the site-agent and console runtime carries no
+  ffmpeg at all (pre-customer-install item).
+- Frigate runs as root (accepted exception): the other containers run as non-root users
+  "where the image allows", and Frigate's image does not.
 Regenerate the table after a lock change: `uv export --no-dev --no-hashes` and read each
 package's `License-Expression` / classifiers (`importlib.metadata`).

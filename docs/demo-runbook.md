@@ -113,7 +113,10 @@ Keep to what the system does. Avoid "never misses", "AI understands", "replaces 
 
 **Console (`/`)** — the guard's one screen.
 - Left: sites and cameras, online/offline. "Each site runs a small box (here: the laptop) that
-  keeps working if the link to the monitoring centre drops; nothing is lost, it replays."
+  keeps working if the link to the monitoring centre drops; it queues and replays when the
+  link returns (tested with a 10-minute central outage)." Scope, if asked: the queue on the
+  site box is durable across a central/link outage; it does not cover camera events that
+  happen while the site box itself is down or restarting.
 - Middle: the queue. ALERT above REVIEW, newest first. "Only what passed the site's rules
   reaches the guard; everything else is counted and kept for audit, not thrown away."
 - Right: the detail. Snapshot, clip, **why** (rule id, zone, time, score), actions:
@@ -220,7 +223,10 @@ What has been measured on the stack (synthetic events, `tests/stack/test_resilie
 
 - Central outage: an ALERT raised while the console was down for `SOAK_OUTAGE_S` (120 s in the
   default run; 600 s via env, the spec's 10 minutes) arrives after restart; the outbox drains;
-  nothing dead-lettered.
+  nothing dead-lettered. The 600 s (10-minute) run passed on the live stack
+  (`SOAK_OUTAGE_S=600`: 3 passed in 11m40s, 2026-12-22/23, Task 15 report). This covers a
+  central/link outage only; events published while the site agent itself is down are not
+  queued.
 - Camera disconnect: the camera shows offline, then online again after the stream returns.
 - No secret value from `.env` appears in any container log.
 
@@ -256,6 +262,10 @@ with the simulator looping. Results (CSV + summary) go to `C:\cctv-data\results\
 and are pasted here when done: restarts, outbox backlog, memory start/end/max, verdict.
 
 A 30-minute validation run of the sampler on this laptop is recorded in the Task 15 report.
+
+The 24 h soak samples health only (restarts, health, outbox backlog, memory); the
+camera-disconnect criterion is covered by the separate resilience test
+(`tests/stack/test_resilience.py`), not by the soak.
 
 How to run it:
 

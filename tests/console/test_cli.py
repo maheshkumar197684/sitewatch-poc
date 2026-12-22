@@ -74,3 +74,16 @@ def test_new_enricher_key_refuses_half_pair_and_missing_file(tmp_path: Path) -> 
     env.write_text("ENRICHER_KEY=abc\n", encoding="utf-8")
     assert cli.main(["new-enricher-key", "--env-file", str(env)]) == 1
     assert env.read_text() == "ENRICHER_KEY=abc\n"
+
+
+def test_console_main_honours_log_level(monkeypatch: pytest.MonkeyPatch) -> None:
+    from sitewatch.console import app as console_app
+
+    levels: list[str] = []
+    monkeypatch.setenv("LOG_LEVEL", "DEBUG")
+    monkeypatch.setattr(console_app, "setup_logging", levels.append)
+    monkeypatch.setattr(console_app.ConsoleSettings, "from_env", staticmethod(lambda: None))
+    monkeypatch.setattr(console_app, "create_app", lambda _settings: object())
+    monkeypatch.setattr(console_app.uvicorn, "run", lambda *_a, **_k: None)
+    console_app.main()
+    assert levels == ["DEBUG"]
