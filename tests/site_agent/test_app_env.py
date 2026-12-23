@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from sitewatch.clock import DemoClock, SystemClock
-from sitewatch.site_agent.app import build_agent_from_env
+from sitewatch.site_agent.app import build_agent_from_env, build_live_relay_from_env
 
 
 @pytest.fixture
@@ -82,3 +82,20 @@ def test_missing_required_env_is_a_clear_error(tmp_path: Path, http: httpx.Clien
     del values["CENTRAL_URL"]
     with pytest.raises(ValueError, match="CENTRAL_URL"):
         build_agent_from_env(values, http)
+
+
+def test_app_live_disabled(tmp_path: Path, http: httpx.Client) -> None:
+    agent, _ = build_agent_from_env(env(tmp_path), http)
+    assert build_live_relay_from_env(env(tmp_path, LIVE_ENABLED="0"), agent, http) is None
+
+
+def test_app_live_defaults_and_invalid_numbers(tmp_path: Path, http: httpx.Client) -> None:
+    agent, _ = build_agent_from_env(env(tmp_path), http)
+    relay = build_live_relay_from_env(env(tmp_path), agent, http)
+    assert relay is not None
+    assert relay._fast.total_seconds() == 2  # pyright: ignore[reportPrivateUsage]
+    assert relay._idle.total_seconds() == 30  # pyright: ignore[reportPrivateUsage]
+    for name in ("LIVE_INTERVAL_S", "LIVE_IDLE_INTERVAL_S"):
+        for bad in ("soon", "0", "-1", "nan"):
+            with pytest.raises(ValueError, match=name):
+                build_live_relay_from_env(env(tmp_path, **{name: bad}), agent, http)

@@ -30,9 +30,10 @@ from sitewatch.site_agent.agent import TOPICS, SiteAgent
 from sitewatch.site_agent.central_client import CentralClient, Forwarder
 from sitewatch.site_agent.config import ConfigError, load_sites
 from sitewatch.site_agent.frigate_api import FrigateMedia
+from sitewatch.site_agent.live_relay import LiveRelay
 from sitewatch.site_agent.outbox import Outbox
 
-__all__ = ["SiteAgent", "build_agent_from_env", "main"]
+__all__ = ["SiteAgent", "build_agent_from_env", "build_live_relay_from_env", "main"]
 
 log = logging.getLogger(__name__)
 
@@ -119,6 +120,38 @@ def build_agent_from_env(env: Mapping[str, str], http: httpx.Client) -> tuple[Si
     return agent, Forwarder(outbox, clients, SystemClock())
 
 
+def _positive_float(env: Mapping[str, str], name: str, default: str) -> float:
+    raw = (env.get(name) or default).strip()
+    try:
+        value = float(raw)
+    except ValueError:
+        raise ValueError(f"{name} must be a positive number of seconds, got {raw!r}") from None
+    if not 0 < value < float("inf"):
+        raise ValueError(f"{name} must be a positive number of seconds, got {raw!r}")
+    return value
+
+
+def build_live_relay_from_env(
+    env: Mapping[str, str], agent: SiteAgent, live_http: httpx.Client
+) -> LiveRelay | None:
+    """Build the live picture relay, or None when LIVE_ENABLED=0. Uses its own http client."""
+    if (env.get("LIVE_ENABLED") or "1").strip() == "0":
+        log.info("live pictures disabled (LIVE_ENABLED=0)")
+        return None
+    interval = _positive_float(env, "LIVE_INTERVAL_S", "2")
+    idle = _positive_float(env, "LIVE_IDLE_INTERVAL_S", "30")
+    return LiveRelay(
+        lambda: agent.sites,
+        _parse_api_keys(env.get("SITE_API_KEYS") or "{}"),
+        _required(env, "CENTRAL_URL"),
+        FrigateMedia(_required(env, "FRIGATE_URL"), live_http).latest_frame,
+        live_http,
+        SystemClock(),
+        interval,
+        idle,
+    )
+
+
 def _make_mqtt_client(env: Mapping[str, str], agent: SiteAgent) -> mqtt.Client:
     client = mqtt.Client(callback_api_version=CallbackAPIVersion.VERSION2)
     user = env.get("MQTT_USER")
@@ -178,12 +211,15 @@ def main() -> None:
     env = os.environ
     setup_logging(env.get("LOG_LEVEL", "INFO"))
     http = httpx.Client()
+    live_http = httpx.Client(timeout=httpx.Timeout(5.0, connect=2.0))
     try:
         agent, forwarder = build_agent_from_env(env, http)
+        relay = build_live_relay_from_env(env, agent, live_http)
         port = int(env.get("MQTT_PORT") or "1883")
     except (ValueError, ConfigError) as exc:
         log.error("cannot start site agent: %s", exc)
         http.close()
+        live_http.close()
         sys.exit(2)
 
     stop = threading.Event()
@@ -205,6 +241,8 @@ def main() -> None:
     threading.Thread(
         target=agent.run_media_worker, args=(stop,), name="media-worker", daemon=True
     ).start()
+    if relay is not None:
+        threading.Thread(target=relay.run, args=(stop,), name="live-relay", daemon=True).start()
     dirs = [Path(env.get("SITES_DIR") or "config/sites")]
     dirs.append(Path(env.get("TEMPLATES_DIR") or "config/rules/templates"))
     _watch_config(agent, dirs, stop)
@@ -215,4 +253,5 @@ def main() -> None:
         client.loop_stop()
         client.disconnect()
         http.close()
+        live_http.close()
         log.info("site agent stopped")

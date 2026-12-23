@@ -58,3 +58,17 @@ class FrigateMedia:
         if data is None or data[4:8] != b"ftyp":
             return None
         return data
+
+    def latest_frame(self, camera: str) -> bytes | None:
+        """Latest JPEG (360 px high). Quiet: the caller throttles warnings."""
+        if not _CAMERA_RE.match(camera):
+            return None
+        url = f"{self._base}/api/{quote(camera, safe='')}/latest.jpg?h=360"
+        try:
+            resp = self._http.get(url, timeout=5.0)
+        except httpx.HTTPError as exc:
+            log.debug("latest frame fetch failed for %s: %s", redact_url(url), type(exc).__name__)
+            return None
+        if resp.status_code != 200 or resp.content[:3] != b"\xff\xd8\xff":
+            return None
+        return resp.content

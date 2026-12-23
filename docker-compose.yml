@@ -235,6 +235,9 @@ services:
       TEMPLATES_DIR: /app/config/rules/templates
       OUTBOX_DB: /data/outbox/outbox.db
       DEMO_SITE_TIME: ${DEMO_SITE_TIME:-}
+      LIVE_ENABLED: ${LIVE_ENABLED:-1}
+      LIVE_INTERVAL_S: ${LIVE_INTERVAL_S:-2}
+      LIVE_IDLE_INTERVAL_S: ${LIVE_IDLE_INTERVAL_S:-30}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       # Docker Desktop bind mounts do not deliver inotify events; poll for hot reload.
       WATCHFILES_FORCE_POLLING: "true"
