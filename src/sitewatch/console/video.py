@@ -5,13 +5,15 @@ import logging
 import re
 import threading
 import time
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, MutableMapping
 from functools import partial
 from typing import Annotated, Any
 
+import anyio
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
+from starlette.requests import ClientDisconnect
 from starlette.types import Receive, Scope, Send
 
 from sitewatch.console.db import Repository
@@ -104,6 +106,9 @@ class VideoStream:
         finally:
             self._slots.release()
 
+    def still_valid(self) -> bool:
+        return self._still_valid()
+
     async def chunks(self) -> AsyncGenerator[bytes]:
         """Upstream body chunk by chunk. Ends when the upstream ends or fails, the operator's
         session stops verifying (checked every 5 s), or the duration cap is reached."""
@@ -125,19 +130,63 @@ class VideoStream:
 
 
 class VideoResponse(StreamingResponse):
-    """Frees the stream even when Starlette never starts (or abandons) the body iterator."""
+    """Frees the stream on every path, and enforces the limits whatever the client does:
+    a hard deadline, a session watchdog and a per-write timeout (a client that stops reading
+    blocks `send()`, so no chunk-driven check could ever run)."""
 
-    def __init__(self, stream: VideoStream) -> None:
+    def __init__(
+        self,
+        stream: VideoStream,
+        max_duration_s: float = VIDEO_MAX_DURATION_S,
+        check_s: float = VIDEO_SESSION_CHECK_S,
+        write_timeout_s: float = VIDEO_READ_TIMEOUT_S,
+    ) -> None:
         super().__init__(
             stream.chunks(), media_type="video/mp4", headers={"Cache-Control": "no-store"}
         )
         self._stream = stream
+        self._max = max_duration_s
+        self._check = check_s
+        self._write_timeout = write_timeout_s
+
+    async def _watchdog(self, scope: anyio.CancelScope) -> None:
+        while True:
+            await anyio.sleep(self._check)
+            if not self._stream.still_valid():
+                scope.cancel()
+                return
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        stalled = False
+
+        async def timed_send(message: MutableMapping[str, Any]) -> None:
+            nonlocal stalled
+            try:
+                with anyio.fail_after(self._write_timeout):
+                    await send(message)
+            except TimeoutError:
+                stalled = True
+                _log.warning("video client stopped reading; dropping the stream")
+                raise
+
+        watchdog: asyncio.Task[None] | None = None
         try:
-            await super().__call__(scope, receive, send)
+            with anyio.CancelScope(deadline=anyio.current_time() + self._max) as cs:
+                watchdog = asyncio.create_task(self._watchdog(cs))
+                await super().__call__(scope, receive, timed_send)
+        except BaseException as exc:
+            if not (stalled and _only_timeouts(exc)):
+                raise
         finally:
+            if watchdog is not None:
+                watchdog.cancel()
             await self._stream.close()
+
+
+def _only_timeouts(exc: BaseException) -> bool:
+    if isinstance(exc, BaseExceptionGroup):  # pyright: ignore[reportUnknownArgumentType]
+        return all(_only_timeouts(e) for e in exc.exceptions)  # pyright: ignore[reportUnknownVariableType, reportUnknownMemberType, reportUnknownArgumentType]
+    return isinstance(exc, TimeoutError | ClientDisconnect)
 
 
 router = APIRouter(prefix="/api/v1/video", dependencies=[Depends(require_operator)])

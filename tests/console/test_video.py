@@ -4,7 +4,9 @@ from typing import Any
 import httpx
 import pytest
 from fastapi import FastAPI
+from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
+from starlette.requests import ClientDisconnect
 
 from sitewatch.console.app import create_app
 from sitewatch.console.settings import ConsoleSettings
@@ -221,25 +223,89 @@ def test_cancelled_stream_closes_upstream_and_releases_slot() -> None:
     asyncio.run(run())
 
 
+_SCOPE: Any = {"type": "http", "asgi": {"spec_version": "2.4"}, "method": "GET", "headers": []}
+
+
 def test_disconnect_before_body_starts_releases_slot() -> None:
-    async def run() -> None:
+    """spec 2.4: a failing send on response.start raises ClientDisconnect before the body
+    iterator ever starts. A plain StreamingResponse leaks the slot here (in_use 1, not closed)."""
+
+    async def run(plain: bool) -> tuple[int, bool]:
         slots = VideoSlots(2)
         assert slots.acquire()
         client, resp = await _endless_resp()
-        response = VideoResponse(VideoStream(resp, slots, lambda: True))
+        st = VideoStream(resp, slots, lambda: True)
+        response = StreamingResponse(st.chunks()) if plain else VideoResponse(st)
 
         async def receive() -> dict[str, Any]:
             return {"type": "http.disconnect"}
 
         async def send(_m: Any) -> None:
-            return None
+            raise OSError("gone")
 
-        scope = {"type": "http", "asgi": {"spec_version": "2.3"}, "method": "GET", "headers": []}
-        await response(scope, receive, send)
-        assert slots.in_use == 0 and resp.is_closed
+        with pytest.raises(ClientDisconnect):
+            await response(_SCOPE, receive, send)
+        out = (slots.in_use, resp.is_closed)
         await client.aclose()
+        return out
 
-    asyncio.run(run())
+    assert asyncio.run(run(False)) == (0, True)
+    assert asyncio.run(run(True)) == (1, False)  # documents the leak the subclass fixes
+
+
+async def _blocked_send(m: Any) -> None:
+    if m["type"] == "http.response.start":
+        return
+    await asyncio.sleep(3600)  # a client that stopped reading
+
+
+async def _never_disconnects() -> dict[str, Any]:
+    await asyncio.sleep(3600)
+    return {}
+
+
+def _blocked_case(valid: Any, **kw: float) -> tuple[float, int, bool]:
+    async def run() -> tuple[float, int, bool]:
+        slots = VideoSlots(2)
+        assert slots.acquire()
+        client, resp = await _endless_resp()
+        response = VideoResponse(VideoStream(resp, slots, valid), **kw)
+        t0 = asyncio.get_running_loop().time()
+        await asyncio.wait_for(response(_SCOPE, _never_disconnects, _blocked_send), 5)
+        took = asyncio.get_running_loop().time() - t0
+        out = (took, slots.in_use, resp.is_closed)
+        await client.aclose()
+        return out
+
+    return asyncio.run(run())
+
+
+def test_write_timeout_drops_stalled_client() -> None:
+    took, in_use, closed = _blocked_case(
+        lambda: True, write_timeout_s=0.3, max_duration_s=60, check_s=60
+    )
+    assert took < 2 and in_use == 0 and closed
+
+
+def test_revoked_session_ends_stream_blocked_in_send() -> None:
+    valid = [True]
+    state = {"n": 0}
+
+    def still_valid() -> bool:
+        state["n"] += 1
+        return state["n"] < 3  # revoked after the second check
+
+    took, in_use, closed = _blocked_case(
+        still_valid, write_timeout_s=60, max_duration_s=60, check_s=0.1
+    )
+    assert valid[0] and took < 2 and in_use == 0 and closed
+
+
+def test_duration_cap_ends_stream_blocked_in_send() -> None:
+    took, in_use, closed = _blocked_case(
+        lambda: True, write_timeout_s=60, max_duration_s=0.3, check_s=60
+    )
+    assert took < 2 and in_use == 0 and closed
 
 
 def test_close_is_idempotent_and_double_release_is_an_error() -> None:
