@@ -1642,3 +1642,95 @@ legend {
   border-color: var(--review-line);
   background: var(--review-bg);
 }
+
+/* next phase mockup: tabs and tables */
+.mock-role {
+  min-width: 12rem;
+}
+.mock-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  border-bottom: 1px solid var(--line);
+}
+.mock-tabs [role="tab"] {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.1rem;
+  padding: 0.6rem 1.1rem;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.mock-tabs [role="tab"]:hover {
+  color: var(--text);
+}
+.mock-tabs [role="tab"][aria-selected="true"] {
+  border-color: var(--line);
+  background: var(--panel);
+  color: var(--text);
+}
+.mock-tabs [role="tab"][aria-disabled="true"] {
+  color: var(--dim);
+  cursor: not-allowed;
+  opacity: 0.7;
+}
+.tab-reason {
+  font-size: 0.78rem;
+  font-weight: 400;
+  color: var(--dim);
+}
+.mock-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 1.2rem;
+  min-width: 0;
+}
+.mock-panel[hidden] {
+  display: none;
+}
+.mock-card-narrow {
+  max-width: 34rem;
+}
+.mock-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+.mock-actions {
+  display: flex;
+  gap: 0.6rem;
+}
+.mock-status {
+  margin: 0.4rem 0 0;
+  color: var(--ok);
+}
+.mock-note {
+  margin: 0;
+  padding: 0.8rem 1rem;
+  border: 1px solid var(--review-line);
+  border-radius: var(--radius-sm);
+  background: var(--review-bg);
+  color: var(--text-2);
+}
+.table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.mock-sites {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+}
+.mock-sites legend {
+  width: 100%;
+}
+.card h2 {
+  overflow-wrap: anywhere;
+}

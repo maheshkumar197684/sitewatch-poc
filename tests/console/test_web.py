@@ -121,7 +121,10 @@ def test_results_empty_state(authed: TestClient) -> None:
 def test_next_phase_is_labelled_mockup(authed: TestClient) -> None:
     text = authed.get("/next-phase").text
     assert "Next phase — not live" in text
-    assert 'type="range"' in text
+    assert 'role="tablist"' in text
+    assert "Viewing as" in text
+    for label in ("Login", "Users", "Sites", "Zones", "Rules", "Alert routing"):
+        assert f">{label}<" in text
 
 
 def test_audit_filters(authed: TestClient, seeded: None) -> None:

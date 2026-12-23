@@ -38,6 +38,9 @@ NOW = datetime(2026, 12, 22, 5, 40, tzinfo=UTC)
 _FAST = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
 
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
 def site_key(site: str) -> str:
     return f"{site}.e2e-secret-{site}"
 
@@ -62,6 +65,8 @@ def write_settings(root: Path) -> ConsoleSettings:
         operator_user=OPERATOR_USER,
         operator_password_hash=_FAST.hash(OPERATOR_PASSWORD),
         enricher_key_hash=_FAST.hash(ENRICHER_KEY),
+        setup_sites_dir=REPO_ROOT / "config" / "sites",
+        setup_templates_dir=REPO_ROOT / "config" / "rules" / "templates",
     )
 
 

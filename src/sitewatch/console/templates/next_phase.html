@@ -1,111 +1,44 @@
 {% extends "base.html" %}
-{% block title %}Next phase: site setup{% endblock %}
+{% block title %}Next phase: admin and setup{% endblock %}
 {% block body_class %}page-scroll{% endblock %}
 {% block head %}<script src="/static/js/next_phase.js" defer></script>{% endblock %}
 {% block main %}
 <main class="page">
   <div class="mockup-banner" role="note">
     <span class="badge badge-mockup">Next phase — not live</span>
-    <p>A clickable mockup of the site-setup screen. Nothing here is saved. In this proof of concept, sites and rules are YAML files that the site agent reloads within seconds of a save, and each change appears in the audit trail as “rules updated”.</p>
+    <p>A clickable mockup of the admin and setup screens. Nothing here is saved, and a reload resets it. Sites, cameras and rules shown are read from this proof of concept's real configuration files.</p>
   </div>
 
   <div class="page-head">
     <div>
-      <h1>Set up a site</h1>
-      <p class="muted">Pick a site type, set when it is monitored, and tune how sensitive it is.</p>
+      <h1>Admin and setup</h1>
+      <p class="muted">Users, sites, zones, rules and alert routing, as they could look in the next phase.</p>
+    </div>
+    <div class="field mock-role">
+      <label for="mock-role">Viewing as</label>
+      <select id="mock-role">
+        <option>Admin</option>
+        <option>Supervisor</option>
+        <option>Guard</option>
+      </select>
     </div>
   </div>
 
-  <form class="setup" id="setup-form" aria-describedby="mockup-note">
-    <div class="setup-main">
-      <section class="card">
-        <h2><span class="step">1</span> Site</h2>
-        <div class="grid-2">
-          <div class="field">
-            <label for="np-name">Site name</label>
-            <input id="np-name" value="Warehouse E">
-          </div>
-          <div class="field">
-            <label for="np-tz">Time zone</label>
-            <select id="np-tz">
-              <option>America/Chicago</option>
-              <option>America/Denver</option>
-              <option>America/Los_Angeles</option>
-              <option>America/New_York</option>
-            </select>
-          </div>
-        </div>
-      </section>
+  <div class="mock-tabs" id="mock-tabs" role="tablist" aria-label="Admin and setup screens">
+    <button type="button" role="tab" id="tab-login" aria-controls="panel-login" data-tab="Login"><span class="tab-label">Login</span></button>
+    <button type="button" role="tab" id="tab-users" aria-controls="panel-users" data-tab="Users"><span class="tab-label">Users</span></button>
+    <button type="button" role="tab" id="tab-sites" aria-controls="panel-sites" data-tab="Sites"><span class="tab-label">Sites</span></button>
+    <button type="button" role="tab" id="tab-zones" aria-controls="panel-zones" data-tab="Zones"><span class="tab-label">Zones</span></button>
+    <button type="button" role="tab" id="tab-rules" aria-controls="panel-rules" data-tab="Rules"><span class="tab-label">Rules</span></button>
+    <button type="button" role="tab" id="tab-alert-routing" aria-controls="panel-alert-routing" data-tab="Alert routing"><span class="tab-label">Alert routing</span></button>
+  </div>
+  <p class="muted" id="mock-access-note" aria-live="polite" hidden></p>
 
-      <section class="card">
-        <h2><span class="step">2</span> Site type</h2>
-        <fieldset class="type-picker">
-          <legend class="sr-only">Site type</legend>
-          <label class="type-card"><input type="radio" name="site_type" value="warehouse" checked><span class="type-name">Warehouse</span><span class="type-desc">Docks, doors, yards</span></label>
-          <label class="type-card"><input type="radio" name="site_type" value="construction"><span class="type-name">Construction</span><span class="type-desc">Perimeter, equipment yard</span></label>
-          <label class="type-card"><input type="radio" name="site_type" value="retail"><span class="type-name">Retail</span><span class="type-desc">Shop floor, entrance</span></label>
-          <label class="type-card"><input type="radio" name="site_type" value="care"><span class="type-name">Care facility</span><span class="type-desc">Exit doors at night</span></label>
-        </fieldset>
-      </section>
-
-      <section class="card">
-        <h2><span class="step">3</span> Monitoring schedule</h2>
-        <div class="grid-2">
-          <div class="field">
-            <label for="np-from">Monitor from</label>
-            <input id="np-from" type="time" value="18:00">
-          </div>
-          <div class="field">
-            <label for="np-to">Until</label>
-            <input id="np-to" type="time" value="06:00">
-          </div>
-        </div>
-        <fieldset class="days">
-          <legend>Days</legend>
-          {% for d in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] %}
-          <label class="day"><input type="checkbox" checked><span>{{ d }}</span></label>
-          {% endfor %}
-        </fieldset>
-      </section>
-
-      <section class="card">
-        <h2><span class="step">4</span> Sensitivity</h2>
-        <div class="slider-row">
-          <span class="muted">Fewer alerts</span>
-          <input id="np-sensitivity" type="range" min="1" max="5" step="1" value="3" aria-describedby="np-sensitivity-out">
-          <span class="muted">Catch more</span>
-        </div>
-        <p class="slider-out" id="np-sensitivity-out" aria-live="polite">Balanced: person score ≥ 0.75, present ≥ 5 s</p>
-      </section>
-    </div>
-
-    <aside class="setup-side">
-      <section class="card">
-        <h2>Rules from the template</h2>
-        <ul class="rules" data-type="warehouse">
-          <li><span class="vchip vchip-alert vchip-sm">ALERT</span> After-hours person anywhere</li>
-          <li><span class="vchip vchip-alert vchip-sm">ALERT</span> Vehicle at the loading dock after hours</li>
-          <li><span class="vchip vchip-review vchip-sm">REVIEW</span> Person loitering at a door for more than 60 s</li>
-        </ul>
-        <ul class="rules" data-type="construction" hidden>
-          <li><span class="vchip vchip-alert vchip-sm">ALERT</span> After-hours person in the perimeter or equipment yard</li>
-          <li><span class="vchip vchip-alert vchip-sm">ALERT</span> Vehicle in the equipment yard after hours</li>
-        </ul>
-        <ul class="rules" data-type="retail" hidden>
-          <li><span class="vchip vchip-alert vchip-sm">ALERT</span> After-hours person inside</li>
-          <li><span class="vchip vchip-review vchip-sm">REVIEW</span> Person loitering at the entrance more than 2 min after close</li>
-        </ul>
-        <ul class="rules" data-type="care" hidden>
-          <li><span class="vchip vchip-alert vchip-sm">ALERT</span> Person passing through an exit door at night</li>
-          <li class="muted">Falls: on the roadmap</li>
-        </ul>
-        <p class="muted small">Always on: a person during monitored hours is never dismissed — at least REVIEW.</p>
-      </section>
-      <div class="setup-actions">
-        <button type="button" class="btn btn-primary" disabled>Save site</button>
-        <p class="muted small" id="mockup-note">Mockup — not connected. Saving is disabled.</p>
-      </div>
-    </aside>
-  </form>
+  <div role="tabpanel" id="panel-login" aria-labelledby="tab-login" class="mock-panel" hidden></div>
+  <div role="tabpanel" id="panel-users" aria-labelledby="tab-users" class="mock-panel" hidden></div>
+  <div role="tabpanel" id="panel-sites" aria-labelledby="tab-sites" class="mock-panel" hidden></div>
+  <div role="tabpanel" id="panel-zones" aria-labelledby="tab-zones" class="mock-panel" hidden></div>
+  <div role="tabpanel" id="panel-rules" aria-labelledby="tab-rules" class="mock-panel" hidden></div>
+  <div role="tabpanel" id="panel-alert-routing" aria-labelledby="tab-alert-routing" class="mock-panel" hidden></div>
 </main>
 {% endblock %}

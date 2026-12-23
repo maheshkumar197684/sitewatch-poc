@@ -4,7 +4,7 @@ import re
 from datetime import timedelta
 
 import pytest
-from playwright.sync_api import Page, Request, Route, expect
+from playwright.sync_api import Locator, Page, Request, Route, expect
 
 from tests.e2e.support import OPERATOR_PASSWORD, OPERATOR_USER, Ingest, LiveServer, Seeded
 
@@ -416,3 +416,134 @@ def test_site_clock_skew_badge_on_and_off(page: Page, console_url: str, ingest: 
     expect(retail).to_contain_text("Online")
     ingest.heartbeat("retail-c", {"entrance": "online"}, skew_s=10)
     expect(retail.get_by_test_id("site-clock-skew")).to_have_count(0)
+
+
+# --- next-phase mockup: shell, login, users, sites -----------------------------------------
+
+TABS = ["Login", "Users", "Sites", "Zones", "Rules", "Alert routing"]
+
+
+def open_mockup(page: Page, console_url: str) -> None:
+    login(page, console_url)
+    page.goto(f"{console_url}/next-phase")
+    expect(page.get_by_text("Next phase — not live").first).to_be_visible()
+
+
+def tab(page: Page, name: str) -> Locator:
+    return page.locator("#mock-tabs").get_by_role("tab", name=re.compile(f"^{name}"))
+
+
+def test_mockup_tabs_and_roles(page: Page, console_url: str) -> None:
+    open_mockup(page, console_url)
+    for name in TABS:
+        tab(page, name).click()
+        expect(tab(page, name)).to_have_attribute("aria-selected", "true")
+    tab(page, "Users").click()
+    page.get_by_label("Viewing as").select_option("Supervisor")
+    expect(tab(page, "Sites")).to_have_attribute("aria-selected", "true")
+    users = tab(page, "Users")
+    expect(users).to_have_attribute("aria-disabled", "true")
+    expect(users).to_contain_text("Admins only")
+    expect(tab(page, "Zones")).to_contain_text("Admins only")
+    users.click(force=True)
+    users.focus()
+    page.keyboard.press("Enter")
+    expect(tab(page, "Sites")).to_have_attribute("aria-selected", "true")
+    expect(tab(page, "Rules")).not_to_have_attribute("aria-disabled", "true")
+    expect(tab(page, "Alert routing")).not_to_have_attribute("aria-disabled", "true")
+    page.get_by_label("Viewing as").select_option("Guard")
+    expect(tab(page, "Login")).to_have_attribute("aria-selected", "true")
+    for name in TABS[1:]:
+        expect(tab(page, name)).to_have_attribute("aria-disabled", "true")
+    expect(page.locator("#mock-access-note")).to_have_text("Guards use the live console only")
+    tab(page, "Sites").click(force=True)
+    expect(tab(page, "Login")).to_have_attribute("aria-selected", "true")
+    # The page never scrolls sideways at 1920 px.
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+def test_mockup_login_screen(page: Page, console_url: str) -> None:
+    open_mockup(page, console_url)
+    posts: list[str] = []
+    page.on("request", lambda r: posts.append(r.url) if r.method != "GET" else None)
+    panel = page.locator("#panel-login")
+    expect(panel.get_by_label("User")).to_be_visible()
+    expect(panel.get_by_label("Password")).to_be_visible()
+    expect(panel.get_by_label("2-step code (optional)")).to_be_visible()
+    expect(panel.get_by_role("button", name="Forgot password")).to_be_visible()
+    expect(panel.get_by_text("Mockup: any input works")).to_be_visible()
+    panel.get_by_label("User").fill("anyone")
+    panel.get_by_role("button", name="Sign in").click()
+    expect(panel.get_by_text("Signed in as Admin (mockup)")).to_be_visible()
+    assert posts == []
+
+
+def test_mockup_users_add(page: Page, console_url: str) -> None:
+    open_mockup(page, console_url)
+    tab(page, "Users").click()
+    panel = page.locator("#panel-users")
+    for name in ("Alex Admin", "Sam Supervisor", "Gita Guard"):
+        expect(panel.get_by_text(name, exact=True)).to_be_visible()
+    rows = panel.locator("tbody tr")
+    expect(rows).to_have_count(3)
+    panel.get_by_label("Name").fill("Dana Dispatcher")
+    panel.get_by_label("Email").fill("dana@example.com")
+    panel.get_by_label("Role").select_option("Supervisor")
+    panel.get_by_label("Warehouse A").check()
+    panel.get_by_label("Temporary password").fill("temp-pass-1")
+    panel.get_by_role("button", name="Add user").click()
+    expect(rows).to_have_count(4)
+    expect(rows.last).to_contain_text("Dana Dispatcher")
+    expect(rows.last).to_contain_text("dana@example.com")
+    rows.first.get_by_role("button", name="Reset password").click()
+    expect(rows.first).to_contain_text("Temporary password sent (mockup)")
+    page.reload()
+    tab(page, "Users").click()
+    expect(page.locator("#panel-users tbody tr")).to_have_count(3)
+
+
+def test_mockup_sites_real_data(page: Page, console_url: str) -> None:
+    open_mockup(page, console_url)
+    tab(page, "Sites").click()
+    panel = page.locator("#panel-sites")
+    expect(panel.locator("[data-testid=mock-site]")).to_have_count(4)
+    for name, tz, cam in (
+        ("Warehouse A", "America/Chicago", "wh_dock"),
+        ("Construction B", "America/Denver", "con_yard"),
+        ("Retail C", "America/New_York", "ret_entrance"),
+        ("Care D", "America/Los_Angeles", "care_exit"),
+    ):
+        card = panel.locator("[data-testid=mock-site]", has_text=name)
+        expect(card).to_contain_text(tz)
+        expect(card).to_contain_text("18:00–06:00")
+        expect(card).to_contain_text(cam)
+
+
+def test_mockup_keyboard_tabs(page: Page, console_url: str) -> None:
+    open_mockup(page, console_url)
+    page.get_by_label("Viewing as").select_option("Supervisor")
+    tab(page, "Sites").focus()
+    page.keyboard.press("ArrowLeft")
+    # Users is greyed for a supervisor, so the arrow skips it and lands on Login.
+    expect(tab(page, "Login")).to_have_attribute("aria-selected", "true")
+    expect(tab(page, "Login")).to_be_focused()
+    page.keyboard.press("ArrowRight")
+    expect(tab(page, "Sites")).to_have_attribute("aria-selected", "true")
+    page.keyboard.press("ArrowRight")
+    expect(tab(page, "Rules")).to_have_attribute("aria-selected", "true")
+    page.keyboard.press("ArrowLeft")
+    expect(tab(page, "Sites")).to_have_attribute("aria-selected", "true")
+
+
+def test_mockup_seed_error_shows_note_not_breakage(page: Page, console_url: str) -> None:
+    def fail(route: Route) -> None:
+        route.fulfill(json={"sites": [], "error": "Site configuration not available"}, status=200)
+
+    page.route("**/api/v1/mockup/setup", fail)
+    open_mockup(page, console_url)
+    for name in ("Sites", "Users"):
+        tab(page, name).click()
+        expect(
+            page.get_by_role("note").filter(has_text="Site configuration not available")
+        ).to_be_visible()
+    expect(page.locator("#panel-users tbody tr")).to_have_count(3)
