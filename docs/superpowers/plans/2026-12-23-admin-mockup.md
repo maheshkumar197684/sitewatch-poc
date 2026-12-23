@@ -121,3 +121,39 @@
 - [ ] **Step 2:** `SITEWATCH_STACK=1 uv run --env-file .env pytest -m stack tests/stack -v` — Expected: same pass/skip as before (8 passed, 1 skipped with the notify profile).
 - [ ] **Step 3:** In the browser (or Playwright against `http://127.0.0.1:8080`): `/next-phase` shows the four real sites; `GET /api/v1/mockup/setup` returns them; no error note.
 - [ ] **Step 4:** Leave the stack as found (up if it was up).
+
+---
+
+## Addendum: Admin create/edit/delete (spec addendum 2026-12-23)
+
+Tasks 5 and 6 run before Task 4 (Task 4 waits for the soak). All Global Constraints still apply. Added constraints:
+- Delete confirmation is in-page with buttons exactly `Yes` and `Cancel` after the text `Delete?`; no `window.confirm`/`alert`/`prompt`.
+- Every create/edit/delete control is hidden (not just disabled) unless role is `Admin`; Supervisor keeps hours + sensitivity edits only.
+- Cross-tab effects live in `state` only: deleting a user removes them from routes; deleting a site removes its cameras' zones, its rules and its routes from the view; renaming a zone updates rules that reference it.
+- One JS file per tab under `static/js/mockup/` (`users.js`, `sites.js`, `zones.js`, `rules.js`, `routing.js`), plus `next_phase.js` as the shell (state, registerTab, ROLE_ACCESS, canUse, shared helpers `confirmDelete(container, label, onYes)` and an edit-row helper); all loaded with `defer` from `next_phase.html` in that order after the shell.
+
+### Task 5: Split per tab; shared CRUD helpers; Users and Sites CRUD
+
+**Files:** Modify `static/js/next_phase.js`, `templates/next_phase.html`, `static/css/app.css`; Create `static/js/mockup/{login,users,sites,zones,rules,routing}.js` (move existing tab code unchanged first, commit, then add CRUD); Test `tests/e2e/test_console_ui.py`, `tests/console/test_web.py` (scripts referenced, served 200).
+
+**Interfaces — Produces:** `window.SiteWatchMockup.confirmDelete(container: Element, label: string, onYes: () => void)`; `state.sites` (editable copy of `seed.sites`, created on seed arrival) used by every tab instead of `seed.sites`; `state.routes` (Task 6 fills it).
+
+- [ ] Step 1: move tabs into per-tab files with no behaviour change; full e2e mockup tests pass; commit `refactor(console): one file per mockup tab`.
+- [ ] Step 2: failing e2e tests:
+  - `test_mockup_users_edit_delete` — edit Sam Supervisor's email → row shows the new email; Delete on Gita Guard → `Delete?` with `Yes`/`Cancel`; Cancel keeps the row; Yes removes it; reload restores 3 users.
+  - `test_mockup_sites_crud` — add site `Depot E` (type warehouse, timezone `Europe/London`, hours 19:00–07:00, camera `depot_gate`) → card shows it; edit its name to `Depot East` → card updates; delete `Retail C` → warning mentions zones, rules and routes; after Yes the Rules tab no longer lists Retail C rules.
+  - `test_mockup_crud_hidden_for_supervisor` — as Supervisor on Sites and Rules no `Add`, `Edit` or `Delete` buttons are visible; hours inputs still editable.
+  - `test_mockup_delete_keyboard` — Tab to a Delete button, Enter, focus lands on `Cancel`; Escape cancels.
+- [ ] Step 3: implement; `uv run pytest -q` + ruff/format/pyright clean; commit `feat(console): mockup users and sites create, edit, delete`.
+
+### Task 6: Zones, Rules and Alert routing CRUD
+
+**Files:** Modify `static/js/mockup/{zones,rules,routing}.js`, `static/css/app.css`, `docs/demo-runbook.md` (talking points: Admin can add, change and remove everything; Supervisor only hours/sensitivity); Test `tests/e2e/test_console_ui.py`.
+
+**Interfaces — Consumes:** `confirmDelete`, `state.sites`, `state.users` (Task 5). **Produces:** `state.routes = [{id, sites: string[] | "all", verdict: "ALERT"|"REVIEW", channels: string[], people: string[], escalate_min: number}]`, seeded with ALERT→Console+Phone push+Sound, escalate 5, and REVIEW→Console.
+
+- [ ] Step 1: failing e2e tests:
+  - `test_mockup_zones_rename_delete` — draw and save zone `fence`; rename to `fence_north` → list shows it and any rule using it shows the new name; delete a seeded zone used by a rule → warning names that rule id.
+  - `test_mockup_rules_edit_delete` — edit `CON-01` min duration to 10 → row shows `10 s` and `edited (mockup)`; delete it with Yes → row gone; reload → back.
+  - `test_mockup_routing_crud` — two default routes listed; add route (REVIEW, site Care D, person Sam Supervisor, Phone push) → listed; edit its escalation to 10; delete it; deleting user Sam Supervisor in Users removes him from every route.
+- [ ] Step 2: implement; `uv run pytest -q` + lint clean; update the runbook; commit `feat(console): mockup zones, rules and routing create, edit, delete`.

@@ -96,3 +96,19 @@ Screens (tabs under `/next-phase`, banner on every one, nothing saved):
 Template structure, CSS, how the role switcher greys tabs, the drawing interaction,
 JSON shape of the seed data, test layout (unit test for the seed endpoint/template, e2e
 Playwright test clicking through every tab and role).
+
+## Addendum 2026-12-23 — full create/edit/delete for Admin (user-approved)
+
+The user, after clicking through the preview: "admin should be able to perform CURD on users, sites, zones, rules, alert routing". Design approved as presented ("yes, go ahead with the CRUD design"). Still a mockup: in-page state only, nothing saved, reload resets.
+
+| Tab | Create | Edit | Delete |
+|---|---|---|---|
+| Users | Add user (exists) | name, email, role, sites; reset password | confirm; user also removed from alert routes |
+| Sites | name, type (warehouse/construction/retail/care), time zone, hours, cameras | all of those, add/remove cameras | confirm; warning that its zones, rules and routes go too, and they are removed from the view |
+| Zones | draw (exists) | rename, redraw | confirm; warning naming the rules that use the zone |
+| Rules | Add rule (exists) | every field of any rule, incl. the real ones (marked `edited (mockup)`) | confirm |
+| Alert routing | routes become a list: sites, verdict (ALERT/REVIEW), channels, people, escalation minutes; seeded with the two current defaults | any route | confirm |
+
+- Delete confirmation is in-page (`Delete? Yes / Cancel`), keyboard reachable, not a browser dialog.
+- Supervisor keeps only hours and sensitivity edits; every create/edit/delete control is hidden for Supervisor. Guard unchanged.
+- Controller call: split `next_phase.js` (835 lines) into a shell plus one file per tab before adding CRUD, so each file stays readable.
