@@ -1,5 +1,6 @@
 """Live camera pictures: newest frame per camera, in memory only, never stored or queued."""
 
+import logging
 import re
 import threading
 from datetime import datetime, timedelta
@@ -13,6 +14,7 @@ from sitewatch.console.db import Repository
 from sitewatch.console.media import is_jpeg, read_capped
 from sitewatch.console.session import require_operator
 
+_log = logging.getLogger(__name__)
 LIVE_PICTURE_MAX = 512 * 1024
 LIVE_MAX_CAMERAS = 64
 WATCH_WINDOW = timedelta(seconds=10)
@@ -73,16 +75,18 @@ class LiveStore:
         with self._lock:
             self._watched[site_id] = self._clock.now()
 
-    def audit_due(self, operator: str, site_id: str) -> bool:
-        """True (and remembered) when this operator has not been audited for this site lately."""
+    def audit_needed(self, operator: str, site_id: str) -> bool:
+        """True when this operator has no committed audit mark for this site in the window."""
         now = self._clock.now()
         with self._lock:
             for k in [k for k, at in self._audited.items() if now - at >= AUDIT_WINDOW]:
                 del self._audited[k]
-            if (operator, site_id) in self._audited:
-                return False
-            self._audited[(operator, site_id)] = now
-            return True
+            return (operator, site_id) not in self._audited
+
+    def audit_done(self, operator: str, site_id: str) -> None:
+        """Remember a committed audit entry. Call only after the write succeeded."""
+        with self._lock:
+            self._audited[(operator, site_id)] = self._clock.now()
 
     def watching(self, site_id: str) -> bool:
         now = self._clock.now()
@@ -169,10 +173,17 @@ def live_picture(
     repo: Repository = request.app.state.repo
     # Whoever looks at a picture is audited (not only page loads), at most once per operator and
     # site per 5 minutes so the 2 s refresh does not flood the table. Known sites only.
-    if any(s["site_id"] == site_id for s in repo.list_sites()) and store.audit_due(
+    if any(s["site_id"] == site_id for s in repo.list_sites()) and store.audit_needed(
         operator, site_id
     ):
-        repo.add_audit(operator, "live_view", detail={"site_id": site_id})
+        # Fail closed: the mark is set only after the entry is committed, and nothing is served
+        # if the write fails. Two concurrent first requests may each write one entry (accepted).
+        try:
+            repo.add_audit(operator, "live_view", detail={"site_id": site_id})
+        except Exception:
+            _log.warning("live view audit write failed; picture not served")
+            raise HTTPException(status_code=503, detail="audit unavailable") from None
+        store.audit_done(operator, site_id)
     store.mark_watched(site_id)
     got = store.get(site_id, camera)
     if got is None:

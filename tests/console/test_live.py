@@ -256,3 +256,27 @@ def test_direct_picture_fetch_is_audited_once_per_window(
 def test_picture_fetch_for_unknown_site_is_not_audited(authed: TestClient, repo: Any) -> None:
     assert authed.get("/api/v1/live/nowhere/cam1.jpg").status_code == 404
     assert _live_view_entries(repo) == []
+
+
+def test_picture_not_served_when_audit_write_fails(
+    client: TestClient,
+    hdr: Any,
+    authed: TestClient,
+    repo: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    put(client, hdr, "warehouse-a", "cam1")
+    real = repo.add_audit
+
+    def boom(*a: Any, **k: Any) -> None:
+        raise sqlite3.OperationalError("disk full: secret-detail")
+
+    monkeypatch.setattr(repo, "add_audit", boom)
+    for _ in range(2):  # a failed write leaves no mark, so it stays closed
+        r = authed.get("/api/v1/live/warehouse-a/cam1.jpg")
+        assert r.status_code == 503
+        assert JPEG not in r.content and b"secret-detail" not in r.content
+    monkeypatch.setattr(repo, "add_audit", real)
+    r = authed.get("/api/v1/live/warehouse-a/cam1.jpg")
+    assert r.status_code == 200 and r.content == JPEG
+    assert len(_live_view_entries(repo)) == 1
