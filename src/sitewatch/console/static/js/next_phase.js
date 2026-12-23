@@ -221,13 +221,19 @@
 
   const ALL_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 
+  // Schedules arrive as "18:00" wall-clock times (site local); shown US style, "6:00 PM – 6:00 AM".
+  function dayName(d) {
+    return d.charAt(0).toUpperCase() + d.slice(1);
+  }
+
   function hours(schedule) {
     if (!schedule || !schedule.length) return "Always monitored";
+    const clock = window.Wardline.time.clock;
     return schedule
       .map(function (w) {
-        const span = w.start + "–" + w.end;
+        const span = clock(w.start) + " – " + clock(w.end);
         const days = w.days || [];
-        return days.length && days.length < ALL_DAYS.length ? span + " (" + days.join(", ") + ")" : span;
+        return days.length && days.length < ALL_DAYS.length ? span + " (" + days.map(dayName).join(", ") + ")" : span;
       })
       .join("; ");
   }

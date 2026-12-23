@@ -60,6 +60,13 @@
       var t = parts(iso, tz, false);
       return t ? t.date : "–";
     },
+    // A wall-clock time of day with no date or zone ("18:00" from a schedule) as "6:00 PM".
+    clock: function (hhmm) {
+      var m = /^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/.exec(String(hhmm || ""));
+      if (!m) return "–";
+      var h = Number(m[1]);
+      return (h % 12 || 12) + ":" + m[2] + " " + (h < 12 ? "AM" : "PM");
+    },
   };
 
   // Replace a broken image (e.g. a snapshot that failed to decode) with a text placeholder.

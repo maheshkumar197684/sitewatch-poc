@@ -516,7 +516,7 @@ def test_mockup_sites_real_data(page: Page, console_url: str) -> None:
     ):
         card = panel.locator("[data-testid=mock-site]", has_text=name)
         expect(card).to_contain_text(tz)
-        expect(card).to_contain_text("18:00–06:00")
+        expect(card).to_contain_text("6:00 PM – 6:00 AM")
         expect(card).to_contain_text(cam)
 
 
@@ -711,7 +711,7 @@ def test_mockup_rules_real(page: Page, console_url: str) -> None:
     form.get_by_label("Who").select_option(label="Vehicle")
     form.get_by_label("Where").select_option("equipment_yard")
     form.get_by_label("How long (seconds)").fill("9")
-    form.get_by_label("When").fill("20:00–05:00")
+    form.get_by_label("When").fill("8:00 PM – 5:00 AM")
     form.get_by_label("Result").select_option("REVIEW")
     assert form.get_by_label("Sensitivity").get_attribute("type") == "range"
     form.get_by_role("button", name="Add rule (mockup)").click()
@@ -799,7 +799,7 @@ def test_mockup_sites_crud(page: Page, console_url: str) -> None:
     expect(cards).to_have_count(5)
     depot = cards.filter(has_text="Depot E")
     expect(depot).to_contain_text("Europe/London")
-    expect(depot).to_contain_text("19:00–07:00")
+    expect(depot).to_contain_text("7:00 PM – 7:00 AM")
     expect(depot).to_contain_text("depot_gate")
     depot.get_by_role("button", name="Edit").click()
     depot.get_by_label("Site name").fill("Depot East")
@@ -870,13 +870,13 @@ def test_mockup_site_edit_keeps_schedule_days(page: Page, console_url: str) -> N
     open_mockup(page, console_url)
     tab(page, "Sites").click()
     card = page.locator("[data-testid=mock-site]")
-    expect(card).to_contain_text("18:00–06:00 (mon, tue, wed, thu, fri)")
+    expect(card).to_contain_text("6:00 PM – 6:00 AM (Mon, Tue, Wed, Thu, Fri)")
     card.get_by_role("button", name="Edit").click()
     card.get_by_label("Site name").fill("Weekday E")
     card.get_by_label("Hours end").fill("07:00")
     card.get_by_role("button", name="Save").click()
     expect(card).to_contain_text("Weekday E")
-    expect(card).to_contain_text("18:00–07:00 (mon, tue, wed, thu, fri)")
+    expect(card).to_contain_text("6:00 PM – 7:00 AM (Mon, Tue, Wed, Thu, Fri)")
 
 
 def test_mockup_site_half_filled_hours_rejected(page: Page, console_url: str) -> None:

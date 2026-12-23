@@ -7,6 +7,10 @@
   const registerTab = M.registerTab;
   const SITE_TYPES = ["warehouse", "construction", "retail", "care"];
 
+  function typeLabel(t) {
+    return t ? t.charAt(0).toUpperCase() + t.slice(1) : "";
+  }
+
   function slug(name) {
     return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "site";
   }
@@ -126,8 +130,7 @@
 
     const node = el("fieldset", { class: "cam-editor" }, [
       el("legend", { text: "Cameras" }),
-      field(p + "-cam-search", "Search cameras", searchIn),
-      count,
+      el("div", { class: "mock-search" }, [field(p + "-cam-search", "Search cameras", searchIn), count]),
       box,
       el("div", { class: "cam-add" }, [field(p + "-cam-add", "Add camera", addIn), addBtn]),
       msg,
@@ -245,8 +248,8 @@
         el("thead", null, [el("tr", null, [el("th", { scope: "col", text: "Camera" }), el("th", { scope: "col", text: "Zones" })])]),
         camRows,
       ]);
-      const facts = el("dl", { class: "kv" }, [
-        el("div", null, [el("dt", { text: "Type" }), el("dd", { text: site.site_type })]),
+      const facts = el("dl", { class: "kv mock-facts" }, [
+        el("div", null, [el("dt", { text: "Type" }), el("dd", { text: typeLabel(site.site_type) })]),
         el("div", null, [el("dt", { text: "Time zone" }), el("dd", { text: site.timezone })]),
         el("div", null, [el("dt", { text: "Monitored" }), el("dd", { text: hours(site.schedule) })]),
         el("div", null, [el("dt", { text: "Rules" }), el("dd", { text: String(site.rules.length) })]),
@@ -257,8 +260,7 @@
       const head = el("div", { class: "mock-card-head" }, [el("h2", { text: site.name }), el("div", { class: "mock-actions" }, [find, edit, del])]);
       const body = el("div", null, [
         facts,
-        field("mock-cardsearch-" + site.site_id, "Search cameras", camSearch),
-        camCount,
+        el("div", { class: "mock-search" }, [field("mock-cardsearch-" + site.site_id, "Search cameras", camSearch), camCount]),
         el("div", { class: "table-scroll cam-scroll" }, [camTable]),
       ]);
       filterCams();
@@ -278,7 +280,7 @@
         seq += 1;
         const p = "mock-site-edit-" + seq;
         const nameIn = el("input", { id: p + "-name", type: "text", required: "", value: site.name });
-        const typeSel = selectOf(p + "-type", SITE_TYPES.map(function (t) { return { value: t, label: t }; }));
+        const typeSel = selectOf(p + "-type", SITE_TYPES.map(function (t) { return { value: t, label: typeLabel(t) }; }));
         typeSel.value = site.site_type;
         const tzIn = el("input", { id: p + "-tz", type: "text", required: "", value: site.timezone });
         const hf = hoursFields(p, (site.schedule || [])[0]);
@@ -363,7 +365,7 @@
     function addCard() {
       const p = "mock-site-add-f";
       const nameIn = el("input", { id: p + "-name", type: "text", required: "", autocomplete: "off" });
-      const typeSel = selectOf(p + "-type", SITE_TYPES.map(function (t) { return { value: t, label: t }; }));
+      const typeSel = selectOf(p + "-type", SITE_TYPES.map(function (t) { return { value: t, label: typeLabel(t) }; }));
       const tzIn = el("input", { id: p + "-tz", type: "text", required: "", autocomplete: "off", value: "UTC" });
       const hf = hoursFields(p, null);
       const cams = cameraEditor(p, null, st);

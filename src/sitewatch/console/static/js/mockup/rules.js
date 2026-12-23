@@ -66,7 +66,7 @@
       sens.input.addEventListener("input", function () {
         r.sens = Number(sens.input.value);
       });
-      const rule = el("th", { scope: "row" }, [el("span", { text: r.id })]);
+      const rule = el("th", { scope: "row" }, [el("span", { class: "mono rule-id", text: r.id })]);
       if (r.description) rule.appendChild(el("div", { class: "muted small", text: r.description }));
       rule.appendChild(el("div", { class: "muted small", text: "kind " + (r.kind || "alert") + ", priority " + (r.priority || "high") }));
       if (r.mock === "new") rule.appendChild(el("span", { class: "chip", text: "new (mockup)" }));

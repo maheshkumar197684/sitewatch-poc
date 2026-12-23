@@ -19,6 +19,8 @@ UNAVAILABLE = "Site configuration not available"
 
 
 def _schedule(schedule: Schedule | None) -> list[dict[str, object]] | None:
+    # Wall-clock "HH:MM" stays in the API (it feeds <input type="time">); the page shows it
+    # US style through Wardline.time.clock, "6:00 PM".
     if schedule is None:
         return None
     return [

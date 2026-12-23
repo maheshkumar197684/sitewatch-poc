@@ -681,3 +681,264 @@ def test_login_is_balanced_and_matches_the_shell(page: Page, console_url: str, l
         return { markL: r.left, markT: r.top }; }"""
     )
     assert shell == {"markL": m["markL"], "markT": m["markT"]}, (shell, m)
+
+
+# ---------- R3: Next phase mockup, restyled in both looks --------------------------------------
+
+MOCK_TABS = ["Login", "Users", "Sites", "Zones", "Rules", "Alert routing"]
+
+# Every color the console may paint, resolved in the current look. Custom properties only, plus
+# transparent and the white text on the ALERT chip and the danger button.
+TOKENS = [
+    "bg", "panel", "line", "text", "muted", "accent", "focus", "alert", "review", "ok",
+    "bg-2", "panel-2", "panel-3", "line-2", "text-2", "dim", "accent-2", "accent-hover",
+    "accent-bg", "on-accent", "alert-strong", "alert-bg", "alert-line", "alert-row",
+    "alert-flash", "review-ink", "review-bg", "review-line", "ok-bg", "ok-line", "warn",
+    "warn-line", "off", "demo", "field-bg", "media-bg", "media-text",
+]  # fmt: skip
+
+# Computed colors of the mockup's controls, tables, badges and notes, each checked against the
+# token set of the current look. Green is "online" only, so nothing in the mockup may use it.
+SCAN_MOCK_COLORS = """
+(tokens) => {
+  const probe = document.createElement("i");
+  document.body.appendChild(probe);
+  const allowed = new Map();
+  for (const t of tokens) {
+    probe.style.color = "var(--" + t + ")";
+    allowed.set(getComputedStyle(probe).color, t);
+  }
+  probe.remove();
+  allowed.set("rgba(0, 0, 0, 0)", "transparent");
+  allowed.set("rgb(255, 255, 255)", "white");
+  const GREEN = new Set(["ok", "ok-bg", "ok-line"]);
+  const SEL = "main button, main input, main select, main textarea, main th, main td, " +
+    "main .badge, main .vchip, main .chip, main [class*='mock-'], main [class*='zone-'], " +
+    "main [class*='cam-'], main [class*='find-'], main label, main legend, main p, main h2, " +
+    "main h3, main [role=tab]";
+  const name = e => e.tagName.toLowerCase() + (e.id ? "#" + e.id : "") +
+    (typeof e.className === "string" && e.className.trim()
+      ? "." + e.className.trim().split(/\\s+/).join(".") : "");
+  const bad = [];
+  let seen = 0;
+  for (const e of document.querySelectorAll(SEL)) {
+    if (e.closest("[hidden], svg")) continue;
+    const r = e.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    const s = getComputedStyle(e);
+    seen++;
+    const props = ["color", "background-color"];
+    for (const side of ["top", "right", "bottom", "left"])
+      if (parseFloat(s.getPropertyValue("border-" + side + "-width")) > 0)
+        props.push("border-" + side + "-color");
+    for (const p of props) {
+      const v = s.getPropertyValue(p);
+      const tok = allowed.get(v);
+      if (tok === undefined) bad.push(name(e) + " " + p + " " + v + " is not a token");
+      else if (GREEN.has(tok)) bad.push(name(e) + " " + p + " uses green (" + tok + ")");
+    }
+  }
+  return { bad, seen };
+}
+"""
+
+
+def mock_tab(page: Page, name: str):  # type: ignore[no-untyped-def]
+    return page.locator("#mock-tabs").get_by_role("tab", name=re.compile(f"^{name}"))
+
+
+def open_mockup_in(page: Page, url: str, look: str) -> None:
+    set_look(page, url, look)
+    login(page, url)
+    page.goto(f"{url}/next-phase")
+    expect(page.get_by_text("Next phase — not live").first).to_be_visible()
+    assert look_attr(page) == (None if look == "navy" else "control-room")
+    page.evaluate("document.fonts.ready.then(() => true)")
+
+
+def mockup_states(page: Page) -> Iterator[str]:
+    """Each tab as Admin with its working states open, then the Supervisor view."""
+    for name in MOCK_TABS:
+        mock_tab(page, name).click()
+        panel = page.locator(f"#panel-{name.lower().replace(' ', '-')}")
+        if name == "Login":
+            panel.get_by_label("User").fill("anyone")
+            panel.get_by_role("button", name="Sign in").click()
+        if name == "Users":
+            panel.locator("tbody tr").first.get_by_role("button", name="Reset password").click()
+        if name == "Sites":
+            expect(panel.get_by_test_id("mock-site").first).to_be_visible()
+        if name == "Zones":
+            panel.get_by_label("Site", exact=True).select_option(label="Construction B")
+            box = panel.locator(".zone-overlay").bounding_box()
+            assert box is not None
+            for fx, fy in [(0.2, 0.2), (0.6, 0.2), (0.6, 0.7)]:
+                page.mouse.click(box["x"] + box["width"] * fx, box["y"] + box["height"] * fy)
+        if name == "Rules":
+            panel.get_by_label("Site", exact=True).select_option(label="Construction B")
+        if name == "Alert routing":
+            expect(panel.get_by_test_id("mock-route").first).to_be_visible()
+        yield name
+    # Find cameras: results with one reachable and one failed login.
+    mock_tab(page, "Sites").click()
+    card = page.get_by_test_id("mock-site").filter(has_text="Warehouse A")
+    card.get_by_role("button", name="Find cameras").click()
+    expect(card.get_by_role("table", name="Devices found")).to_be_visible()
+    card.get_by_label("Select 192.168.10.12").check()
+    card.get_by_label("Select 192.168.10.14").check()
+    card.get_by_label("Camera login user").fill("viewer")
+    card.get_by_label("Camera login password").fill("x")
+    card.get_by_role("button", name="Test login").click()
+    expect(card).to_contain_text("Login failed (mockup)")
+    yield "Find cameras"
+    # An edit row and a delete confirmation.
+    mock_tab(page, "Users").click()
+    users = page.locator("#panel-users")
+    users.get_by_role("button", name="Delete Sam Supervisor").click()
+    expect(users.locator(".mock-confirm")).to_be_visible()
+    users.get_by_role("button", name="Edit Alex Admin").click()
+    expect(users.locator(".mock-edit-row")).to_be_visible()
+    yield "Users editing"
+    page.get_by_label("Viewing as").select_option("Supervisor")
+    yield "Supervisor"
+
+
+@pytest.mark.parametrize("look", LOOKS)
+def test_mockup_colors_are_tokens(page: Page, console_url: str, look: str) -> None:
+    open_mockup_in(page, console_url, look)
+    for state in mockup_states(page):
+        res = page.evaluate(SCAN_MOCK_COLORS, TOKENS)
+        assert res["seen"] >= 10, (state, res["seen"])
+        assert res["bad"] == [], (state, look)
+        if look == "control-room":
+            assert page.evaluate(SCAN_COLORS) == [], state
+
+
+@pytest.mark.parametrize("look", LOOKS)
+def test_mockup_meets_contrast(page: Page, console_url: str, look: str) -> None:
+    open_mockup_in(page, console_url, look)
+    for state in mockup_states(page):
+        res = page.evaluate(SCAN_CONTRAST)
+        assert res["bad"] == [], (state, look)
+
+
+def test_mockup_has_no_old_brand_and_navy_sentence_case(page: Page, console_url: str) -> None:
+    open_mockup_in(page, console_url, "navy")
+    for state in mockup_states(page):
+        text = page.locator("html").evaluate(
+            """root => root.innerText + " " + [...root.querySelectorAll("*")].flatMap(e =>
+              ["aria-label", "title", "alt", "placeholder"].map(a => e.getAttribute(a) || ""))
+              .join(" ")"""
+        )
+        assert "SiteWatch" not in text, state
+        for item in page.evaluate(SCAN_UPPER):
+            if item["vchip"]:
+                continue
+            words = set(re.findall(r"\b[A-Z]{4,}\b", item["text"]))
+            assert words <= UPPER_OK, (state, item)
+            assert item["transform"] != "uppercase", (state, item)
+            assert item["track"] <= 0.3, (state, item)
+
+
+H24 = re.compile(r"\b(?:[01]\d|2[0-3]):[0-5]\d\b")
+
+
+def test_mockup_times_are_us_12_hour(page: Page, console_url: str) -> None:
+    open_mockup_in(page, console_url, "navy")
+    for state in mockup_states(page):
+        text = page.locator("main").inner_text()
+        values = page.locator("main").evaluate(
+            """m => [...m.querySelectorAll("input[type=text], input:not([type])")]
+              .map(i => i.value).join(" | ")"""
+        )
+        assert not H24.search(text), (state, H24.findall(text))
+        assert not H24.search(values), (state, values)
+    mock_tab(page, "Sites").click()
+    card = page.get_by_test_id("mock-site").filter(has_text="Construction B")
+    expect(card).to_contain_text("6:00 PM – 6:00 AM")
+    mock_tab(page, "Rules").click()
+    rules = page.locator("#panel-rules")
+    rules.get_by_label("Site", exact=True).select_option(label="Construction B")
+    clocks = page.evaluate(
+        """() => ["00:00", "00:30", "12:00", "18:00", "06:05", "23:59", "", "7pm"]
+          .map(window.Wardline.time.clock)"""
+    )
+    assert clocks == [
+        "12:00 AM",
+        "12:30 AM",
+        "12:00 PM",
+        "6:00 PM",
+        "6:05 AM",
+        "11:59 PM",
+        "–",
+        "–",
+    ]
+
+
+def test_mockup_title_is_in_the_strip_only(page: Page, console_url: str) -> None:
+    login(page, console_url)
+    page.goto(f"{console_url}/next-phase")
+    expect(page.locator("h1")).to_have_count(1)
+    expect(page.locator("#status-strip h1")).to_have_text("Admin and setup")
+    assert page.locator(".page-head h1, main h1").count() == 0
+    # The role picker sits on the page bar, beside the one-line lead.
+    bar = page.locator("main .page-bar")
+    expect(bar.get_by_label("Viewing as")).to_be_visible()
+    expect(bar.locator(".page-lead")).to_be_visible()
+
+
+@pytest.mark.parametrize("look", LOOKS)
+def test_mockup_layout_is_dense_and_aligned(page: Page, console_url: str, look: str) -> None:
+    open_mockup_in(page, console_url, look)
+    banner = page.locator(".mockup-banner")
+    expect(banner).to_contain_text("Mockup: nothing is saved")
+    m = banner.evaluate(
+        """b => { const s = getComputedStyle(b); return { h: b.getBoundingClientRect().height,
+          left: s.borderLeftColor, style: s.borderTopStyle }; }"""
+    )
+    warn = page.evaluate(
+        """() => { const i = document.createElement('i'); i.style.color = 'var(--warn)';
+          document.body.appendChild(i); const c = getComputedStyle(i).color; i.remove();
+          return c; }"""
+    )
+    assert m["left"] == warn and m["h"] <= 56, m  # one line, neutral warn edge, not amber
+    # Selected tab: a 2 px underline in the look's accent, not a raised box.
+    sel = mock_tab(page, "Login").evaluate(
+        """t => { const s = getComputedStyle(t); return { w: s.borderBottomWidth,
+          c: s.borderBottomColor, bg: s.backgroundColor }; }"""
+    )
+    accent = "rgb(31, 95, 191)" if look == "navy" else "rgb(230, 233, 236)"
+    assert sel == {"w": "2px", "c": accent, "bg": "rgba(0, 0, 0, 0)"}, sel
+    # Forms keep a readable measure instead of stretching across 1920 px.
+    login_w = page.locator("#mock-login-user").evaluate("e => e.getBoundingClientRect().width")
+    assert login_w <= 400, login_w
+    mock_tab(page, "Users").click()
+    users = page.locator("#panel-users")
+    name_w = users.get_by_label("Name", exact=True).evaluate("e => e.getBoundingClientRect().width")
+    assert name_w <= 420, name_w
+    # Site lists are plain checkboxes with labels, not toggle pills.
+    box = users.get_by_label("Warehouse A")
+    expect(box).to_be_visible()
+    assert box.evaluate("e => getComputedStyle(e).opacity") == "1"
+    # Site cards: the site name is a card heading, the facts one ruled row, ids in mono.
+    mock_tab(page, "Sites").click()
+    card = page.get_by_test_id("mock-site").filter(has_text="Construction B")
+    h2 = card.locator("h2").first.evaluate("e => parseFloat(getComputedStyle(e).fontSize)")
+    assert h2 <= 18, h2
+    search_w = card.get_by_label("Search cameras").evaluate("e => e.getBoundingClientRect().width")
+    assert search_w <= 360, search_w
+    mock_tab(page, "Rules").click()
+    rules = page.locator("#panel-rules")
+    rules.get_by_label("Site", exact=True).select_option(label="Construction B")
+    rid = rules.get_by_test_id("rules-table").locator("tbody th").first.locator(".mono")
+    expect(rid).to_have_text("CON-01")
+    site_w = rules.get_by_label("Site", exact=True).evaluate("e => e.getBoundingClientRect().width")
+    assert site_w <= 360, site_w
+    # Zones: the frame and the tools sit side by side at 1920 px.
+    mock_tab(page, "Zones").click()
+    zones = page.locator("#panel-zones")
+    frame = zones.get_by_test_id("zone-frame").bounding_box()
+    tools = zones.get_by_label("Zone name").bounding_box()
+    assert frame and tools and tools["x"] > frame["x"] + frame["width"], (frame, tools)
+    assert frame["y"] + frame["height"] <= 1080, frame
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")

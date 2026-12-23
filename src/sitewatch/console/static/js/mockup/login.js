@@ -27,7 +27,7 @@
     panel.appendChild(
       el("section", { class: "card mock-card-narrow" }, [
         el("h2", { text: "Sign in" }),
-        el("p", { class: "muted", text: "Mockup: any input works" }),
+        el("p", { class: "muted small", text: "Mockup: any input works" }),
         form,
         status,
       ])

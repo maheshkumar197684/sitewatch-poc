@@ -84,6 +84,7 @@
   --field-bg: #ffffff;
   --media-bg: #1b2430;
   --media-text: #b8c2ce;
+  --zone-ink: #e7eef9;
   --radius-sm: 3px;
   --label-case: none;
   --label-track: 0;
@@ -150,6 +151,7 @@
   --field-bg: #0e1114;
   --media-bg: #0a0c0e;
   --media-text: #9aa3ac;
+  --zone-ink: #e6e9ec;
   --radius-sm: 0;
   --label-case: uppercase;
   --label-track: 0.08em;
@@ -384,13 +386,11 @@ label {
   background: transparent;
 }
 .badge-mockup {
+  flex: none;
   color: var(--warn);
   border-color: var(--warn-line);
   border-style: dashed;
   background: transparent;
-  font-size: 0.875rem;
-  line-height: 26px;
-  padding: 0 12px;
 }
 
 /* Labels whose DOM text is uppercase (tests and copy keep it): sentence case in Navy frame,
@@ -1297,16 +1297,6 @@ a.wordmark:hover {
 .page-lead {
   font-size: 0.9375rem;
 }
-/* Next phase (R3) still has its own heading row. */
-.page-head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 16px;
-}
-.page-head p {
-  margin-top: 4px;
-}
 .card {
   padding: 16px 20px;
   background: var(--panel);
@@ -1592,17 +1582,22 @@ a.wordmark:hover {
   overflow-wrap: anywhere;
 }
 
-/* next phase mockup */
+/* next phase mockup: the page-wide note (neutral warn edge, one line) */
 .mockup-banner {
   display: flex;
   align-items: center;
-  gap: 1.2rem;
-  padding: 0.9rem 1.2rem;
-  border: 1px dashed var(--warn-line);
+  gap: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
   border-left: 3px solid var(--warn);
   border-radius: var(--radius);
   background: var(--panel);
   color: var(--text-2);
+  font-size: 0.875rem;
+}
+.mockup-banner strong {
+  color: var(--text);
+  font-weight: 600;
 }
 .setup {
   display: grid;
@@ -1994,118 +1989,394 @@ legend {
   background: transparent;
 }
 
-/* next phase mockup: tabs and tables */
+/* ---------- next phase mockup (admin and setup) ----------
+   Same tokens and components as the console pages: hairline cards, dense ruled tables, plain
+   checkboxes, forms at a readable measure. The page-wide note uses the neutral warn color. */
+
 .mock-role {
-  min-width: 12rem;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
 }
+.mock-role label {
+  font-weight: 500;
+}
+.mock-role select {
+  width: 12rem;
+}
+
+/* tabs: a ruled row with a 2 px underline on the open screen */
 .mock-tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.3rem;
+  gap: 0 28px;
   border-bottom: 1px solid var(--line);
 }
 .mock-tabs [role="tab"] {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 0.1rem;
-  padding: 0.6rem 1.1rem;
-  border: 1px solid transparent;
-  border-bottom: 0;
-  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  margin-bottom: -1px;
+  padding: 8px 0 7px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-weight: 600;
+  font-size: 0.9375rem;
+  font-weight: 500;
   cursor: pointer;
 }
 .mock-tabs [role="tab"]:hover {
   color: var(--text);
 }
 .mock-tabs [role="tab"][aria-selected="true"] {
-  border-color: var(--line);
-  background: var(--panel);
+  border-bottom-color: var(--accent);
   color: var(--text);
+  font-weight: 600;
 }
 .mock-tabs [role="tab"][aria-disabled="true"] {
   color: var(--dim);
   cursor: not-allowed;
-  opacity: 0.7;
+}
+.mock-tabs [role="tab"]:focus-visible {
+  outline-offset: 0;
 }
 .tab-reason {
-  font-size: 0.78rem;
+  font-size: 0.75rem;
   font-weight: 400;
   color: var(--dim);
 }
+
 .mock-panel {
   display: flex;
   flex-direction: column;
-  gap: 1.2rem;
+  gap: 16px;
   min-width: 0;
 }
 .mock-panel[hidden] {
   display: none;
 }
-.mock-card-narrow {
-  max-width: 34rem;
+.mock-panel .card > p.muted.small {
+  margin: -6px 0 12px;
 }
+.mock-card-narrow {
+  max-width: 400px;
+}
+
+/* forms */
 .mock-form {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
+  gap: 12px;
+  max-width: 760px;
+}
+.mock-form .grid-2,
+.find-panel .grid-2 {
+  gap: 12px 16px;
+  max-width: 760px;
+}
+.mock-form .field,
+.find-panel .field {
+  min-width: 0;
 }
 .mock-actions {
   display: flex;
-  gap: 0.6rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.mock-form > .mock-actions {
+  margin-top: 4px;
+}
+/* A row of short pickers (site, camera) above the work they choose. */
+.mock-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  margin-bottom: 16px;
+}
+.mock-row .field,
+.mock-panel .card > .field,
+.mock-search .field {
+  width: 320px;
+  min-width: 0;
+  max-width: 100%;
+}
+.mock-panel .card > .field {
+  margin-bottom: 12px;
 }
 .mock-status {
-  margin: 0.4rem 0 0;
-  color: var(--ok);
+  margin: 8px 0 0;
+  color: var(--text-2);
+  font-size: 0.875rem;
+}
+.mock-status:empty {
+  margin: 0;
 }
 .mock-note {
   margin: 0;
-  padding: 0.8rem 1rem;
-  border: 1px dashed var(--warn-line);
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--warn-line);
   border-radius: var(--radius-sm);
   background: var(--panel-2);
   color: var(--text-2);
+  font-size: 0.875rem;
+}
+.mock-note:empty {
+  display: none;
+}
+.mock-fixed {
+  margin: 0 0 16px;
+  padding: 8px 12px;
+  border-left: 3px solid var(--accent);
+  background: var(--panel-2);
+  color: var(--text);
+  font-weight: 500;
+}
+.mock-subhead {
+  margin: 20px 0 4px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line-2);
+  color: var(--text-2);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+[data-look="control-room"] .mock-subhead {
+  color: var(--muted);
+  font-size: 0.75rem;
+  letter-spacing: var(--label-track);
+  text-transform: var(--label-case);
 }
 .table-scroll {
   max-width: 100%;
   overflow-x: auto;
 }
-.mock-sites {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem 1rem;
-}
-.mock-sites legend {
-  width: 100%;
-}
 .card h2 {
   overflow-wrap: anywhere;
 }
+
+/* checkbox lists (sites, channels, people): native boxes with their labels, no toggle pills */
 .mock-sites {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
   min-width: 0;
+}
+.mock-sites legend {
+  width: 100%;
+  margin-bottom: 4px;
+  color: var(--text-2);
+  font-size: 0.875rem;
+  font-weight: 500;
 }
 .mock-sites .day {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   max-width: 100%;
   min-width: 0;
+  color: var(--text);
+  font-size: 0.9375rem;
+  font-weight: 400;
 }
-.mock-sites .day span {
+.mock-sites .day input {
+  position: static;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  opacity: 1;
+}
+.mock-sites .day span,
+.mock-sites .day input:checked + span {
+  display: inline;
   min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.mock-sites .day input:focus-visible + span {
+  outline: 0;
+}
+.mock-sites .day input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.mock-edit-row .mock-sites {
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* tables: row actions sit tight, edit rows keep their inputs inside the cell */
+.mock-panel .table .btn-sm {
+  min-height: 28px;
+  padding: 0 10px;
+}
+.mock-panel .table td > .btn + .btn {
+  margin-left: 4px;
+}
+.mock-panel .table td > .mock-status {
+  display: block;
+  margin-top: 4px;
+}
+.mock-panel .table td,
+.mock-panel .table th {
+  vertical-align: middle;
+}
+.mock-panel .table tbody th .muted.small {
+  font-weight: 400;
+}
+.rule-id {
+  font-weight: 600;
+}
+.table input[type="text"] {
+  min-width: 9rem;
+}
+.mock-edit-row input,
+.mock-edit-row select {
+  min-width: 8rem;
+  max-width: 100%;
+}
+.mock-edit-row > * {
+  vertical-align: top;
+}
+.range-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.range-row input[type="range"] {
+  width: 120px;
+}
+.range-out {
+  min-width: 1.5rem;
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+/* site cards */
+.mock-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 8px;
+}
+.mock-card-head h2 {
+  margin: 0;
+  font-size: 1.0625rem;
+}
+.mock-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0;
+  margin: 0 0 12px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.mock-facts div {
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 24px 8px 0;
+  margin-right: 24px;
+  border-right: 1px solid var(--line);
+}
+.mock-facts div:last-child {
+  margin-right: 0;
+  border-right: 0;
+}
+.mock-facts dt {
+  font-size: 0.8125rem;
+}
+[data-look="control-room"] .mock-facts dt {
+  font-size: 0.75rem;
+  letter-spacing: var(--label-track);
+  text-transform: var(--label-case);
+}
+.mock-facts dd {
+  color: var(--text);
+  font-size: 0.9375rem;
+}
+.mock-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 16px;
+  margin-bottom: 8px;
+}
+.mock-search > p {
+  padding-bottom: 8px;
+}
+
+/* delete confirmation */
+.btn-danger {
+  background: var(--alert);
+  border-color: var(--alert);
+  color: #ffffff;
+}
+.btn-danger:hover {
+  background: var(--alert-strong);
+  border-color: var(--alert-strong);
+}
+[data-look="control-room"] .btn-danger:hover {
+  background: var(--alert);
+  border-color: var(--alert);
+}
+.mock-confirm {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--alert);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+}
+.mock-confirm-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.mock-confirm-q {
+  font-weight: 600;
+}
+.mock-warning {
+  margin: 0 0 8px;
+  color: var(--text-2);
+  font-size: 0.875rem;
   overflow-wrap: anywhere;
 }
 
-/* next phase mockup: zones, rules, alert routing */
+/* zones: the picture on the left, its tools and zone list on the right */
+.zone-work {
+  display: grid;
+  grid-template-columns: minmax(0, 920px) minmax(280px, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+.zone-stage > p {
+  margin-top: 6px;
+}
+.zone-tools .mock-form {
+  max-width: none;
+}
+.zone-tools .field {
+  max-width: 360px;
+}
 .zone-frame {
   position: relative;
   width: 100%;
-  max-width: 960px;
   aspect-ratio: 16 / 9;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
-  background: var(--bg-2);
+  background: var(--media-bg);
   overflow: hidden;
 }
 .zone-base {
@@ -2114,7 +2385,7 @@ legend {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--bg-2);
+  background: var(--media-bg);
 }
 .zone-img {
   width: 100%;
@@ -2122,12 +2393,8 @@ legend {
   object-fit: fill;
 }
 .zone-placeholder {
-  padding: 0.4rem 0.9rem;
-  border: 1px dashed var(--line-2);
-  border-radius: var(--radius-sm);
-  background: var(--panel);
-  color: var(--text-2);
-  font-weight: 600;
+  color: var(--media-text);
+  font-size: 0.875rem;
 }
 .zone-overlay {
   position: absolute;
@@ -2137,117 +2404,57 @@ legend {
   cursor: crosshair;
 }
 .zone-shape {
-  fill: var(--accent-bg);
-  fill-opacity: 0.6;
-  stroke: var(--accent);
-  stroke-width: 3;
+  fill: var(--zone-ink);
+  fill-opacity: 0.16;
+  stroke: var(--zone-ink);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
 }
 .zone-draft {
   fill: none;
-  stroke: var(--accent);
-  stroke-width: 3;
-  stroke-dasharray: 10 6;
+  stroke: var(--zone-ink);
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+  vector-effect: non-scaling-stroke;
 }
 .zone-dot {
-  fill: var(--accent);
+  fill: var(--zone-ink);
 }
 .zone-list {
   margin: 0;
-  padding-left: 1.2rem;
-}
-.mock-fixed {
-  margin: 0;
-  padding: 0.7rem 1rem;
-  border-left: 3px solid var(--accent);
-  background: var(--panel-2);
-  color: var(--text);
-  font-weight: 600;
-}
-.range-row {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-}
-.range-row input[type="number"] {
-  max-width: 6rem;
-}
-.range-out {
-  min-width: 1.5rem;
-  color: var(--text-2);
-}
-.route-summary {
-  margin: 0;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-.table input[type="text"] {
-  min-width: 9rem;
-}
-
-/* next phase mockup: create, edit, delete */
-.mock-card-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem 1rem;
-}
-.mock-card-head h2 {
-  margin: 0;
-}
-.btn-danger {
-  background: var(--alert);
-  border-color: var(--alert);
-  color: #ffffff;
-}
-.mock-confirm {
-  margin-top: 0.5rem;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--alert);
-  border-radius: var(--radius-sm);
-}
-.mock-confirm-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-}
-.mock-confirm-q {
-  font-weight: 600;
-}
-.mock-warning {
-  margin: 0 0 0.5rem;
-  overflow-wrap: anywhere;
-}
-.mock-edit-row input,
-.mock-edit-row select {
-  min-width: 8rem;
-  max-width: 100%;
+  padding: 0;
+  list-style: none;
 }
 .zone-list li {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.4rem 1rem;
-  margin-bottom: 0.4rem;
+  gap: 4px 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
 }
-.zone-list {
-  list-style: none;
-  padding-left: 0;
+.zone-list li.muted {
+  border-bottom: 0;
 }
 .zone-actions {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.4rem;
+  gap: 4px;
+}
+.zone-actions .btn-sm {
+  min-height: 28px;
+  padding: 0 10px;
 }
 .zone-list .mock-confirm {
   flex-basis: 100%;
 }
+
+/* camera list (site forms) */
 .cam-editor {
   margin: 0;
-  padding: 0.75rem;
+  padding: 12px 16px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   min-width: 0;
@@ -2257,23 +2464,28 @@ legend {
   max-height: 22rem;
   overflow: auto;
 }
+/* Same camera column width on every site card, so the cards line up. */
+.cam-scroll .table thead th:first-child {
+  width: 360px;
+}
 .cam-list {
-  list-style: none;
   margin: 0;
   padding: 0;
+  list-style: none;
 }
 .cam-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.4rem 0.75rem;
-  margin-bottom: 0.4rem;
+  gap: 4px 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--line);
 }
 .cam-row[hidden] {
   display: none;
 }
 .cam-row input {
-  flex: 1 1 14rem;
+  flex: 0 1 360px;
   min-width: 0;
 }
 .cam-row .mock-confirm {
@@ -2283,15 +2495,26 @@ legend {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 0.5rem 0.75rem;
-  margin-top: 0.5rem;
+  gap: 8px;
+  margin-top: 12px;
 }
-.find-panel {
-  margin-top: 0.75rem;
-  padding: 0.75rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+.cam-add .field {
+  width: 320px;
   min-width: 0;
+}
+
+/* find cameras: a ruled section at the foot of the site card */
+.find-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line-2);
+  min-width: 0;
+}
+.find-panel > .mock-status {
+  margin: 0;
 }
 .find-scroll {
   max-height: 22rem;
@@ -2300,6 +2523,18 @@ legend {
 .find-scroll input[type="text"] {
   min-width: 10rem;
   width: 100%;
+  max-width: 280px;
+}
+.find-status {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.find-status.is-ok {
+  color: var(--text);
+}
+.find-status.is-failed {
+  color: var(--warn);
+  font-weight: 600;
 }
 
 /* ---------- live cameras ---------- */

@@ -51,29 +51,30 @@
         const tr = el("tr");
         if (known) {
           tr.appendChild(el("td"));
-          tr.appendChild(el("th", { scope: "row", text: d.address }));
+          tr.appendChild(el("th", { scope: "row", class: "mono", text: d.address }));
           tr.appendChild(el("td", { text: d.type }));
           tr.appendChild(el("td", { text: d.name }));
-          tr.appendChild(el("td", { text: "Already added" }));
+          tr.appendChild(el("td", { class: "muted", text: "Already added" }));
           tbody.appendChild(tr);
           return;
         }
         const tick = el("input", { type: "checkbox", "aria-label": "Select " + d.address });
         const name = el("input", { type: "text", value: d.name, autocomplete: "off", "aria-label": "Name for " + d.address });
-        const status = el("span", { class: "muted small", text: "Not tested" });
+        const status = el("span", { class: "find-status", text: "Not tested" });
         const nameMsg = el("span", { class: "mock-note", role: "alert", hidden: "" });
         const row = { d: d, tick: tick, name: name, status: status, nameMsg: nameMsg, state: "new" };
         tick.addEventListener("change", function () {
           // A fresh tick must be tested again.
           row.state = "new";
           status.textContent = "Not tested";
+          status.className = "find-status";
         });
         name.addEventListener("input", function () {
           nameMsg.hidden = true;
           nameMsg.textContent = "";
         });
         tr.appendChild(el("td", null, [tick]));
-        tr.appendChild(el("th", { scope: "row", text: d.address }));
+        tr.appendChild(el("th", { scope: "row", class: "mono", text: d.address }));
         tr.appendChild(el("td", { text: d.type }));
         tr.appendChild(el("td", null, [name, nameMsg]));
         tr.appendChild(el("td", null, [status]));
@@ -119,6 +120,7 @@
         ticked.forEach(function (r) {
           r.state = r.d.fails ? "failed" : "ok";
           r.status.textContent = r.d.fails ? "Login failed (mockup)" : "Reachable — 2 streams found (mockup)";
+          r.status.className = "find-status " + (r.d.fails ? "is-failed" : "is-ok");
         });
       });
 

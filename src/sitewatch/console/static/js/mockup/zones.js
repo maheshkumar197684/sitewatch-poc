@@ -264,19 +264,24 @@
     });
 
     fillCameras();
-    panel.appendChild(el("section", { class: "card" }, [
+    // Picture on the left, everything you do with it on the right.
+    panel.appendChild(el("section", { class: "card zone-card" }, [
       el("h2", { text: "Draw a zone" }),
       el("p", { class: "muted small", text: "Mockup: zones are kept on this page only. Admins can rename, redraw or delete any zone. Points are stored as fractions of the frame (0 to 1)." }),
-      el("div", { class: "grid-2" }, [field("mock-zone-site", "Site", siteSel), field("mock-zone-camera", "Camera", camSel)]),
-      frame,
-      count,
-      el("div", { class: "mock-form" }, [
-        field("mock-zone-name", "Zone name", nameIn),
-        el("div", { class: "mock-actions" }, [undo, clear, save]),
-        status,
+      el("div", { class: "mock-row" }, [field("mock-zone-site", "Site", siteSel), field("mock-zone-camera", "Camera", camSel)]),
+      el("div", { class: "zone-work" }, [
+        el("div", { class: "zone-stage" }, [frame, count]),
+        el("div", { class: "zone-tools" }, [
+          el("div", { class: "mock-form" }, [
+            field("mock-zone-name", "Zone name", nameIn),
+            el("div", { class: "mock-actions" }, [undo, clear, save]),
+            status,
+          ]),
+          el("h3", { class: "mock-subhead", text: "Zones on this camera" }),
+          savedList,
+        ]),
       ]),
     ]));
-    panel.appendChild(el("section", { class: "card" }, [el("h2", { text: "Zones on this camera" }), savedList]));
     showCamera();
   }, { usesSeed: true });
 })();
