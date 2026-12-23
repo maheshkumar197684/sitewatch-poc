@@ -13,6 +13,8 @@ def _figures(doc: DocContent) -> list[tuple[str, str, str | None]]:
     for i, s in enumerate(doc.sections, 1):
         if s.screenshot:
             found.append((f"{doc.id} section {i}", s.screenshot, s.caption))
+        for shot in s.figures:
+            found.append((f"{doc.id} section {i}", shot.screenshot, shot.caption))
     for i, s in enumerate(doc.slides, 1):
         if s.screenshot:
             found.append((f"{doc.id} slide {i}", s.screenshot, s.caption))

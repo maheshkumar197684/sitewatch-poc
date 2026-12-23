@@ -397,7 +397,8 @@ def test_new_page_sections_break_before(ws: Workspace) -> None:
 
 def test_other_kinds_keep_the_base_template(ws: Workspace) -> None:
     ws.write_brand(tiny_brand())
-    doc = DocContent.model_validate(tiny_content())
+    # A kind without its own template (guides have guide.html.j2 since D4).
+    doc = DocContent.model_validate(tiny_content(kind="deck"))
     html = build_html(prepare(doc, load_brand(ws.brand), ws.screens))
     assert 'class="cover"' in html and "cat-cover" not in html
 
@@ -573,13 +574,10 @@ def test_crop_outside_the_image_is_an_error(ws: Workspace) -> None:
         prepare(doc, load_brand(ws.brand), ws.screens)
 
 
-def test_crop_needs_a_screenshot_and_is_pdf_only(ws: Workspace) -> None:
+def test_crop_needs_a_screenshot(ws: Workspace) -> None:
+    # Crops render in DOCX too since D4 (ruling D4-3): tests/docs/test_guides.py.
     with pytest.raises(BuildError):
         load_content(ws.write_content(_catalogue(crop=[0, 0, 10, 10])))
-    doc = _catalogue(screenshot="alerts-navy.png", caption="Alerts", crop=[0, 0, 10, 10])
-    doc["formats"] = ["pdf", "docx"]
-    with pytest.raises(BuildError, match="PDF only"):
-        load_content(ws.write_content(doc))
 
 
 def test_non_breaking_spaces_survive_parsing(docs: dict[str, Prepared]) -> None:

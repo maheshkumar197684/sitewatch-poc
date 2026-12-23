@@ -1,18 +1,25 @@
-"""Content text: brand tokens and the small markdown subset (paragraphs, bullets, bold, footnotes).
+"""Content text: brand tokens and the small markdown subset.
+
+Paragraphs, ``- `` bullets, ``1. `` numbered steps, ``> `` notes, fenced code blocks, **bold**,
+`code` and [^key] footnotes. Code is kept verbatim: no tokens, bold or footnotes inside it.
 
 Every renderer consumes the parsed form, so the PDF, PPTX and DOCX carry the same words. Text is
 kept as plain strings here; each renderer escapes for its own output format.
 """
 
 import re
+import textwrap
 from dataclasses import dataclass
 from typing import Literal
 
 from sitewatch.docs.model import Brand, BuildError
 
 _TOKEN = re.compile(r"\{\{\s*([\w:-]+)\s*\}\}")
-_INLINE = re.compile(r"(\*\*.+?\*\*|\[\^[\w-]+\])")
+_INLINE = re.compile(r"(`[^`]+`|\*\*.+?\*\*|\[\^[\w-]+\])")
 _BULLET = re.compile(r"^\s*[-*]\s+")
+_STEP = re.compile(r"^\s*\d+\.\s+")
+_NOTE = re.compile(r"^\s*>\s?")
+_FENCE = re.compile(r"^[ \t]*```[^\n]*\n(.*?)^[ \t]*```[ \t]*$", re.MULTILINE | re.DOTALL)
 _ASCII_WS = re.compile(r"[ \t\r\n\f\v]+")
 COMPANY_TOKENS = ("legal_name", "website", "email", "phone", "address")
 PLACEHOLDERS = ("[Company legal name]", "[Website]", "[Email]", "[Phone]", "[Address]")
@@ -23,6 +30,7 @@ class Run:
     text: str
     bold: bool = False
     sup: bool = False
+    code: bool = False
 
 
 Runs = tuple[Run, ...]
@@ -41,6 +49,32 @@ class Bullets:
 
 
 @dataclass(frozen=True)
+class Steps:
+    """A numbered list of steps, numbered from ``start``. A list right after a code block
+    continues the list before that block, so a procedure keeps its numbers around commands."""
+
+    items: tuple[Runs, ...]
+    start: int = 1
+    kind: Literal["steps"] = "steps"
+
+
+@dataclass(frozen=True)
+class Note:
+    """A short note set apart from the text, e.g. "What you'll see"."""
+
+    runs: Runs
+    kind: Literal["note"] = "note"
+
+
+@dataclass(frozen=True)
+class Code:
+    """A block of commands or file contents, shown verbatim in a monospaced font."""
+
+    text: str
+    kind: Literal["code"] = "code"
+
+
+@dataclass(frozen=True)
 class Card:
     title: str
     subtitle: str
@@ -53,7 +87,8 @@ class Cards:
     kind: Literal["cards"] = "cards"
 
 
-Block = Para | Bullets | Cards
+Body = Para | Bullets | Steps | Note | Code
+Block = Body | Cards
 
 
 def placeholders_in_text(text: str) -> list[str]:
@@ -118,7 +153,9 @@ def parse_inline(text: str, brand: Brand, notes: Footnotes, where: str) -> Runs:
     for piece in _INLINE.split(_ASCII_WS.sub(" ", text).strip(" ")):
         if not piece:
             continue
-        if piece.startswith("**") and piece.endswith("**") and len(piece) > 4:
+        if piece.startswith("`") and piece.endswith("`") and len(piece) > 2:
+            runs.append(Run(piece[1:-1], code=True))
+        elif piece.startswith("**") and piece.endswith("**") and len(piece) > 4:
             runs.append(Run(resolve_tokens(piece[2:-2], brand, where), bold=True))
         elif piece.startswith("[^"):
             runs.append(Run(str(notes.number(piece[2:-1], where)), sup=True))
@@ -127,39 +164,77 @@ def parse_inline(text: str, brand: Brand, notes: Footnotes, where: str) -> Runs:
     return tuple(runs)
 
 
-def _chunk_lines(chunk: str) -> list[tuple[bool, str]]:
-    """(is_bullet, text) per logical line; indented lines continue the bullet above."""
-    lines: list[tuple[bool, str]] = []
+LineKind = Literal["para", "bullet", "step", "note"]
+
+
+def _chunk_lines(chunk: str) -> list[tuple[LineKind, str]]:
+    """(kind, text) per logical line; indented lines continue the bullet or step above."""
+    lines: list[tuple[LineKind, str]] = []
     for line in chunk.splitlines():
         if not line.strip():
             continue
         if _BULLET.match(line):
-            lines.append((True, _BULLET.sub("", line)))
-        elif lines and lines[-1][0] and line.startswith((" ", "\t")):
-            lines[-1] = (True, f"{lines[-1][1]} {line.strip()}")
+            lines.append(("bullet", _BULLET.sub("", line)))
+        elif _STEP.match(line):
+            lines.append(("step", _STEP.sub("", line)))
+        elif _NOTE.match(line):
+            lines.append(("note", _NOTE.sub("", line)))
+        elif lines and lines[-1][0] in ("bullet", "step") and line.startswith((" ", "\t")):
+            lines[-1] = (lines[-1][0], f"{lines[-1][1]} {line.strip()}")
         else:
-            lines.append((False, line.strip()))
+            lines.append(("para", line.strip()))
     return lines
 
 
-def parse_body(text: str, brand: Brand, notes: Footnotes, where: str) -> list[Para | Bullets]:
-    """Blank lines separate paragraphs; ``- `` or ``* `` lines are bullets; **bold**; [^key]."""
-    blocks: list[Para | Bullets] = []
+def _group_block(
+    kind: LineKind, group: list[str], brand: Brand, notes: Footnotes, where: str
+) -> Body:
+    if kind == "bullet":
+        return Bullets(tuple(parse_inline(i, brand, notes, where) for i in group))
+    if kind == "step":
+        return Steps(tuple(parse_inline(i, brand, notes, where) for i in group))
+    runs = parse_inline(" ".join(group), brand, notes, where)
+    return Note(runs) if kind == "note" else Para(runs)
+
+
+def _parse_prose(text: str, brand: Brand, notes: Footnotes, where: str) -> list[Body]:
+    blocks: list[Body] = []
     for chunk in re.split(r"\n\s*\n", text.strip()):
         group: list[str] = []
-        group_is_bullets = False
-        for is_bullet, line in [*_chunk_lines(chunk), (False, "")]:  # sentinel flushes
-            if group and (is_bullet != group_is_bullets or not line):
-                if group_is_bullets:
-                    items = tuple(parse_inline(i, brand, notes, where) for i in group)
-                    blocks.append(Bullets(items))
-                else:
-                    blocks.append(Para(parse_inline(" ".join(group), brand, notes, where)))
+        group_kind: LineKind = "para"
+        sentinel: tuple[LineKind, str] = ("para", "")  # flushes the last group
+        for kind, line in [*_chunk_lines(chunk), sentinel]:
+            if group and (kind != group_kind or not line):
+                blocks.append(_group_block(group_kind, group, brand, notes, where))
                 group = []
             if line:
                 group.append(line)
-                group_is_bullets = is_bullet
+                group_kind = kind
     return blocks
+
+
+def parse_body(text: str, brand: Brand, notes: Footnotes, where: str) -> list[Body]:
+    """Blank lines separate paragraphs; ``- `` bullets; ``1. `` steps; ``> `` notes; fenced
+    code blocks; **bold**; `code`; [^key]. Consecutive lines of one kind form one block."""
+    blocks: list[Body] = []
+    pos = 0
+    for m in _FENCE.finditer(text):
+        blocks += _parse_prose(text[pos : m.start()], brand, notes, where)
+        blocks.append(Code(textwrap.dedent(m.group(1)).rstrip("\n")))
+        pos = m.end()
+    blocks += _parse_prose(text[pos:], brand, notes, where)
+    return _continue_steps(blocks)
+
+
+def _continue_steps(blocks: list[Body]) -> list[Body]:
+    out: list[Body] = []
+    for b in blocks:
+        if isinstance(b, Steps) and len(out) >= 2 and isinstance(out[-1], Code):
+            prev = out[-2]
+            if isinstance(prev, Steps):
+                b = Steps(b.items, start=prev.start + len(prev.items))
+        out.append(b)
+    return out
 
 
 def plain(runs: Runs) -> str:

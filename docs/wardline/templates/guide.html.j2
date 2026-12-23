@@ -1,0 +1,139 @@
+{#- Wardline guide (kind: guide): a navy cover band, a contents list with page numbers
+    (toc_pages, measured by a first rendering in render_pdf.write_pdf), a running header from
+    page 2, three heading levels, numbered steps, notes, code, simple tables and cropped
+    screenshots embedded as in-memory PNGs. Every value is autoescaped; `style` is our own CSS
+    (Markup) and `css_string` returns an escaped CSS string. -#}
+{% from "_macros.html.j2" import runs, block, table, guide_figure %}
+{% set label = "User guide" if p.doc.edition == "business" else "Admin and installation guide" %}
+<!doctype html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8">
+<title>{{ p.title }}</title>
+<style>
+{{ style }}
+</style>
+<style>
+@page {
+  @top-left {
+    content: {{ brand.product | css_string }};
+    font-family: var(--font); font-size: 8pt; font-weight: 600; color: var(--navy);
+    letter-spacing: 0.08em; text-transform: uppercase; vertical-align: bottom;
+    padding-bottom: 0.1in;
+  }
+  @top-right {
+    content: {{ label | css_string }};
+    font-family: var(--font); font-size: 8pt; color: var(--muted); vertical-align: bottom;
+    padding-bottom: 0.1in;
+  }
+}
+@page :first {
+  @top-left { content: none; }
+  @top-right { content: none; }
+}
+body.guide { font-size: 10.5pt; line-height: 1.5; }
+.guide-cover { background: var(--navy); color: var(--white); padding: 0.32in 0.42in 0.26in;
+  margin: 0 0 0.3in; }
+.guide-cover .product { margin: 0 0 0.34in; font-size: 11pt; font-weight: 600;
+  color: var(--white); letter-spacing: 0.14em; text-transform: uppercase; }
+.guide-cover h1 { color: var(--white); font-size: 27pt; line-height: 1.15; margin: 0 0 0.14in;
+  max-width: 5.8in; }
+.guide-cover .subtitle { color: #c9d1db; font-size: 12.5pt; line-height: 1.4; margin: 0;
+  max-width: 5.8in; }
+.guide-cover .edition { margin: 0.26in 0 0; padding-top: 0.1in; border-top: 1px solid #3a4c63;
+  font-size: 8.5pt; color: #c9d1db; letter-spacing: 0.1em; text-transform: uppercase; }
+.contents { break-after: page; }
+.contents h2 { font-size: 13pt; margin: 0 0 0.1in; padding-bottom: 0.06in;
+  border-bottom: 2px solid var(--navy); }
+.contents ol { list-style: none; margin: 0; padding: 0; }
+.contents li { display: flex; align-items: baseline; margin: 0; padding: 0.025in 0;
+  break-inside: avoid; }
+.contents li.toc-1 { font-weight: 600; color: var(--navy); margin-top: 0.07in; }
+.contents li.toc-2 { padding-left: 0.25in; font-size: 9.5pt; color: var(--ink-2); }
+.contents a { color: inherit; text-decoration: none; }
+.contents .leader { flex: 1; border-bottom: 1px dotted var(--line); margin: 0 0.08in;
+  transform: translateY(-0.04in); }
+.contents .pg { min-width: 0.25in; text-align: right; }
+section.new-page { break-before: page; }
+.guide h2 { font-size: 17pt; margin: 0.3in 0 0.1in; padding-top: 0.08in;
+  border-top: 2px solid var(--navy); }
+.guide h3 { font-size: 12.5pt; margin: 0.22in 0 0.06in; break-after: avoid; }
+.guide h4 { font-size: 10.5pt; margin: 0.16in 0 0.04in; break-after: avoid; }
+section.new-page > h2 { margin-top: 0; }
+.guide p, .guide li { max-width: 6.6in; }
+.guide ul { padding-left: 0.22in; }
+.guide li { margin-bottom: 0.04in; }
+ol.steps { padding-left: 0.28in; margin: 0.04in 0 0.12in; break-inside: avoid; }
+ol.steps > li { padding-left: 0.04in; margin-bottom: 0.05in; }
+ol.steps > li::marker { font-weight: 600; color: var(--navy); }
+.note { background: var(--panel); border-left: 3px solid var(--navy); padding: 0.07in 0.12in;
+  margin: 0.08in 0 0.12in; break-inside: avoid; max-width: 6.6in; }
+.note p { margin: 0; }
+code { font-family: var(--mono); font-size: 0.9em; background: var(--panel);
+  padding: 0 0.03in; border-radius: 2px; }
+/* IBM Plex Mono ships in one weight: never ask for bold (Chromium would synthesize a Type3
+   font, which fails the embedded-Plex check). */
+code, pre { font-weight: 400; }
+pre { font-family: var(--mono); font-size: 8.6pt; line-height: 1.45; background: var(--panel);
+  border: 1px solid var(--line); padding: 0.08in 0.12in; margin: 0.06in 0 0.12in;
+  white-space: pre-wrap; overflow-wrap: anywhere; break-inside: avoid; }
+pre code { background: none; padding: 0; font-size: 1em; }
+table { width: 100%; border-collapse: collapse; font-size: 9pt; line-height: 1.4;
+  margin: 0.08in 0 0.16in; }
+th { text-align: left; font-weight: 600; color: var(--navy); background: var(--panel);
+  border-bottom: 1px solid var(--navy); padding: 0.05in 0.08in; vertical-align: bottom; }
+td { border-bottom: 1px solid var(--line); padding: 0.05in 0.08in; vertical-align: top; }
+td:first-child { font-weight: 600; color: var(--ink); }
+tr { break-inside: avoid; }
+td code, th code { font-size: 0.88em; }
+.table-source { font-size: 8.5pt; color: var(--muted); margin: -0.08in 0 0.16in; }
+figure.shot { margin: 0.1in 0 0.16in; break-inside: avoid; }
+figure.shot img { display: block; height: auto; max-width: 100%; border: 1px solid var(--line); }
+.guide .sources { break-before: page; }
+.sources ol { padding-left: 0.25in; }
+</style>
+</head>
+<body class="guide {{ p.doc.edition }}">
+<header class="guide-cover">
+  <p class="product">{{ brand.product }}</p>
+  <h1>{{ p.title }}</h1>
+  {% if p.subtitle %}<p class="subtitle">{{ p.subtitle }}</p>{% endif %}
+  <p class="edition">{{ label }}</p>
+</header>
+{% if p.doc.contents %}
+<nav class="contents" aria-label="Contents">
+  <h2>Contents</h2>
+  <ol>
+  {% for s in p.sections %}
+    {% if s.level <= 2 %}
+    <li class="toc-{{ s.level }}"><a href="#s{{ loop.index0 }}">{{ s.heading }}</a><span class="leader"></span><span class="pg">{{ toc_pages.get(loop.index0, "") }}</span></li>
+    {% endif %}
+  {% endfor %}
+  {% if p.footnotes %}
+    <li class="toc-1"><a href="#sources">Sources</a><span class="leader"></span><span class="pg">{{ toc_pages.get(-1, "") }}</span></li>
+  {% endif %}
+  </ol>
+</nav>
+{% endif %}
+{% for s in p.sections %}
+{% set tag = "h" ~ (s.level + 1) %}
+<section id="s{{ loop.index0 }}" class="level-{{ s.level }}{% if s.new_page %} new-page{% endif %}">
+  <{{ tag }}>{{ s.heading }}</{{ tag }}>
+  {% for b in s.blocks %}{{ block(b) }}{% endfor %}
+  {% if s.table %}{{ table(s.table) }}{% endif %}
+  {% for f in s.all_figures %}{{ guide_figure(f) }}{% endfor %}
+</section>
+{% endfor %}
+{% if p.footnotes %}
+<section class="sources" id="sources">
+  <h2>Sources</h2>
+  <p>Each note names the file in the Wardline repository that the statement comes from.</p>
+  <ol>
+  {% for note in p.footnotes %}
+    <li>{{ note }}</li>
+  {% endfor %}
+  </ol>
+</section>
+{% endif %}
+</body>
+</html>

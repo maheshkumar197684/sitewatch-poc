@@ -3,6 +3,7 @@
 {% macro runs(rs) -%}
   {%- for r in rs -%}
     {%- if r.sup %}<sup>{% if loop.previtem is defined and loop.previtem.sup %},{% endif %}{{ r.text }}</sup>
+    {%- elif r.code %}<code>{{ r.text }}</code>
     {%- elif r.bold %}<strong>{{ r.text }}</strong>
     {%- else %}{{ r.text }}{% endif -%}
   {%- endfor -%}
@@ -16,6 +17,16 @@
   <li>{{ runs(item) }}</li>
     {% endfor %}
 </ul>
+  {% elif b.kind == "steps" %}
+<ol class="steps"{% if b.start != 1 %} start="{{ b.start }}"{% endif %}>
+    {% for item in b.items %}
+  <li>{{ runs(item) }}</li>
+    {% endfor %}
+</ol>
+  {% elif b.kind == "note" %}
+<div class="note"><p>{{ runs(b.runs) }}</p></div>
+  {% elif b.kind == "code" %}
+<pre><code>{{ b.text }}</code></pre>
   {% elif b.kind == "cards" %}
 <div class="cards">
     {% for card in b.cards %}
@@ -46,6 +57,12 @@
   {% else %}
   <img src="{{ f.path.as_uri() }}" alt="{{ f.caption }}">
   {% endif %}
+  <figcaption>{{ f.caption }}</figcaption>
+</figure>
+{% endmacro %}
+{% macro guide_figure(f) %}
+<figure class="shot">
+  <img src="{{ f.data_uri }}" alt="{{ f.caption }}" style="width: {{ '%.3f' % f.display_width_in() }}in">
   <figcaption>{{ f.caption }}</figcaption>
 </figure>
 {% endmacro %}

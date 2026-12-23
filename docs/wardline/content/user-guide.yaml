@@ -1,0 +1,433 @@
+# User guide (guards, operators and staff who use the console). PDF and DOCX twins.
+# Steps follow the console as built: every bold label inside a numbered step is checked against
+# the console templates and scripts (tests/docs/test_guides.py). Coming-soon features are always
+# written as {{feature:<key>}}. Live video screenshots appear only here, captioned as the
+# connecting state (R4). No timing or performance figures (ruling D2).
+id: user-guide
+kind: guide
+edition: business
+title: Wardline user guide
+subtitle: >-
+  How to sign in, read and handle alerts, use the live pictures and check the audit trail. For
+  guards, monitoring operators and site staff.
+formats: [pdf, docx]
+contents: true
+sections:
+  - heading: About this guide
+    body: |
+      This guide is for the people who use the Wardline console: guards and monitoring
+      operators on shift, and site staff who check alerts. It explains each page of the
+      console and the actions you take on an alert.
+
+      Wardline watches your existing cameras for people and vehicles. It checks each detection
+      against the rules for your site and sends only what matters to the console: an alert
+      with a snapshot, a short clip and the reason it was raised. Everything else is kept with
+      its reason, so nothing is thrown away.
+
+      You need a web browser, the address of your console and the sign-in details from your
+      administrator. Labels in **bold** are the words you see on screen.
+
+  - heading: What Wardline does not do
+    level: 2
+    block: privacy
+
+  - heading: Sign in and sign out
+    body: |
+      The console is for authorized operators only. Every action you take is recorded in the
+      audit trail with the signed-in account.
+
+  - heading: Sign in
+    level: 2
+    body: |
+      1. Open the console address that your administrator gave you in your web browser.
+      2. In **Username**, type your user name.
+      3. In **Password**, type your password.
+      4. Click **Sign in**.
+
+      > **What you'll see.** The Alerts page opens. If the details are wrong, the page says
+      > "Wrong user name or password." After several failed attempts it says "Too many failed
+      > attempts. Wait a minute and try again."
+
+      Today each console has one operator sign-in, shared by the people on shift. Separate
+      accounts for each person come with {{feature:user_management}}.
+    screenshot: login-navy.png
+    crop: [872, 314, 400, 452]
+    caption: The Operator sign-in page.
+
+  - heading: Sign out
+    level: 2
+    body: |
+      1. Go to the foot of the side menu, under **Signed in**.
+      2. Click **Sign out**.
+
+      > **What you'll see.** The Operator sign-in page. Sign out at the end of your shift or
+      > when you leave a shared computer.
+
+  - heading: Find your way around
+    body: |
+      Every page has the same frame: the side menu on the left and the top strip across the
+      page. This guide uses the labels as the Navy frame look shows them. The Control room look
+      shows some of them in capitals.
+
+  - heading: The side menu
+    level: 2
+    body: |
+      The side menu lists the pages of the console, from top to bottom:
+
+      - **Alerts**: the incident queue and the detail of each incident. This is your main
+        screen.
+      - **Live cameras**: refreshing pictures from each camera.
+      - **{{feature:live_video}}**: smooth video from each camera.
+      - **Noise vs alerts**: what was filtered out, and why.
+      - **Audit**: every incident and every action, with time and account.
+      - **Results**: the scored results of your pilot. Results are available after your
+        pilot; until then the page shows "No scoring report yet".
+      - **Next phase**: a preview of features that are coming soon.
+
+      At the foot of the menu are the look switch, the signed-in account and **Sign out**.
+    screenshot: alerts-navy.png
+    crop: [0, 0, 560, 420]
+    caption: >-
+      The side menu and the Sites panel of the Alerts page. Sample data from test footage.
+
+  - heading: The top strip
+    level: 2
+    body: |
+      - **Tonight** counts the motion triggers on all sites and how many of them became alerts
+        and reviews. A motion trigger is what a motion-alarm recorder would raise.
+      - **Push on** means alerts are also sent to the guard phone. **Push off** means phone
+        alerts are not set up.
+      - On the Alerts page, **Live** means the page receives new incidents as they happen.
+        **Connecting** and **Reconnecting** mean it is setting up or restoring that
+        connection. It reconnects by itself.
+      - **Sound on** means a tone plays for each new ALERT. See "Turn on the alert sound".
+    screenshot: alerts-navy.png
+    crop: [1270, 0, 650, 56]
+    caption: The top strip of the Alerts page. Sample data from test footage.
+
+  - heading: Switch the look
+    level: 2
+    body: |
+      The console has two looks with the same pages and the same data. **Navy frame** is light
+      and is the default. **Control room** is dark, for a wall screen or a dim monitoring room.
+
+      1. Go to the foot of the side menu.
+      2. Click **Look: Navy frame**. The console changes to **Control room**.
+      3. To change back, click **Look: Control room**.
+
+      Each browser remembers its own choice, so a wall screen can stay in Control room while a
+      supervisor's laptop stays in Navy frame. In both looks, ALERT is the only red and always
+      carries the word ALERT. REVIEW is amber and carries its word, so nothing depends on color
+      alone.
+    screenshot: alerts-navy.png
+    crop: [0, 0, 880, 300]
+    caption: The Navy frame look. Sample data from test footage.
+    figures:
+      - screenshot: alerts-control-room.png
+        crop: [0, 0, 880, 300]
+        caption: The same screen in the Control room look. Sample data from test footage.
+
+  - heading: Work the alert queue
+    body: |
+      The Alerts page has three panels. **Sites** on the left shows each site and its cameras.
+      The **Incident queue** in the middle lists the open incidents. **Incident detail** on the
+      right shows the incident you select and the actions you can take.
+
+  - heading: How alerts reach you
+    level: 2
+    body: |
+      Each detection that passes your site's rules becomes an incident with a verdict:
+
+      - **ALERT** (red) needs your attention now. ALERTs are listed first.
+      - **REVIEW** (amber) is shown with lower priority, for example a possible person with low
+        confidence. During monitored hours a person is never dropped without a rule: if no rule
+        decides, the event goes to REVIEW.
+
+      The queue lists ALERT first, then REVIEW, newest first. A new ALERT appears at the top
+      with a tone. Events that the site's rules set aside do not reach the queue. They are
+      counted and listed with their reason on the Noise vs alerts page.
+
+      When the queue is empty it says "All clear — no open incidents."
+    screenshot: alerts-new-alert-navy.png
+    crop: [576, 72, 632, 482]
+    caption: >-
+      The Incident queue: ALERTs first, then REVIEWs, newest first. Sample data from test
+      footage.
+
+  - heading: Turn on the alert sound
+    level: 2
+    body: |
+      Browsers play sound only after you click the page once. Until then the sound button reads
+      **Click to enable sound**.
+
+      1. On the Alerts page, click anywhere on the page once.
+      2. Check that the button in the top strip reads **Sound on**.
+
+      To silence the tone, click **Sound on**. The button then reads **Muted**. Click it again
+      to turn the tone back on. The browser remembers your choice.
+
+  - heading: Read an alert
+    level: 2
+    body: |
+      1. In the **Incident queue**, click the incident. You can also move through the queue
+         with the arrow keys.
+      2. In **Incident detail**, look at the **Snapshot**. The box around the person or
+         vehicle is drawn by the detector.
+      3. Click **Clip** to watch the short clip around the event. "Clip pending" means the
+         site uploads the clip after the event ends.
+      4. Read **Why**: the **Rule** that raised the incident, the **Reasons** and the
+         **Objects** detected.
+
+      > **What you'll see.** The site, the camera, the start time in the site's time zone, and
+      > the rule and zone. If no rule matched, the rule reads "No specific rule — safety bias
+      > (person during monitored hours)".
+
+      Some installations add a short written description of the snapshot under "AI
+      description — verify visually". It can be wrong. Always check the snapshot and the clip
+      yourself.
+    screenshot: alerts-navy.png
+    crop: [1224, 125, 680, 120]
+    caption: The top of Incident detail. Sample data from test footage.
+    figures:
+      - screenshot: alerts-navy.png
+        crop: [1224, 645, 680, 325]
+        caption: >-
+          Why the incident was raised: the rule, the reasons and the objects. Sample data from
+          test footage.
+
+  - heading: Acknowledge an alert
+    level: 2
+    body: |
+      Acknowledge an incident when you have checked it and it needs no further action.
+
+      1. Select the incident in the **Incident queue**.
+      2. Check the snapshot and the clip.
+      3. Click **Acknowledge**.
+
+      > **What you'll see.** The message "Acknowledged." under the buttons. The incident leaves
+      > the queue and the action is written to the audit trail.
+    screenshot: alerts-navy.png
+    crop: [1224, 995, 680, 68]
+    caption: The actions under Incident detail. Sample data from test footage.
+
+  - heading: Escalate an alert
+    level: 2
+    body: |
+      Escalate an incident that needs action beyond the console, for example when you call the
+      site contact or the police according to your instructions.
+
+      1. Select the incident in the **Incident queue**.
+      2. Click **Escalate**.
+      3. In **Note**, write who you called and what you saw. A note is required.
+      4. Click **Confirm**. To go back without saving, click **Cancel**.
+
+      > **What you'll see.** The message "Escalated. Note saved to the audit trail." The
+      > incident moves from the queue to **Escalated / in progress**.
+    screenshot: alerts-escalated-control-room.png
+    crop: [1224, 965, 680, 90]
+    caption: >-
+      After Escalate, in the Control room look. Sample data from test footage.
+    figures:
+      - screenshot: alerts-escalated-control-room.png
+        crop: [576, 975, 632, 85]
+        caption: >-
+          The escalated incident under Escalated / in progress. Sample data from test footage.
+
+  - heading: Mark a false alarm
+    level: 2
+    body: |
+      Mark a false alarm when the snapshot and the clip show nothing that needs action.
+
+      1. Select the incident in the **Incident queue**.
+      2. Click **False alarm**.
+      3. In **Reason**, choose the reason. The choices are **insect/spider**, **animal**,
+         **weather**, **lights/shadows**, **vegetation**, **authorised person** and **other**.
+      4. Optional: in **Details (optional)**, write anything the next shift should know.
+      5. Click **Confirm**. To go back without saving, click **Cancel**.
+
+      > **What you'll see.** The message "False alarm recorded:" followed by the reason. The
+      > incident leaves the queue, and the reason is written to the audit trail.
+    screenshot: alerts-false-alarm-navy.png
+    crop: [1224, 750, 680, 310]
+    caption: The False alarm form with a reason and details. Sample data from test footage.
+
+  - heading: Follow up an escalated incident
+    level: 2
+    body: |
+      An escalated incident stays under **Escalated / in progress** on the Alerts page.
+
+      1. Under **Escalated / in progress**, click the incident.
+      2. Read its detail. The note you wrote is on the Audit page.
+      3. When the matter is closed, click **Acknowledge**, or click **False alarm** and choose
+         a reason.
+
+  - heading: Messages after an action
+    level: 2
+    body: |
+      Sometimes the console does not save an action and says why under the buttons.
+    table:
+      columns: [Message, What it means, What to do]
+      rows:
+        - ["Verdict changed — review again.", "The incident was raised, for example from REVIEW to ALERT, while you were looking at it. Nothing was saved.", "Look at the incident again, then choose the action."]
+        - ["This incident was auto-closed by the site and cannot be actioned.", The site closed the incident itself., Nothing to do.]
+        - ["The selected incident changed — review it and try again.", "You selected another incident while a form was open.", "Select the incident again and repeat the action."]
+        - ["Add a note: who you called or what you saw.", The Note box was empty., "Write the note, then click **Confirm**."]
+        - ["Cannot reach the console. Try again.", The browser lost its connection to the console., "Check your network connection, then repeat the action."]
+
+  - heading: Phone alerts
+    body: |
+      If your site uses phone alerts, the top strip reads **Push on**. Each new ALERT is then
+      also sent once to the guard phone through the ntfy app. REVIEWs are not sent to the
+      phone.
+
+      - The title reads "Wardline · ALERT ·" followed by the site name and the camera.
+      - The message gives the rule, the main reasons and the site's local time.
+      - A photo of the snapshot is attached when it is ready in time and your site has photos
+        switched on.
+
+      The phone alert is a heads-up. Always handle the incident in the console, where the
+      snapshot, the clip and the actions are.
+
+  - heading: Make sure phone alerts get through
+    level: 2
+    body: |
+      Your administrator sets up the phone. To keep alerts arriving:
+
+      - Keep the Tailscale app connected on the phone. Phone alerts travel over this private,
+        encrypted connection.
+      - Allow notifications for the ntfy app.
+      - Turn off Focus or Do Not Disturb during your shift, or allow ntfy in your Focus mode.
+        You can also turn on Time Sensitive Notifications for ntfy.
+
+      If a phone alert does not arrive, the incident is still in the console. Tell your
+      administrator.
+
+  - heading: Live cameras
+    body: |
+      The Live cameras page shows a refreshing picture from each camera. These are pictures,
+      not video, and the console does not record them. Opening the page is recorded in the
+      audit trail.
+
+      1. In the side menu, click **Live cameras**.
+      2. To see one site, choose it in **Site**. Choose **All sites** to see every camera.
+      3. To see a camera large, click its tile, or press Tab to reach it and press Enter.
+      4. To close the large view, click **Close** or press Escape.
+
+      A camera with an open ALERT has a red frame and an ALERT badge. A camera with an open
+      REVIEW has an amber REVIEW badge. Click the badge to open the incident on the Alerts
+      page.
+    table:
+      columns: [The tile says, What it means]
+      rows:
+        - ["updated … ago", The time since the newest picture arrived.]
+        - ["No live picture yet", The camera has not sent a picture since the page opened.]
+        - ["No recent picture", The newest picture is old. The tile is grayed.]
+        - ["Picture unavailable", The last picture could not be loaded.]
+        - ["Camera offline", "The camera, or the whole site box, has stopped reporting."]
+    screenshot: live-cameras-navy.png
+    crop: [1080, 124, 816, 290]
+    caption: Two Live cameras tiles, one with a REVIEW badge and one offline.
+
+  - heading: "{{feature:live_video}}"
+    body: |
+      The side menu already shows this page, for smooth video from each camera. It is not part
+      of your service yet. Until it is, its tiles may stay in the connecting state. Use Live
+      cameras to see your sites.
+    screenshot: live-video-navy.png
+    crop: [248, 124, 816, 290]
+    caption: >-
+      {{feature:live_video}}: tiles in the connecting state.
+
+  - heading: See what was filtered out
+    body: |
+      The **Noise vs alerts** page shows how many motion triggers your cameras produced and how
+      few became alerts and reviews, for each site. Under **Dismissed events** it lists each
+      event that the site's rules set aside, with its reason, such as an animal or a car parked
+      outside a monitored zone. These events are kept for inspection but not shown in your
+      queue.
+    screenshot: noise-navy.png
+    crop: [258, 664, 980, 345]
+    caption: Dismissed events, each with its reason. Sample data from test footage.
+
+  - heading: Check the audit trail
+    body: |
+      The Audit page lists every incident and every action, newest first: who did what, and
+      when. It also records changes to the site rules and each phone alert sent. Times on this
+      page are in UTC.
+
+      1. In the side menu, click **Audit**.
+      2. To narrow the list, choose an **Action**, type an **Actor**, or paste an
+         **Incident** id.
+      3. Click **Filter**.
+      4. To see everything again, click **Clear**.
+
+      Click an incident id in the list to see every entry for that incident.
+    screenshot: audit-navy.png
+    crop: [248, 124, 980, 420]
+    caption: The Audit trail with its filters. Sample data from test footage.
+
+  - heading: What "Coming soon" means
+    body: |
+      Features marked Coming soon are designed but not part of the service yet. The console's
+      **Next phase** page shows them as a clickable mockup, labeled "Next phase — not live".
+      Nothing on that page is saved or sent. Until these features ship, our team makes these
+      changes for you.
+    features:
+      - live_video
+      - admin_setup
+      - user_management
+      - camera_discovery
+      - alert_routing_editor
+      - self_service_zones_rules
+    screenshot: next-phase-sites-navy.png
+    crop: [248, 72, 980, 160]
+    caption: >-
+      Next phase (design preview): the mockup banner and its tabs. Coming soon.
+
+  - heading: Troubleshooting
+    new_page: true
+    body: |
+      If something on this list does not go away, tell your administrator.
+
+  - heading: Signing in
+    level: 2
+    table:
+      columns: [What you see, What it means, What to do]
+      rows:
+        - ["Wrong user name or password.", The user name or password does not match., "Check both and try again. Ask your administrator if you are not sure of them."]
+        - ["Too many failed attempts. Wait a minute and try again.", Several attempts failed in a short time., "Wait a minute, then sign in again."]
+        - ["Cannot reach the console. Check the connection and try again.", The browser cannot reach the console., Check your network connection. Tell your administrator if it continues.]
+        - ["The Operator sign-in page appears while you work", Your session has ended., Sign in again.]
+
+  - heading: Sites and cameras
+    level: 2
+    table:
+      columns: [What you see, What it means, What to do]
+      rows:
+        - ["**Offline** next to a site", The site box has stopped reporting to the console., Tell your administrator. Alerts from that site cannot reach you until it reports again.]
+        - ["**Partly online** and a line such as \"1 of 2 cameras offline\"", "The site box reports, but one or more of its cameras is down.", Tell your administrator which camera is offline.]
+        - ["**Config error** next to a site", "A change to the site's settings could not be loaded. The site keeps working with its last good settings.", Tell your administrator.]
+        - ["**Clock skew** next to a site", "The site's clock is wrong. Its times are replaced by the console's time and marked approximate.", Tell your administrator.]
+        - ["\"Camera offline\" on a Live cameras tile", The camera or its site box has stopped reporting., Tell your administrator.]
+    screenshot: alerts-navy.png
+    crop: [240, 116, 320, 236]
+    caption: Sites shown Offline, Online and Partly online. Sample data from test footage.
+
+  - heading: Sound and phone alerts
+    level: 2
+    table:
+      columns: [What you see, What it means, What to do]
+      rows:
+        - ["**Click to enable sound**", The browser has not allowed sound yet., Click the page once.]
+        - ["**Muted**", The alert tone is switched off., Click **Muted** to turn it back on.]
+        - ["**Push off**", Phone alerts are not set up for this console., Ask your administrator if you expect phone alerts.]
+        - ["No phone alert for an ALERT", "The phone is not connected to Tailscale, notifications are not allowed, or Focus is holding it back.", "Check the phone (see \"Make sure phone alerts get through\"). The incident is in the console either way."]
+        - ["A phone alert without its photo", "The photo was not ready in time, the site used its photo allowance for the hour, or photos are switched off.", The snapshot is in the console.]
+
+  - heading: Get help
+    body: |
+      The sign-in page shows your support contact under **Support**. You can also reach us:
+
+      **{{legal_name}}**
+
+      Email {{email}} · Phone {{phone}} · {{website}}

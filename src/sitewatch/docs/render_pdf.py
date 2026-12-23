@@ -2,6 +2,7 @@
 
 import tempfile
 from pathlib import Path
+from typing import cast
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
 from markupsafe import Markup
@@ -16,13 +17,19 @@ FONTS_DIR = Path(__file__).resolve().parents[1] / "console" / "static" / "fonts"
 PLEX_WEIGHTS = {400: "Regular", 500: "Medium", 600: "SemiBold", 700: "Bold"}
 
 
+MONO_FAMILY = "IBM Plex Mono"
+
+
 def font_face_css(family: str = "IBM Plex Sans") -> str:
-    """@font-face rules for the console's IBM Plex Sans woff2 files, as file:// URLs."""
+    """@font-face rules for the console's IBM Plex woff2 files, as file:// URLs: Sans in four
+    weights, and Mono (regular) for commands and file contents."""
     rules: list[str] = []
-    for weight, style in PLEX_WEIGHTS.items():
-        url = (FONTS_DIR / f"IBMPlexSans-{style}.woff2").as_uri()
+    faces = [(family, weight, f"IBMPlexSans-{style}") for weight, style in PLEX_WEIGHTS.items()]
+    faces.append((MONO_FAMILY, 400, "IBMPlexMono-Regular"))
+    for name, weight, stem in faces:
+        url = (FONTS_DIR / f"{stem}.woff2").as_uri()
         rules.append(
-            f'@font-face {{ font-family: "{family}"; font-style: normal; font-weight: {weight};'
+            f'@font-face {{ font-family: "{name}"; font-style: normal; font-weight: {weight};'
             f' src: url("{url}") format("woff2"); }}'
         )
     return "\n".join(rules)
@@ -39,7 +46,13 @@ def css_string(value: str) -> str:
     return '"' + "".join(out) + '"'
 
 
-def build_html(prepared: Prepared, templates_dir: Path = TEMPLATES_DIR) -> str:
+def build_html(
+    prepared: Prepared,
+    templates_dir: Path = TEMPLATES_DIR,
+    toc_pages: dict[int, int] | None = None,
+) -> str:
+    """The document's HTML. ``toc_pages`` maps section index to page number for the contents
+    list (``write_pdf`` measures it with a first rendering); missing pages print blank."""
     env = Environment(
         loader=FileSystemLoader(templates_dir),
         autoescape=select_autoescape(["html", "j2"], default_for_string=True, default=True),
@@ -55,12 +68,13 @@ def build_html(prepared: Prepared, templates_dir: Path = TEMPLATES_DIR) -> str:
         f" --ink: {brand.colors.ink}; --ink-2: {brand.colors.ink_2};"
         f" --muted: {brand.colors.muted}; --line: {brand.colors.line};"
         f" --panel: {brand.colors.panel}; --alert: {brand.colors.alert_red};"
-        f' --font: "{brand.font.family}", {brand.font.fallback}, sans-serif; }}'
+        f' --font: "{brand.font.family}", {brand.font.fallback}, sans-serif;'
+        f' --mono: "{MONO_FAMILY}", monospace; }}'
     )
     footer = f"@page {{ @bottom-left {{ content: {css_string(prepared.footer)}; }} }}"
     style = Markup("\n".join([font_face_css(brand.font.family), variables, css, footer]))
     return env.get_template(template_name(prepared, templates_dir)).render(
-        p=prepared, brand=brand, style=style
+        p=prepared, brand=brand, style=style, toc_pages=toc_pages or {}
     )
 
 
@@ -70,8 +84,9 @@ def template_name(prepared: Prepared, templates_dir: Path = TEMPLATES_DIR) -> st
     return own if (templates_dir / own).is_file() else "base.html.j2"
 
 
-def render_pdf(html: str, out: Path) -> None:
-    """Print ``html`` to ``out`` as US Letter; local file:// fonts and images are allowed."""
+def render_pdf(html: str, out: Path, outline: bool = False) -> None:
+    """Print ``html`` to ``out`` as US Letter; local file:// fonts and images are allowed.
+    ``outline`` adds PDF bookmarks from the headings (a reader's navigation pane)."""
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="wardline-docs-") as tmp:
         page_file = Path(tmp) / "page.html"
@@ -83,11 +98,66 @@ def render_pdf(html: str, out: Path) -> None:
                 page.goto(page_file.as_uri(), wait_until="load")
                 page.evaluate("document.fonts.ready.then(() => true)")
                 page.pdf(
-                    path=str(out), format="Letter", print_background=True, prefer_css_page_size=True
+                    path=str(out),
+                    format="Letter",
+                    print_background=True,
+                    prefer_css_page_size=True,
+                    outline=outline,
+                    tagged=outline,
                 )
             finally:
                 browser.close()
 
 
+def outline_pages(path: Path) -> list[tuple[str, int]]:
+    """(title, 1-based page) for every bookmark of a PDF, in document order."""
+    from pypdf import PdfReader
+    from pypdf.generic import Destination
+
+    reader = PdfReader(str(path))
+    found: list[tuple[str, int]] = []
+
+    def walk(items: list[object]) -> None:
+        for item in items:
+            if isinstance(item, list):
+                walk(cast(list[object], item))
+            elif isinstance(item, Destination):
+                page: int | None = reader.get_destination_page_number(item)
+                if page is not None:
+                    found.append((" ".join(str(item.title).split()), page + 1))
+
+    walk(cast(list[object], reader.outline))
+    return found
+
+
+def section_pages(prepared: Prepared, path: Path) -> dict[int, int]:
+    """Section index -> page, matching the sections' headings to the PDF bookmarks in order;
+    -1 is the Sources list."""
+    outline = outline_pages(path)
+    pages: dict[int, int] = {}
+    pos = 0
+    headings = [(i, s.heading) for i, s in enumerate(prepared.sections)]
+    if prepared.footnotes:
+        headings.append((-1, "Sources"))
+    for i, text in headings:
+        heading = " ".join(text.split())
+        for j in range(pos, len(outline)):
+            if outline[j][0] == heading:
+                pages[i] = outline[j][1]
+                pos = j + 1
+                break
+    return pages
+
+
 def write_pdf(doc: DocContent, brand: Brand, screens_dir: Path, out: Path) -> None:
-    render_pdf(build_html(prepare(doc, brand, screens_dir)), out)
+    prepared = prepare(doc, brand, screens_dir)
+    if not doc.contents:
+        render_pdf(build_html(prepared), out)
+        return
+    # Two passes: render once to find the page of each heading, then print the contents list
+    # with those page numbers. The contents list has the same lines both times.
+    with tempfile.TemporaryDirectory(prefix="wardline-docs-") as tmp:
+        first = Path(tmp) / "first.pdf"
+        render_pdf(build_html(prepared, toc_pages={}), first, outline=True)
+        pages = section_pages(prepared, first)
+    render_pdf(build_html(prepared, toc_pages=pages), out, outline=True)

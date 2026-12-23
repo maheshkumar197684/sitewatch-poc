@@ -1,0 +1,806 @@
+# Admin and installation guide (the technical team that installs and runs the site box and
+# console). PDF and DOCX twins. Steps come only from README.md, docs/demo-*.md, .env.example,
+# docker-compose.yml, config/ and src/sitewatch/cli.py; where the repository has no tested
+# procedure the guide says that Wardline support does it. Every number in prose carries a
+# footnote naming its repo source (tests/docs/test_guides.py). Placeholders only: never a real
+# password, key, camera URL or address. Coming-soon features are written as {{feature:<key>}}.
+id: admin-install-guide
+kind: guide
+edition: technical
+title: Wardline admin and installation guide
+subtitle: >-
+  Install and run the Wardline site box and console: requirements, cameras, network, settings,
+  sites and rules, phone alerts, updates, backups and troubleshooting.
+formats: [pdf, docx]
+contents: true
+footnotes:
+  readme_setup: "README.md, Setup"
+  readme_stack: "README.md, Demo stack (Docker Compose)"
+  readme_memory: "README.md, Memory caps"
+  readme_ui: "README.md, Guard console UI"
+  readme_versions: "README.md, Pinned versions"
+  runbook_check: "docs/demo-runbook.md, Pre-call checklist"
+  runbook_start: "docs/demo-runbook.md, Start sequence"
+  runbook_time: "docs/demo-runbook.md, DEMO_SITE_TIME"
+  runbook_live: "docs/demo-runbook.md, Switching to the customer's cameras"
+  runbook_shutdown: "docs/demo-runbook.md, Shutdown"
+  push: "docs/demo-push.md (settings, phone app, test, delivery, privacy, troubleshooting)"
+  iphone: "docs/demo-iphone.md (RTSP URL rules, zone drawing)"
+  enrich: "docs/demo-enrich.md (AI descriptions)"
+  env: ".env.example (setting names and meanings)"
+  compose: "docker-compose.yml (services, profiles, published ports, health checks)"
+  cli: "src/sitewatch/cli.py (the sitewatch commands)"
+  site_file: "config/sites/construction-b.yaml (site file structure)"
+  rule_file: "config/rules/templates/construction.yaml (rule template structure)"
+  console_sites: "config/console/sites.example.yaml (the console's site list)"
+  frigate: "config/frigate/live.yml (cameras, zones, detection and retention)"
+  agent: "src/sitewatch/site_agent/agent.py (settings reload keeps the last good settings)"
+  spec_poc: "docs/superpowers/specs/2026-12-21-ai-cctv-monitoring-poc-design.md (architecture, tested hardware)"
+  spec_docs: "docs/superpowers/specs/2026-12-24-wardline-documents-design.md (hardware sizing)"
+  customer: "docs/customer-request.md (what to ask the customer for)"
+sections:
+  - heading: About this guide
+    body: |
+      This guide is for the technical team that installs and runs Wardline: the site box
+      beside the cameras and the console that operators use. It covers the reference
+      installation, the Docker Compose stack shipped in the Wardline installation folder, in
+      which the site box and the console run on one host.
+
+      - Run every command from the installation folder: in PowerShell on Windows, or in a
+        shell on Linux.
+      - Text in angle brackets is a placeholder, for example `<site_id>` or
+        `<camera-password>`. Replace it with your own value.
+      - Wardline is the product name that customers and operators see. The code, the commands,
+        the settings and the services keep the internal name `sitewatch`.
+      - Secrets live only in the settings file, `.env`. Never paste a password, key or camera
+        URL into chat, a commit, a ticket or a shared screen.
+
+      The user guide covers the console pages and the operator's actions.
+
+  - heading: How Wardline fits together
+    body: |
+      Wardline has two parts: a site box at each site and a central console. The site box only
+      makes outbound connections. Detection and rules keep working on the site box with no
+      internet connection, and its outbox sends what it holds when the link returns.
+
+      The stack runs as containers. The table lists each service by its name in
+      `docker-compose.yml`.[^compose]
+    table:
+      columns: [Service, Role, Profile]
+      rows:
+        - ["`frigate`", "Reads each camera's sub-stream over RTSP, detects people and vehicles, and keeps recordings and snapshots on the site box.", Always]
+        - ["`mosquitto`", Carries Frigate's events to the site agent. Requires a login and is not published to the host., Always]
+        - ["`site-agent`", "Applies the site's rules, gives each detection a verdict and sends incidents, snapshots, clips and heartbeats to the console through its outbox.", Always]
+        - ["`console`", "Stores incidents, snapshots, clips and the audit trail, and serves the operator pages.", Always]
+        - ["`ntfy`", Self-hosted push server for phone alerts., "`notify`"]
+        - ["`ollama`, `enricher`", "Optional AI descriptions from a local vision model. Never on the alert path.", "`enrich`"]
+        - ["`mediamtx`, `sim`", "Simulated cameras for demonstrations. Not used with real cameras.", "`demo`"]
+
+  - heading: Requirements
+    body: |
+      Check these before the installation visit.
+
+  - heading: Site box hardware and software
+    level: 2
+    body: |
+      The site box runs Docker: Windows 11 with Docker Desktop (WSL2), or Linux or a Raspberry
+      Pi 5 with Docker Engine and the compose plugin. The host-side tools and checks need uv
+      0.14.[^readme_setup] Wardline is designed for x86 machines and the Raspberry Pi 5; so far
+      it has been tested on x86 only.[^spec_poc]
+
+      Frigate runs under a memory cap, set by `FRIGATE_MEM_LIMIT`, 2560 MB by default. Leave at
+      least 1.5 GB for the operating system, the site agent and the console.[^readme_memory]
+      Size the disk for the recording retention (see "Where data is kept").
+    table:
+      columns: [Site box, Detection streams, Notes]
+      rows:
+        - ["Laptop-class x86 box (tested: Intel Core i7-8550U, 4 cores, 16 GB RAM)[^spec_poc]", "Up to 4 sub-streams, detected on the processor[^runbook_live]", The configuration we test on]
+        - ["Raspberry Pi 5, 8 GB, with the Hailo‑8L accelerator[^readme_memory]", "Target hardware, not yet tested", "Start with `FRIGATE_MEM_LIMIT=2g`"]
+        - ["Raspberry Pi, 4 GB[^readme_memory]", "Guidance only, not yet tested: at most 2 to 3 sub-streams", "`FRIGATE_MEM_LIMIT=1536m` and a smaller recording cache"]
+        - ["Sites with 20 or more cameras[^spec_docs]", "Guidance: a detection accelerator or several site boxes", Sized with Wardline support]
+
+  - heading: Cameras
+    level: 2
+    body: |
+      - Each camera must offer an RTSP stream. Use its **sub-stream**: low resolution, for
+        example 640 x 360, H.264 preferred.[^runbook_live]
+      - Ask for a dedicated **read-only** camera account. The password goes only into `.env`.
+      - Nothing changes on the customer's recorder or firewall: no port forwarding and no
+        inbound firewall rule.[^customer]
+
+  - heading: Network
+    level: 2
+    body: |
+      The site box only makes outbound connections. In the reference installation the site box
+      and console run on the same host. When they run on separate hosts, the link must be
+      protected with HTTPS, which is configured during installation; this reference stack does
+      not include it. Wardline support sets up that HTTPS link with you; this guide does not
+      include steps for it.
+
+      Only the console and Frigate's signed-in interface are published on the host, on the
+      loopback address. The one exception is the push server, which phones must reach: it
+      listens only on loopback or a Tailscale address, never on all interfaces, and requires a
+      login.[^compose]
+    table:
+      columns: [Connection, Protocol and port, Notes]
+      rows:
+        - ["Cameras to site box", "RTSP, on the port set on the camera, commonly 554[^runbook_live]", Sub-stream through a read-only account]
+        - ["Operators to console", "HTTP on port 8080, loopback only[^compose]", "Open `http://127.0.0.1:8080` on the host"]
+        - ["Installers to Frigate", "HTTPS on port 8971, loopback only[^compose]", "Frigate's own sign-in, user `admin`"]
+        - ["Phones to push server", "HTTP on port 2586 inside Tailscale[^push]", Encrypted by Tailscale]
+        - ["Remote camera network", "Tailscale subnet router[^runbook_live]", Limited to the camera subnet]
+        - ["Internal only", "MQTT 1883, Frigate API 5000, video relay 1984[^compose]", Not published to the host]
+
+  - heading: Install the site box and console
+    body: |
+      Follow these sections in order on the host that will run the stack.
+
+  - heading: Prepare the host
+    level: 2
+    body: |
+      1. Install Docker: Docker Desktop with WSL2 on Windows 11, or Docker Engine and the
+         compose plugin on Linux or a Raspberry Pi 5.[^readme_setup]
+      2. Install uv 0.14.[^readme_setup]
+      3. Copy the Wardline installation folder, supplied by Wardline support, to the host.
+      4. Open a terminal in that folder.
+      5. Install the host-side tools:
+
+      ```
+      uv sync
+      ```
+
+  - heading: Create the data folders on Linux
+    level: 2
+    body: |
+      On Linux, Docker creates missing data folders as `root`, and the Wardline containers then
+      cannot write to them. Create them and hand them to the container users before the first
+      start. Docker Desktop on Windows does not need this.[^readme_setup]
+
+      ```
+      DATA=/srv/cctv-data      # the same folder as SITEWATCH_DATA_DIR in .env
+      sudo mkdir -p "$DATA"/{db,media,outbox,results,clips,ntfy,frigate}
+      sudo chown 10001:10001 "$DATA"/{db,media,outbox,results,clips}
+      sudo chown 1000:1000 "$DATA"/ntfy
+      ```
+
+  - heading: Create the settings file
+    level: 2
+    body: |
+      1. Copy `.env.example` to `.env`. In PowerShell: `copy .env.example .env`.
+      2. Set `SITEWATCH_DATA_DIR` to the host folder for runtime data. Do not use a OneDrive
+         folder.[^env]
+      3. Set `MQTT_PASSWORD` and `SITEWATCH_SESSION_SECRET` to long random values. The session
+         secret needs at least 32 characters; use 48 or more. The MQTT password must not
+         contain spaces.[^env] To generate a value:
+
+      ```
+      uv run python -c "import secrets; print(secrets.token_urlsafe(48))"
+      ```
+
+      4. For real cameras, set `FRIGATE_PROFILE=live` and leave `DEMO_SITE_TIME` empty, so
+         every site runs on its real local time.[^runbook_time]
+      5. Leave `NTFY_URL` empty for now. Phone alerts are set up later.[^env]
+
+      > **Quoting.** Wrap any value that contains `$` (an argon2 hash) or quotes (the
+      > `SITE_API_KEYS` JSON) in single quotes, so Docker Compose takes it literally.[^env]
+
+  - heading: Set the operator sign-in
+    level: 2
+    body: |
+      The console has one operator sign-in today. Separate accounts come with
+      {{feature:user_management}}.
+
+      1. Set `SITEWATCH_OPERATOR_USER` to the user name, for example `operator`.
+      2. Create the password hash. Type the password twice when asked:
+
+      ```
+      uv run sitewatch hash-password
+      ```
+
+      3. Put the printed hash in `.env`, in single quotes:
+         `SITEWATCH_OPERATOR_PASSWORD_HASH='<argon2-hash>'`.
+      4. Give the password to the operators through a channel you trust. The settings file
+         keeps only the hash.
+
+      > The sign-in page shows a support line. Set it with `SITEWATCH_SUPPORT_CONTACT` (an
+      > email address or phone number). Until it is set, the page shows the placeholder
+      > "[Support email]".
+    screenshot: login-navy.png
+    crop: [0, 1010, 224, 70]
+    caption: The support line on the sign-in page, before SITEWATCH_SUPPORT_CONTACT is set.
+
+  - heading: Create a key for each site
+    level: 2
+    body: |
+      Each site box sends its incidents with its own key. The console keeps only a hash of
+      each key, in `config/console/sites.yaml`.
+
+      1. Make sure the site is listed in `config/console/sites.example.yaml` (see "The
+         console's site list").
+      2. Create the key:
+
+      ```
+      uv run sitewatch new-site-key <site_id>
+      ```
+
+      3. Copy the printed key. It is shown once. The command also creates
+         `config/console/sites.yaml` from the example file if it does not exist yet, and
+         writes the key's hash into it.
+      4. Put the key in `SITE_API_KEYS` in `.env`, a JSON object of site id to key, in single
+         quotes: `SITE_API_KEYS='{"<site_id>": "<site-key>"}'`.
+      5. Repeat for every site.
+
+      Create `config/console/sites.yaml` before the first start. Otherwise Docker creates a
+      folder in its place.[^compose]
+
+  - heading: Start the stack
+    level: 2
+    body: |
+      1. Build the Wardline image and start the services:
+
+      ```
+      docker compose up -d --build
+      ```
+
+      2. Check the services until every one reads `(healthy)`. Frigate can take up to 3
+         minutes on a cold start.[^runbook_start]
+
+      ```
+      docker compose ps
+      ```
+
+      3. Open `http://127.0.0.1:8080` in a browser on the host and sign in with the operator
+         account.[^readme_stack]
+      4. On the Alerts page, check the **Sites** panel: each site with a running site box reads
+         **Online**.
+
+  - heading: Connect cameras
+    body: |
+      Real cameras replace the simulated ones. The reference configuration has four camera
+      slots, one per reference site, in `config/frigate/live.yml`.[^runbook_live]
+
+  - heading: Ask for the camera details
+    level: 2
+    body: |
+      For each camera, ask for the make and model, the codec and the sub-stream URL, with a
+      read-only account. Typical sub-stream paths are below. Confirm them for the make and
+      model.[^runbook_live]
+
+      A full URL starts with `rtsp://`, then the read-only account as `<user>:<password>`,
+      then the `@` sign, then the camera address, the port and the path.
+    table:
+      columns: [Make, Port and typical sub-stream path]
+      rows:
+        - [Hikvision, "`<camera-ip>:554/Streaming/Channels/102`"]
+        - ["Dahua, Amcrest", "`<camera-ip>:554/cam/realmonitor?channel=1&subtype=1`"]
+        - [Axis, "`<camera-ip>/axis-media/media.amp?resolution=640x360`"]
+
+  - heading: Reach a remote camera network
+    level: 2
+    body: |
+      When the cameras are on the customer's network and the site box is not, use Tailscale.
+      No port forwarding is needed on the customer's recorder.
+
+      1. The customer installs Tailscale on a machine on the camera network.
+      2. On that machine they enable a subnet router for the camera subnet only, and approve
+         the route in their Tailscale admin console:
+
+      ```
+      tailscale up --advertise-routes=<camera-subnet>
+      ```
+
+      3. On the site box, check that their machine is visible and answers:
+
+      ```
+      tailscale status
+      tailscale ping <their-machine>
+      ```
+
+  - heading: Add a camera stream
+    level: 2
+    body: |
+      1. Put the URL in `.env` only, in the slot of the camera it replaces, for example
+         `FRIGATE_RTSP_CON_YARD=<rtsp-url>`.
+      2. URL-encode special characters in the password: `@` as `%40` and `/` as `%2F`. Avoid
+         `$`, which Docker Compose would read as a variable.[^iphone]
+      3. Check the stream from the host. The command reads the URL from the setting, never
+         from the command line. It prints the codec and resolution with the credentials
+         hidden, and exits with an error and hints if the camera does not answer.
+
+      ```
+      uv run --env-file .env sitewatch check-rtsp --env FRIGATE_RTSP_CON_YARD
+      ```
+
+      4. For a slot with no camera, comment out its camera block in
+         `config/frigate/live.yml`. Frigate rejects an empty input. That site then shows
+         offline.
+      5. Restart the stack with `docker compose up -d`.
+
+  - heading: Add a camera beyond the four slots
+    level: 2
+    body: |
+      1. Add a `FRIGATE_RTSP_<NAME>` setting in `.env`.
+      2. Add the same name to the `environment:` list of the `frigate` service in
+         `docker-compose.yml`.
+      3. Add a camera block to `config/frigate/live.yml`.
+      4. Add the camera, with its zones, under its site in `config/sites/<site>.yaml`.
+      5. Restart Frigate with `docker compose restart frigate`. The site agent reloads the
+         site file by itself.[^runbook_live]
+
+  - heading: Draw the zones
+    level: 2
+    body: |
+      Zones are the areas of a camera view that rules refer to, such as a perimeter or a door.
+      The reference zones are provisional: redraw them against each real camera view. The
+      Frigate settings file is mounted read-only, so you draw on an editable copy and then copy
+      the coordinates back.[^iphone]
+
+      1. Stop the stack: `docker compose down`.
+      2. Make the editable copy:
+
+      ```
+      uv run --env-file .env sitewatch-sim zones-edit --profile live
+      ```
+
+      3. Start with the zone override file:
+
+      ```
+      docker compose -f docker-compose.yml -f docker-compose.zones.yml up -d
+      ```
+
+      4. Open Frigate at `https://127.0.0.1:8971` and sign in as `admin`. The first start
+         prints the password in `docker compose logs frigate`.
+      5. In **Settings**, open **Masks / Zones**, draw each zone on the camera view and save.
+      6. Copy only the `zones:` coordinates of each camera from the editable copy, under
+         `SITEWATCH_DATA_DIR` in `frigate-edit/config.yml`, into `config/frigate/live.yml`.
+         Write `1` as `1`, never as `1.000`.[^iphone]
+      7. Stop the stack again, then start it without the override file: `docker compose up -d`.
+
+      Keep each camera fixed after drawing. If it moves, redraw its zones.
+
+  - heading: Configure sites and rules
+    body: |
+      Sites and rules are YAML files on the site box. Wardline staff set them up during
+      installation. {{feature:self_service_zones_rules}}: until then, changes are made in
+      these files.
+
+  - heading: Site files
+    level: 2
+    body: |
+      Each site has a file in `config/sites/`, named after the site.[^site_file]
+    table:
+      columns: [Field, Meaning]
+      rows:
+        - ["`site_id`", "The site's id, as used in `SITE_API_KEYS` and the console's site list"]
+        - ["`name`", The site name operators see]
+        - ["`template`", "The rule template for the site type: `construction`, `warehouse`, `retail` or `care`"]
+        - ["`timezone`", "The site's time zone, for example `America/Denver`"]
+        - ["`monitoring_schedule`", "`windows` with a `start` and an `end` time each, in the site's local time"]
+        - ["`cameras`", "Each camera's `name` (as in the Frigate settings) and its `zones`"]
+
+  - heading: Example site file
+    level: 3
+    body: |
+      The monitoring window below runs from 6:00 PM to 6:00 AM site time.[^site_file]
+
+      ```
+      site_id: construction-b
+      name: Construction B
+      template: construction
+      timezone: America/Denver
+      monitoring_schedule:
+        windows:
+          - start: "18:00"
+            end: "06:00"
+      cameras:
+        - name: con_yard
+          zones: [perimeter, equipment_yard]
+      ```
+
+  - heading: Rule templates
+    level: 2
+    body: |
+      Each site type has a rule template in `config/rules/templates/`. A rule raises an
+      incident when the objects it names stay in its zones during monitored hours.[^rule_file]
+    table:
+      columns: [Field, Meaning]
+      rows:
+        - ["`site_type`", "The template's site type"]
+        - ["`id`", "The rule id that operators see under Why, for example `CON-01`"]
+        - ["`description`", What the rule looks for]
+        - ["`objects`", "The objects it applies to, for example `person`, or `car` and `truck`"]
+        - ["`zones`", The zones it watches]
+        - ["`min_duration_s`", "The number of seconds an object must stay in the zone before the rule fires. Leave it out to fire at once"]
+
+  - heading: Example rule template
+    level: 3
+    body: |
+      ```
+      site_type: construction
+      rules:
+        - id: CON-01
+          description: After-hours person in perimeter or equipment yard
+          objects: [person]
+          zones: [perimeter, equipment_yard]
+          min_duration_s: 5
+      ```
+
+  - heading: The console's site list
+    level: 2
+    body: |
+      The console knows each site from `config/console/sites.yaml`, made from
+      `config/console/sites.example.yaml`: `site_id`, `name`, `site_type`, `timezone` and
+      `key_hash`. The `key_hash` is written by `sitewatch new-site-key`. A site with an empty
+      `key_hash` cannot send anything.[^console_sites]
+
+  - heading: How changes take effect
+    level: 2
+    body: |
+      - **Site and rule files** are reloaded by the site agent when they change. Each change is
+        recorded in the audit trail.[^runbook_live]
+      - **A file with an error** is not loaded. The site agent keeps the last good settings and
+        the console shows **Config error** next to the site, with the error. Correct the file
+        and the badge goes away at the next reload.[^agent]
+      - **Adding or removing a site** needs a restart of the site agent:
+        `docker compose restart site-agent`.[^agent]
+      - **Camera and zone changes** in `config/frigate/live.yml` need a restart of Frigate:
+        `docker compose restart frigate`.[^runbook_live]
+      - **Settings** in `.env` take effect when the services start again:
+        `docker compose up -d`.
+
+  - heading: Set up phone alerts
+    body: |
+      Each new ALERT can be pushed once to a guard phone. It goes through a self-hosted ntfy
+      server (profile `notify`) and reaches the phone over Tailscale, an encrypted private
+      network between your own devices. ntfy speaks plain HTTP, so it is never exposed on a
+      shared network.[^push]
+
+  - heading: Before you start
+    level: 2
+    body: |
+      1. Install Tailscale on the host and sign in.
+      2. Install Tailscale on the guard phone, sign in with the **same account** and turn the
+         VPN on.
+      3. On the host, read its Tailscale address:
+
+      ```
+      tailscale ip -4
+      ```
+
+      > **Use the Tailscale address.** Some phone hotspots and mobile carriers hand out
+      > addresses from the same 100.x.y.z range to the Wi-Fi adapter. Take the address from
+      > `tailscale ip -4` or from the Tailscale adapter, never from the Wi-Fi adapter.[^push]
+
+  - heading: Phone alert settings
+    level: 2
+    body: |
+      Set these in `.env`, then restart the stack with the `notify` profile.[^env]
+
+      1. `NTFY_URL=http://ntfy:80`, the push server inside the stack.
+      2. `NTFY_TOPIC`: a random topic of at least 24 letters, digits, `-` or `_`. The console
+         refuses the example value.[^env] To generate one:
+
+      ```
+      uv run python -c "import secrets; print('sitewatch-' + secrets.token_hex(12))"
+      ```
+
+      3. `NTFY_PUBLISHER_USER` and `NTFY_PUBLISHER_PASSWORD`: the account the console sends
+         with. It can only write to the topic.
+      4. `NTFY_PHONE_USER` and `NTFY_PHONE_PASSWORD`: the account the phone reads with. It can
+         only read the topic.
+      5. `NTFY_BIND=<tailscale-ip>` and `NTFY_BASE_URL=http://<tailscale-ip>:2586`. The base
+         URL must match, character for character, the server URL typed into the
+         phone.[^push]
+      6. Start the push server and restart the console:
+
+      ```
+      docker compose --profile notify up -d
+      ```
+
+      > **What you'll see.** The console's top strip reads **Push on**. The push server and
+      > the console refuse to start when `NTFY_BIND` is neither loopback nor a Tailscale
+      > address, and always refuse `0.0.0.0`.
+    screenshot: alerts-navy.png
+    crop: [1630, 0, 290, 56]
+    caption: The top strip shows Push off until phone alerts are set up. Sample data from test footage.
+
+  - heading: Set up the guard phone
+    level: 2
+    body: |
+      1. Install the **ntfy** app on the phone and keep Tailscale connected.
+      2. In ntfy, open **Settings**, then **Users**, then **Add user**. Enter the service URL
+         `http://<tailscale-ip>:2586` (exactly `NTFY_BASE_URL`), the `NTFY_PHONE_USER` value
+         and the phone password.[^push]
+      3. Tap **+** to subscribe. Enter the `NTFY_TOPIC` value, turn on **Use another server**
+         and enter the same URL.
+      4. Allow notifications when the phone asks.
+      5. Turn off Focus or Do Not Disturb during shifts, or allow ntfy in the Focus mode. You
+         can also turn on **Time Sensitive Notifications** for ntfy.
+
+  - heading: Send a test alert
+    level: 2
+    body: |
+      1. From the installation folder, send a test push:
+
+      ```
+      uv run --env-file .env sitewatch push-test
+      ```
+
+      2. Check that the command prints `push-test sent to` followed by the address and
+         `HTTP 200`, and that the phone shows "Wardline test".[^push]
+
+      The Audit page records each real phone alert as "push sent", "push failed" or "push
+      deferred".
+
+  - heading: Photos and privacy
+    level: 2
+    body: |
+      - **Photos expire.** The push server keeps each attached snapshot for at most 1 hour,
+        then deletes it. The console keeps its own copy.[^push]
+      - **Photo links need no login.** Whoever has a photo link can fetch the photo until it
+        expires. Over Tailscale only your own devices can reach the push server.[^push]
+      - **iPhone wake-ups** pass through ntfy.sh and carry only a message ID, never the title,
+        text or photo. The host needs internet access for this.[^push]
+      - **Text-only alerts.** To send no photos, set `NTFY_ATTACH_SNAPSHOT=false` and restart
+        the console.
+      - **No Tailscale.** A plain Wi-Fi fallback exists, but it sends the phone's password, the
+        alert text and the photo unencrypted. Use it only with Wardline support, on a network
+        you control.
+
+  - heading: Optional AI descriptions
+    body: |
+      A separate service can ask a local vision model to describe each ALERT and REVIEW
+      snapshot in a few sentences. The console shows the text under "AI description — verify
+      visually". It never delays an alert, and the text is never used for a verdict or a
+      phone alert. It runs on the host, with no cloud service.[^enrich]
+
+      1. Add the service key and its hash to `.env`. The key is never printed:
+
+      ```
+      uv run sitewatch new-enricher-key
+      ```
+
+      2. Start the services with the `enrich` profile:
+
+      ```
+      docker compose --profile enrich up -d --build
+      ```
+
+      3. Download the model once:
+
+      ```
+      docker compose exec ollama ollama pull qwen3-vl:2b-instruct
+      ```
+
+      4. Watch the service describe incidents: `docker compose logs -f enricher`.
+
+      The model is instructed not to describe faces or guess identity, age, gender or
+      ethnicity. That instruction is a prompt, not a server-side check, which is why the text
+      carries its label.[^enrich]
+
+  - heading: "{{feature:live_video}}"
+    body: |
+      {{feature:live_video}} will play smooth video from each camera in the console. The
+      console relays it from Frigate's video relay on the site box and never records it. When
+      the console runs on a separate host, it needs an encrypted tunnel, such as Tailscale, to
+      reach the relay at a remote site. The relay address is the setting
+      `SITEWATCH_VIDEO_RELAY_URL`.[^env]
+
+      It is not needed for alerts, phone alerts or Live cameras. Wardline support sets up
+      {{feature:live_video}} when it becomes available.
+
+  - heading: Run the stack
+    body: |
+      Each service has a health check, and Docker restarts a service that stops.[^compose]
+
+  - heading: Check health
+    level: 2
+    body: |
+      1. List the services and their health:
+
+      ```
+      docker compose ps
+      ```
+
+      2. In the console, check the **Sites** panel on the Alerts page. **Online** means the
+         site box and all its cameras report. **Partly online** means a camera is down.
+         **Offline** means the site box has stopped reporting.
+    screenshot: alerts-navy.png
+    crop: [240, 116, 320, 236]
+    caption: The Sites panel. Sample data from test footage.
+
+  - heading: Stop and start
+    level: 2
+    body: |
+      Stop every service, including phone alerts and AI descriptions:
+
+      ```
+      docker compose --profile notify --profile enrich down
+      ```
+
+      Start again with `docker compose up -d`, adding `--profile notify` or `--profile enrich`
+      for the services you use. Data and volumes are kept. Never add `-v` to `down` unless you
+      mean to delete Frigate's database and the AI model.[^runbook_shutdown]
+
+  - heading: Read the logs
+    level: 2
+    body: |
+      - Frigate, for camera, stream and detector errors: `docker compose logs frigate`.
+        Frigate hides credentials in its logs.[^iphone]
+      - The site agent, for settings errors: `docker compose logs site-agent`.
+      - AI descriptions: `docker compose logs -f enricher`.
+
+  - heading: Updates
+    body: |
+      Updates are delivered and applied with Wardline support. Each release pins every image
+      version in `docker-compose.yml` and every Python package in `uv.lock`, so a site box runs
+      exactly the versions it was tested with.[^readme_versions]
+
+      When Wardline support has placed an update in the installation folder, rebuild and start
+      with the same command as the first start, then check health:
+
+      ```
+      docker compose up -d --build
+      docker compose ps
+      ```
+
+      Settings in `.env`, the site and rule files and the data folder are kept across updates.
+
+  - heading: Backups and data
+    body: |
+      This release has no backup command. Wardline support agrees the backup method and
+      schedule with you. This section lists what holds data.
+
+  - heading: Where data is kept
+    level: 2
+    table:
+      columns: [Location, What it holds]
+      rows:
+        - ["`.env`", "Every secret: passwords, keys, the session secret and camera URLs. Store any copy as carefully as the original"]
+        - ["`config/console/sites.yaml`", The hash of each site key]
+        - ["`config/sites/`, `config/rules/templates/`, `config/frigate/`", "Sites, rules, cameras and zones"]
+        - ["`db` and `media` under `SITEWATCH_DATA_DIR`", "The console: incidents, snapshots, clips and the audit trail"]
+        - ["`outbox` under `SITEWATCH_DATA_DIR`", "The site agent's queue of items not yet delivered"]
+        - ["`frigate` under `SITEWATCH_DATA_DIR`", "Frigate's recordings and snapshots"]
+        - ["`ntfy` under `SITEWATCH_DATA_DIR`", "The push server's accounts, messages and photos, which expire"]
+        - ["Docker volumes `frigate-config` and `ollama-models`", "Frigate's database and the AI model"]
+
+  - heading: Retention
+    level: 2
+    body: |
+      No automatic expiry in this release: incident snapshots, clips and audit entries stay on
+      the console until removed. Recorded video stays on the site box, set in the Frigate
+      settings file. The shipped defaults keep recordings with motion for 3 days, keep no
+      recordings without motion, and keep Frigate's snapshots for 14 days.[^frigate] Phone
+      alert photos are deleted after at most 1 hour.[^push]
+
+  - heading: Security checklist
+    body: |
+      - Secrets only in `.env`. Never show `.env` on a shared screen.[^runbook_check]
+      - A read-only account for each camera.
+      - The console and Frigate stay on the loopback address, as published by
+        `docker-compose.yml`.
+      - `NTFY_BIND` is loopback or the Tailscale address, never `0.0.0.0`. Set it back to
+        `127.0.0.1` when phone alerts are not in use.[^push]
+      - When the site box and the console run on separate hosts, protect the link with HTTPS,
+        set up with Wardline support.
+      - Every response from the console carries a Content-Security-Policy, and the pages load
+        no third-party scripts.[^readme_ui]
+
+  - heading: Troubleshooting
+    new_page: true
+    body: |
+      Each row names a cause documented for the reference stack and its fix. For anything else,
+      contact Wardline support.
+
+  - heading: Start-up and settings
+    level: 2
+    table:
+      columns: [Symptom, Cause, Fix]
+      rows:
+        - ["`docker compose` stops with \"set … in .env\"", "A required setting is empty, for example `SITEWATCH_SESSION_SECRET` or `SITE_API_KEYS`.", "Fill it in `.env` (see \"Create the settings file\"), then `docker compose up -d`."]
+        - ["The console fails with a folder where `sites.yaml` should be", "`config/console/sites.yaml` did not exist at the first start, so Docker created a folder.", "Remove the folder, run `uv run sitewatch new-site-key <site_id>`, then start again."]
+        - ["Services cannot write their data on Linux", "The data folders were created by Docker as `root`.", "Create them and change their owners as in \"Create the data folders on Linux\"."]
+        - ["The MQTT broker does not start", "`MQTT_PASSWORD` contains whitespace.", "Choose a password without spaces."]
+        - ["A value with `$` or quotes is cut short", "Docker Compose read part of it as a variable.", "Wrap the value in single quotes in `.env`."]
+
+  - heading: Sites and cameras
+    level: 2
+    table:
+      columns: [Symptom, Cause, Fix]
+      rows:
+        - ["A site reads **Offline**", "Its site box has stopped reporting.", "`docker compose ps`: check that `site-agent` and `frigate` are healthy."]
+        - ["A site reads **Partly online**, or a tile reads \"Camera offline\"", "A camera stream is down.", "Run `sitewatch check-rtsp` for that camera, then read `docker compose logs frigate` for a bad stream URL or codec."]
+        - ["`check-rtsp` says the camera is unreachable", "The camera, the network path or the credentials.", "Check the network or Tailscale route, the port, the path and the read-only account."]
+        - ["**Config error** next to a site", "A site or rule file has an error. The site keeps its last good settings.[^agent]", "Correct the file named in the error. The badge clears at the next reload."]
+        - ["A new site does not appear", "Sites added or removed need a restart of the site agent.[^agent]", "`docker compose restart site-agent`."]
+
+  - heading: Frigate keeps restarting
+    level: 2
+    body: |
+      If Frigate's restart count climbs by one about every 3 minutes, a capture or detection
+      process dies each time it starts, and the health check restarts the container each
+      time.[^readme_memory]
+
+      1. Read the health log. It names the camera and the process:
+
+      ```
+      docker inspect -f '{{json .State.Health.Log}}' sitewatch-frigate-1
+      ```
+
+      2. Read `docker compose logs frigate` for that camera's stream or detector errors.
+      3. Look for out-of-memory events. If they appear, raise `FRIGATE_MEM_LIMIT` in `.env`:
+
+      ```
+      docker events --filter container=sitewatch-frigate-1
+      ```
+
+      To size the cap, run all cameras for an hour, read the steady memory use with
+      `docker stats --no-stream sitewatch-frigate-1`, and set the cap to about twice that
+      figure and at least 1 GB above it.[^readme_memory]
+
+  - heading: Sign-in
+    level: 2
+    table:
+      columns: [Symptom, Cause, Fix]
+      rows:
+        - ["\"Wrong user name or password.\"", "The user name or the password does not match `.env`.", "Check `SITEWATCH_OPERATOR_USER`. To reset the password, run `uv run sitewatch hash-password`, put the hash in `SITEWATCH_OPERATOR_PASSWORD_HASH` and restart with `docker compose up -d`."]
+        - ["\"Too many failed attempts. Wait a minute and try again.\"", "Several failed attempts in a short time.", "Wait a minute, then sign in again."]
+        - ["The console does not open in the browser", "The console is published on the loopback address only.", "Open `http://127.0.0.1:8080` on the host itself, and check `docker compose ps`."]
+
+  - heading: Phone alerts
+    level: 2
+    table:
+      columns: [Symptom, Cause, Fix]
+      rows:
+        - ["The top strip reads **Push off**", "`NTFY_URL` is empty, or the console was not restarted after it was set.", "Set it and run `docker compose --profile notify up -d`."]
+        - ["The push server or console stops: \"… is a LAN address\"", "`NTFY_BIND`, `NTFY_URL` or `NTFY_BASE_URL` is a plain-HTTP network address.", "Use the address from `tailscale ip -4`, and `http://ntfy:80` for `NTFY_URL`."]
+        - ["The console stops: \"NTFY_TOPIC must be random and at least 24 characters\"[^push]", The topic is the example value or too short., "Generate a topic, then update the subscription on the phone."]
+        - ["`push-test` says connection refused or timed out", "The push server is down, the address changed, or Tailscale is off on the host.", "`docker compose --profile notify ps`, check `NTFY_BIND` and `NTFY_BASE_URL`, and check Tailscale."]
+        - ["`push-test` says HTTP 401 or 403[^push]", The publisher account changed while the push server was running., "`docker compose --profile notify up -d ntfy`. The accounts are re-created from `.env` at every start."]
+        - ["The phone cannot add the server", "Tailscale is not connected on the phone, or with another account.", "Connect Tailscale on the phone with the host's account."]
+        - ["A phone alert arrives without its photo[^push]", "The snapshot was late, the site used its 30 photos for the hour, or `NTFY_ATTACH_SNAPSHOT=false`.", "The snapshot is in the console. Check the Audit page for the reason."]
+        - ["Audit shows \"push failed\"", "All retries failed, the error was a client error, or the console restarted mid-send.", "The incident is in the console as usual. Check the push server and its settings."]
+
+  - heading: Command reference
+    new_page: true
+    body: |
+      All commands run from the installation folder.[^cli]
+    table:
+      columns: [Command, What it does]
+      rows:
+        - ["`uv run sitewatch hash-password`", "Prints an argon2 hash of the operator password, typed twice[^cli]"]
+        - ["`uv run sitewatch new-site-key <site_id>`", "Creates a key for a site, prints it once and stores its hash in `config/console/sites.yaml`"]
+        - ["`uv run sitewatch new-enricher-key`", "Adds the AI description service key and its hash to `.env`, if absent. Never prints the key"]
+        - ["`uv run --env-file .env sitewatch check-rtsp --env <SETTING>`", "Checks the camera stream in a setting: reachable, codec, resolution. Credentials hidden"]
+        - ["`uv run --env-file .env sitewatch push-test`", "Sends a \"Wardline test\" phone alert"]
+        - ["`docker compose up -d --build`", Builds the Wardline image and starts the stack]
+        - ["`docker compose ps`", Lists the services and their health]
+        - ["`docker compose --profile notify --profile enrich down`", "Stops every service. Data and volumes are kept"]
+
+  - heading: Settings reference
+    body: |
+      The settings in `.env`, grouped as in `.env.example`. Secrets are marked.[^env]
+    table:
+      columns: [Setting, Meaning]
+      rows:
+        - ["`SITEWATCH_DATA_DIR`", "Host folder for runtime data: recordings, the console database and media, the outbox. Not in OneDrive"]
+        - ["`MQTT_USER`, `MQTT_PASSWORD`", "The MQTT broker account. Secret. No whitespace in the password"]
+        - ["`SITEWATCH_SESSION_SECRET`", "Signs the sign-in sessions. Secret. At least 32 characters[^env]"]
+        - ["`SITEWATCH_OPERATOR_USER`", The operator user name]
+        - ["`SITEWATCH_OPERATOR_PASSWORD_HASH`", "The argon2 hash of the operator password, in single quotes[^env]"]
+        - ["`SITEWATCH_SUPPORT_CONTACT`", The support line on the sign-in page]
+        - ["`SITE_API_KEYS`", "Each site's key, as a JSON object, in single quotes. Secret"]
+        - ["`DEMO_SITE_TIME`", "Demonstrations only: the time each site's clock starts at. Empty for a real installation"]
+        - ["`LIVE_ENABLED`", "Turns the Live cameras pictures on or off"]
+        - ["`FRIGATE_PROFILE`", "Which Frigate settings file to load: `live` for real cameras, `demo` for simulated ones"]
+        - ["`FRIGATE_MEM_LIMIT`", "Frigate's memory cap, 2560m by default[^env]"]
+        - ["`FRIGATE_RTSP_<NAME>`", "Each camera's RTSP URL. Secret"]
+        - ["`NTFY_URL`", "The push server inside the stack. Empty turns phone alerts off"]
+        - ["`NTFY_TOPIC`", "The random topic phone alerts are sent on"]
+        - ["`NTFY_PUBLISHER_USER`, `NTFY_PUBLISHER_PASSWORD`", "The console's push account. Secret"]
+        - ["`NTFY_PHONE_USER`, `NTFY_PHONE_PASSWORD`", "The phone's push account. Secret"]
+        - ["`NTFY_BIND`, `NTFY_BASE_URL`", "Where the push server listens and the URL the phone uses"]
+        - ["`NTFY_ATTACH_SNAPSHOT`", "Attach the snapshot photo to phone alerts, `true` or `false`"]
+        - ["`ENRICHER_KEY`, `SITEWATCH_ENRICHER_KEY_HASH`", "The AI description service key and its hash. Secret"]
+        - ["`SITEWATCH_VIDEO_RELAY_URL`", "The video relay that {{feature:live_video}} will use"]

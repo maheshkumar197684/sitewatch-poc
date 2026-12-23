@@ -116,18 +116,35 @@ def _check_crop(crop: list[int] | None, screenshot: str | None) -> None:
             raise ValueError("crop needs a screenshot")
 
 
+class Shot(_Model):
+    """A further screenshot of a section (``figures``), shown after the first one."""
+
+    screenshot: str
+    caption: str
+    # Show part of the screenshot, [x, y, width, height] in source pixels.
+    crop: list[int] | None = Field(default=None, min_length=4, max_length=4)
+
+    @model_validator(mode="after")
+    def _crop_is_a_box(self) -> "Shot":
+        _check_crop(self.crop, self.screenshot)
+        return self
+
+
 class Section(_Model):
     heading: str
+    level: Literal[1, 2, 3] = 1  # Heading 1/2/3 (PDF h2/h3/h4; the title is h1)
     body: str = ""
     screenshot: str | None = None
     caption: str | None = None
     features: list[str] = Field(default_factory=list[str])
     block: BrandBlock | None = None
-    table: Table | None = None  # PDF only
+    table: Table | None = None
     diagram: Diagram | None = None  # PDF only
-    new_page: bool = False  # PDF: start this section on a new page
-    # PDF only: show part of the screenshot, [x, y, width, height] in source pixels.
+    new_page: bool = False  # start this section on a new page (PDF and DOCX)
+    # Show part of the screenshot, [x, y, width, height] in source pixels. The PDF clips it;
+    # guides and DOCX embed a picture cropped in memory.
     crop: list[int] | None = Field(default=None, min_length=4, max_length=4)
+    figures: list[Shot] = Field(default_factory=list[Shot])  # more screenshots, in order
 
     @model_validator(mode="after")
     def _crop_is_a_box(self) -> "Section":
@@ -183,6 +200,7 @@ class DocContent(_Model):
     target_pages: int | None = None
     footnotes: dict[str, str] = Field(default_factory=dict[str, str])
     title_notes: str = ""  # speaker notes for the title slide (PPTX)
+    contents: bool = False  # a contents list after the cover (PDF page numbers, DOCX TOC field)
     sections: list[Section] = Field(default_factory=list[Section])
     slides: list[Slide] = Field(default_factory=list[Slide])
 
@@ -212,9 +230,6 @@ def load_content(path: Path) -> DocContent:
         raise BuildError(f"{path}: pptx output needs at least one slide")
     if "docx" in doc.formats:
         for i, s in enumerate(doc.sections, 1):
-            if s.table is not None or s.diagram is not None or s.crop is not None:
-                raise BuildError(
-                    f"{path}: section {i}: tables, diagrams and crops are PDF only"
-                    " (formats has docx)"
-                )
+            if s.diagram is not None:
+                raise BuildError(f"{path}: section {i}: diagrams are PDF only (formats has docx)")
     return doc

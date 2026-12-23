@@ -1,5 +1,7 @@
 """Turns one DocContent plus the Brand into the renderer-neutral form all three outputs share."""
 
+import base64
+import io
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -22,6 +24,12 @@ from sitewatch.docs.text import (
 )
 from sitewatch.docs.validate import validate_screens
 
+# Guide pictures (PDF and DOCX): the text column, the tallest a picture may be, and the scale
+# that keeps console text readable in print (125 px per inch: 13 px text prints at 7.5 pt).
+CONTENT_W_IN = 7.0
+FIGURE_MAX_H_IN = 3.8
+FIGURE_PX_PER_IN = 125
+
 
 @dataclass(frozen=True)
 class Figure:
@@ -29,6 +37,39 @@ class Figure:
     caption: str
     crop: tuple[int, int, int, int] | None = None  # x, y, width, height in source pixels
     size: tuple[int, int] | None = None  # source image width, height (set when cropped)
+
+    def pixel_size(self) -> tuple[int, int]:
+        """Width and height of what is shown: the crop, or the whole image."""
+        if self.crop is not None:
+            return self.crop[2], self.crop[3]
+        from PIL import Image
+
+        with Image.open(self.path) as img:
+            return img.size
+
+    def display_width_in(self) -> float:
+        """Printed width in inches: the text column, no taller than FIGURE_MAX_H_IN and no
+        larger than FIGURE_PX_PER_IN source pixels per inch. Guides use it in PDF and DOCX."""
+        w, h = self.pixel_size()
+        if self.crop is None:
+            return CONTENT_W_IN
+        return min(CONTENT_W_IN, FIGURE_MAX_H_IN * w / h, w / FIGURE_PX_PER_IN)
+
+    def png_bytes(self) -> bytes:
+        """The picture as PNG bytes, cropped in memory (no full screenshot behind a crop)."""
+        if self.crop is None:
+            return self.path.read_bytes()
+        from PIL import Image
+
+        x, y, w, h = self.crop
+        with Image.open(self.path) as img:
+            buf = io.BytesIO()
+            img.crop((x, y, x + w, y + h)).save(buf, format="PNG", optimize=True)
+        return buf.getvalue()
+
+    @property
+    def data_uri(self) -> str:
+        return "data:image/png;base64," + base64.b64encode(self.png_bytes()).decode("ascii")
 
     @property
     def crop_box_style(self) -> str:
@@ -63,6 +104,12 @@ class PSection:
     table: PTable | None = None
     diagram: str | None = None
     new_page: bool = False
+    level: int = 1
+    figures: list[Figure] = field(default_factory=list[Figure])  # after ``figure``
+
+    @property
+    def all_figures(self) -> list[Figure]:
+        return ([self.figure] if self.figure is not None else []) + self.figures
 
 
 @dataclass
@@ -187,6 +234,17 @@ def prepare(doc: DocContent, brand: Brand, screens_dir: Path) -> Prepared:
                 table=table,
                 diagram=s.diagram,
                 new_page=s.new_page,
+                level=s.level,
+                figures=[
+                    f
+                    for shot in s.figures
+                    if (
+                        f := _figure(
+                            screens_dir, shot.screenshot, shot.caption, brand, where, shot.crop
+                        )
+                    )
+                    is not None
+                ],  # fmt: skip
             )
         )
     slides = [_slide(doc, s, i, brand, screens_dir) for i, s in enumerate(doc.slides, 1)]

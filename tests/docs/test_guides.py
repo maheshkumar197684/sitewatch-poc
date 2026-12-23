@@ -1,0 +1,648 @@
+"""The two guides (D4): the user guide and the admin and installation guide, PDF and DOCX.
+
+Builds the real content files against the real brand.yaml and screenshots. Checks the topics
+the plan asks for, that every step names a real console label or command, the writing and
+privacy rules, and that the DOCX is a twin of the PDF (Word heading styles, same headings, same
+screenshots). Renderer features the guides need (heading levels, numbered steps, notes, code,
+DOCX tables and pre-cropped pictures, contents with page numbers) are unit-tested on fixtures.
+"""
+
+import io
+import re
+import shutil
+import zipfile
+from pathlib import Path
+
+import pytest
+import yaml
+from docx import Document
+from PIL import Image
+from pypdf import PdfReader
+
+from sitewatch.docs.checks import docx_text, pdf_text
+from sitewatch.docs.model import Brand, BuildError, DocContent, load_brand, load_content
+from sitewatch.docs.prepare import Figure, Prepared, PSection, prepare
+from sitewatch.docs.render_pdf import build_html, outline_pages
+from sitewatch.docs.text import Bullets, Code, Note, Para, Runs, Steps
+from tests.docs.conftest import REAL_BRAND, REPO, Workspace, tiny_content
+from tests.docs.test_catalogues import HYPE, PERFORMANCE
+
+CONTENT = REPO / "docs" / "wardline" / "content"
+SCREENS = REPO / "docs" / "wardline" / "screens"
+USER = CONTENT / "user-guide.yaml"
+ADMIN = CONTENT / "admin-install-guide.yaml"
+CONSOLE = REPO / "src" / "sitewatch" / "console"
+NUMBER = re.compile(r"\d")
+CLOCK = re.compile(r"\b\d{1,2}:\d{2}\b(?!\s?(?:AM|PM))")
+
+
+@pytest.fixture(scope="module")
+def brand() -> Brand:
+    return load_brand(REAL_BRAND)
+
+
+@pytest.fixture(scope="module")
+def guides(brand: Brand) -> dict[str, Prepared]:
+    return {
+        "user": prepare(load_content(USER), brand, SCREENS),
+        "admin": prepare(load_content(ADMIN), brand, SCREENS),
+    }
+
+
+@pytest.fixture(scope="module")
+def built(tmp_path_factory: pytest.TempPathFactory, chromium: None) -> tuple[list[str], Path]:
+    """Both guides built by the real pipeline into a temporary dist/ (other documents excluded)."""
+    from sitewatch.docs.pipeline import build
+
+    root = tmp_path_factory.mktemp("guides")
+    content = root / "content"
+    content.mkdir()
+    for src in (USER, ADMIN):
+        shutil.copy(src, content / src.name)
+    out = root / "dist"
+    return build(REAL_BRAND, content, SCREENS, out), out
+
+
+# --- helpers ----------------------------------------------------------------------------------
+
+
+def _units(s: PSection) -> list[tuple[str, Runs]]:
+    """Every prose unit of a section: heading, paragraph, bullet, step, note, table cell."""
+    from sitewatch.docs.text import Run
+
+    units: list[tuple[str, Runs]] = [("heading", (Run(s.heading),))]
+    for b in s.blocks:
+        if isinstance(b, Para):
+            units.append(("paragraph", b.runs))
+        elif isinstance(b, (Bullets, Steps)):
+            units += [(b.kind, item) for item in b.items]
+        elif isinstance(b, Note):
+            units.append(("note", b.runs))
+    if s.table is not None:
+        units += [("table row", tuple(r for cell in row for r in cell)) for row in s.table.rows]
+        units += [("table head", tuple(r for c in s.table.columns for r in c))]
+    for f in s.all_figures:
+        units.append(("caption", (Run(f.caption),)))
+    return units
+
+
+def _prose(runs: Runs) -> str:
+    return "".join(r.text for r in runs if not r.code and not r.sup)
+
+
+def _all_prose(p: Prepared) -> str:
+    return "\n".join(_prose(runs) for s in p.sections for _, runs in _units(s))
+
+
+def _all_text(p: Prepared) -> str:
+    """Everything, code included."""
+    parts: list[str] = [p.title, p.subtitle]
+    for s in p.sections:
+        parts += ["".join(r.text for r in runs) for _, runs in _units(s)]
+        parts += [b.text for b in s.blocks if isinstance(b, Code)]
+    return "\n".join(parts)
+
+
+def _headings(p: Prepared) -> list[str]:
+    return [s.heading.casefold() for s in p.sections]
+
+
+def _code(p: Prepared) -> str:
+    out: list[str] = []
+    for s in p.sections:
+        out += [b.text for b in s.blocks if isinstance(b, Code)]
+        out += [r.text for _, runs in _units(s) for r in runs if r.code]
+    return "\n".join(out)
+
+
+def _ui_text() -> str:
+    """The console's visible strings: templates without tags, plus the JavaScript sources."""
+    parts: list[str] = []
+    for path in sorted((CONSOLE / "templates").glob("*.html")):
+        text = path.read_text(encoding="utf-8")
+        text = re.sub(r"\{#.*?#\}|\{%.*?%\}", " ", text, flags=re.S)
+        parts.append(re.sub(r"<[^>]+>", "", text))
+    for path in sorted((CONSOLE / "static" / "js").rglob("*.js")):
+        parts.append(path.read_text(encoding="utf-8"))
+    parts.append((CONSOLE / "operator_api.py").read_text(encoding="utf-8"))  # false-alarm reasons
+    # The look switch reads "Look: " (base.html) plus the current look's name (common.js).
+    common = (CONSOLE / "static" / "js" / "common.js").read_text(encoding="utf-8")
+    names = re.search(r"LOOK_NAMES = \{([^}]*)\}", common)
+    assert names is not None
+    parts += [f"Look: {n}" for n in re.findall(r'"([A-Z][^"]+)"', names.group(1))]
+    return re.sub(r"\s+", " ", " ".join(parts))
+
+
+def _docx_headings(path: Path) -> list[tuple[int, str]]:
+    doc = Document(str(path))
+    out: list[tuple[int, str]] = []
+    for para in doc.paragraphs:
+        name = para.style.name if para.style is not None else ""
+        m = re.fullmatch(r"Heading (\d)", name)
+        if m:
+            out.append((int(m.group(1)), para.text))
+    return out
+
+
+def _docx_images(path: Path) -> list[tuple[int, int]]:
+    with zipfile.ZipFile(path) as z:
+        names = [n for n in z.namelist() if n.startswith("word/media/")]
+        return [Image.open(io.BytesIO(z.read(n))).size for n in names]
+
+
+def _pdf_image_count(path: Path) -> int:
+    return sum(len(page.images) for page in PdfReader(str(path)).pages)
+
+
+def _expected_headings(p: Prepared) -> list[tuple[int, str]]:
+    return [(s.level, s.heading) for s in p.sections] + ([(1, "Sources")] if p.footnotes else [])
+
+
+# --- the two documents ------------------------------------------------------------------------
+
+
+def test_guides_are_pdf_and_docx_with_contents(guides: dict[str, Prepared]) -> None:
+    user, admin = guides["user"].doc, guides["admin"].doc
+    assert (user.id, user.kind, user.edition) == ("user-guide", "guide", "business")
+    assert (admin.id, admin.kind, admin.edition) == ("admin-install-guide", "guide", "technical")
+    for doc in (user, admin):
+        assert sorted(doc.formats) == ["docx", "pdf"]
+        assert doc.contents
+        assert doc.sections[0].level == 1
+        assert {s.level for s in doc.sections} >= {1, 2}
+
+
+@pytest.mark.parametrize(
+    "topic",
+    [
+        "sign in", "look", "queue", "acknowledge", "escalate", "false alarm", "phone",
+        "live cameras", "audit", "coming soon", "troubleshoot",
+    ],
+)  # fmt: skip
+def test_user_guide_covers(guides: dict[str, Prepared], topic: str) -> None:
+    assert any(topic in h for h in _headings(guides["user"])), topic
+
+
+@pytest.mark.parametrize(
+    "topic",
+    [
+        "requirements", "install", "camera", "network", "settings", "site", "rule", "update",
+        "backup", "troubleshoot", "phone",
+    ],
+)  # fmt: skip
+def test_admin_guide_covers(guides: dict[str, Prepared], topic: str) -> None:
+    assert any(topic in h for h in _headings(guides["admin"])), topic
+
+
+def test_admin_guide_states_the_network_and_live_video_rulings(guides: dict[str, Prepared]) -> None:
+    text = re.sub(r"\s+", " ", _all_text(guides["admin"]))
+    # Ruling D2-4 / D4-1: outbound only; HTTPS on separate hosts, set up with Wardline support.
+    assert "The site box only makes outbound connections." in text
+    assert "outbound HTTPS" not in text
+    assert re.search(r"separate hosts?[^.]*HTTPS|HTTPS[^.]*separate hosts?", text)
+    assert "Wardline support" in text
+    # Ruling D4-2: Tailscale for remote live video sits under Live video (Coming soon);
+    # phone push over Tailscale is documented as available.
+    assert "Live video (Coming soon)" in text
+    assert "RTSP" in text and "Tailscale" in text and "push-test" in text
+    for name in (".env", "config/sites/", "config/rules/templates/"):
+        assert name in text, name
+
+
+def test_user_guide_explains_coming_soon_and_the_look_switch(guides: dict[str, Prepared]) -> None:
+    p = guides["user"]
+    text = _all_text(p)
+    assert "Look: Navy frame" in text and "Control room" in text
+    assert "Live video (Coming soon)" in text
+    for key, feature in p.brand.features.items():
+        if feature.status == "coming_soon":
+            assert f"{feature.name} (Coming soon)" in text, key
+
+
+# --- steps match the real console and commands ------------------------------------------------
+
+
+def test_every_bold_label_in_user_steps_is_on_screen(guides: dict[str, Prepared]) -> None:
+    ui = _ui_text()
+    labels = {
+        r.text.strip().rstrip(".")
+        for s in guides["user"].sections
+        for b in s.blocks
+        if isinstance(b, Steps)
+        for item in b.items
+        for r in item
+        if r.bold
+    }
+    assert len(labels) >= 12
+    assert sorted(label for label in labels if label not in ui) == []
+
+
+def test_user_steps_name_the_action_buttons(guides: dict[str, Prepared]) -> None:
+    steps = " ".join(
+        r.text
+        for s in guides["user"].sections
+        for b in s.blocks
+        if isinstance(b, Steps)
+        for item in b.items
+        for r in item
+        if r.bold
+    )
+    for label in ("Acknowledge", "Escalate", "False alarm", "Confirm", "Sign in", "Sign out"):
+        assert label in steps, label
+
+
+def test_commands_exist(guides: dict[str, Prepared]) -> None:
+    code = _code(guides["admin"])
+    cli = (REPO / "src" / "sitewatch" / "cli.py").read_text(encoding="utf-8")
+    sim = (REPO / "src" / "sitewatch" / "sim" / "cli.py").read_text(encoding="utf-8")
+    compose = yaml.safe_load((REPO / "docker-compose.yml").read_text(encoding="utf-8"))
+    services = set(compose["services"])
+    profiles = {p for svc in compose["services"].values() for p in svc.get("profiles", [])}
+    subs = re.findall(r"\bsitewatch ([a-z][a-z-]+)", code)
+    assert {"hash-password", "new-site-key", "check-rtsp", "push-test"} <= set(subs)
+    for sub in subs:
+        assert f'"{sub}"' in cli, sub
+    for sub in re.findall(r"\bsitewatch-sim ([a-z][a-z-]+)", code):
+        assert f'"{sub}"' in sim, sub
+    for line in re.findall(r"docker compose[^\n`]*", code):
+        for prof in re.findall(r"--profile (\S+)", line):
+            assert prof in profiles, prof
+    for verb, names in re.findall(
+        r"docker compose (?:--profile \S+ )*(restart|logs -f|logs) ([\w -]+)", code
+    ):
+        for name in names.split():
+            assert name in services, f"{verb} {name}"
+    for path in re.findall(
+        r"(?<![\w<])((?:config|docs)/[\w./-]+\.(?:ya?ml|md))", code + _all_text(guides["admin"])
+    ):
+        # sites.yaml is git-ignored: made from sites.example.yaml by `sitewatch new-site-key`.
+        made = (
+            path == "config/console/sites.yaml"
+            and (REPO / path).with_name("sites.example.yaml").exists()
+        )
+        assert made or (REPO / path).exists(), path
+
+
+def test_setting_names_exist(guides: dict[str, Prepared]) -> None:
+    known = (REPO / ".env.example").read_text(encoding="utf-8") + (
+        REPO / "docker-compose.yml"
+    ).read_text(encoding="utf-8")
+    names = set(re.findall(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+_?\b", _all_text(guides["admin"])))
+    assert {"SITEWATCH_DATA_DIR", "SITE_API_KEYS", "FRIGATE_PROFILE", "NTFY_BIND"} <= names
+    missing = sorted(n for n in names if n.rstrip("_") not in known)
+    assert missing == []
+
+
+# --- writing, numbers, time and privacy rules -------------------------------------------------
+
+
+@pytest.mark.parametrize("which", ["user", "admin"])
+def test_writing_rules(guides: dict[str, Prepared], which: str) -> None:
+    prose = _all_prose(guides[which])
+    assert "!" not in prose
+    assert "?" not in prose
+    assert [w for w in HYPE if w in prose.casefold()] == []
+    for line in prose.splitlines():
+        assert line.count("—") <= 1, f"em-dash chain: {line[:80]}"
+
+
+@pytest.mark.parametrize("which", ["user", "admin"])
+def test_no_performance_figures(guides: dict[str, Prepared], which: str) -> None:
+    assert PERFORMANCE.findall(_all_text(guides[which])) == []
+
+
+@pytest.mark.parametrize("which", ["user", "admin"])
+def test_times_are_12_hour_in_prose(guides: dict[str, Prepared], which: str) -> None:
+    assert CLOCK.findall(_all_prose(guides[which])) == []
+
+
+def test_every_number_in_admin_prose_has_a_footnote(guides: dict[str, Prepared]) -> None:
+    p = guides["admin"]
+    missing = [
+        f"{s.heading} / {kind}: {_prose(runs)[:80]}"
+        for s in p.sections
+        for kind, runs in _units(s)
+        if kind != "caption" and NUMBER.search(_prose(runs)) and not any(r.sup for r in runs)
+    ]
+    assert missing == []
+    path = re.compile(
+        r"(?:README\.md|\.env\.example|docker-compose\.yml|(?:docs|config|src)/[\w./*-]+)"
+    )
+    for note in p.footnotes:
+        found = path.findall(note)
+        assert found, note
+        for rel in found:
+            assert (REPO / rel.rstrip(".,;)")).exists(), rel
+
+
+@pytest.mark.parametrize("which", ["user", "admin"])
+def test_no_secrets_or_real_addresses(guides: dict[str, Prepared], which: str) -> None:
+    text = _all_text(guides[which])
+    for ip in re.findall(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", text):
+        assert ip in ("127.0.0.1", "0.0.0.0"), ip
+    for url in re.findall(r"rtsp://[^\s,;]+", text):  # a bare "rtsp://" is not a URL
+        assert "<" in url, url  # placeholders only
+    assert "$argon2" not in text
+    assert "change-me" not in text
+    env = REPO / ".env"
+    if env.exists():  # the local secrets file: no value from it may appear in a document
+        example = (REPO / ".env.example").read_text(encoding="utf-8")
+        leaks: list[str] = []  # setting names only: an assertion must never print a secret
+        for line in env.read_text(encoding="utf-8").splitlines():
+            name, _, value = line.partition("=")
+            value = value.strip().strip("'\"")
+            if name.startswith("#") or len(value) < 12 or value in example:
+                continue  # comments, short values and the documented defaults
+            if value in text:
+                leaks.append(name.strip())
+        assert leaks == [], f"values from .env appear in {which}"
+
+
+def test_screenshots_follow_r4_and_show_both_looks(guides: dict[str, Prepared]) -> None:
+    user = [f for s in guides["user"].sections for f in s.all_figures]
+    admin = [f for s in guides["admin"].sections for f in s.all_figures]
+    assert any(f.path.name.endswith("-navy.png") for f in user)
+    assert any(f.path.name.endswith("-control-room.png") for f in user)
+    video = [f for f in user if f.path.name.startswith("live-video")]
+    assert video and all("connecting" in f.caption.casefold() for f in video)
+    assert not any(f.path.name.startswith("live-video") for f in admin)
+    for f in user + admin:
+        if f.path.name.startswith(("alerts-", "noise-")):
+            assert "test footage" in f.caption, f.caption
+
+
+@pytest.mark.parametrize("which", ["user", "admin"])
+def test_screenshots_are_cropped_and_readable(guides: dict[str, Prepared], which: str) -> None:
+    for s in guides[which].sections:
+        for f in s.all_figures:
+            assert f.crop is not None, f"{s.heading}: crop {f.path.name} to what the text describes"
+            assert f.crop[2] / f.display_width_in() <= 141, f"{s.heading}: {f.path.name} too small"
+
+
+# --- renderer features (fixtures) -------------------------------------------------------------
+
+
+def _guide(**section: object) -> dict[str, object]:
+    base = {"heading": "Chapter", "body": "Text."}
+    base.update(section)
+    return tiny_content(formats=["pdf", "docx"], sections=[base])
+
+
+def test_tables_and_crops_render_in_docx_but_diagrams_stay_pdf_only(ws: Workspace) -> None:
+    ok = _guide(
+        table={"columns": ["Symptom", "Fix"], "rows": [["Offline", "Restart"]]},
+        screenshot="alerts-navy.png",
+        caption="Alerts",
+        crop=[10, 10, 80, 40],
+    )
+    load_content(ws.write_content(ok))
+    with pytest.raises(BuildError, match="PDF only"):
+        load_content(ws.write_content(_guide(diagram="architecture")))
+
+
+def test_body_markup_parses_steps_notes_and_code(ws: Workspace) -> None:
+    body = (
+        "1. Click **Acknowledge**.\n"
+        "2. Run `uv run sitewatch push-test`\n"
+        "   from the repository folder.\n\n"
+        "> **What you'll see.** The queue.\n\n"
+        "```\ndocker compose ps\nuv run sitewatch hash-password\n```\n\n"
+        "- a bullet"
+    )
+    doc = DocContent.model_validate(_guide(body=body))
+    blocks = prepare(doc, load_brand(ws.brand), ws.screens).sections[0].blocks
+    assert [b.kind for b in blocks] == ["steps", "note", "code", "bullets"]
+    steps = blocks[0]
+    assert isinstance(steps, Steps) and len(steps.items) == 2
+    assert [r.text for r in steps.items[0] if r.bold] == ["Acknowledge"]
+    assert any(r.code and r.text == "uv run sitewatch push-test" for r in steps.items[1])
+    assert "from the repository folder." in "".join(r.text for r in steps.items[1])
+    code = blocks[2]
+    assert (
+        isinstance(code, Code) and code.text == "docker compose ps\nuv run sitewatch hash-password"
+    )
+
+
+def test_steps_after_a_code_block_continue_the_numbering(ws: Workspace) -> None:
+    from sitewatch.docs.render_docx import write_docx
+
+    body = "1. Build:\n\n```\nmake\n```\n\n1. Check.\n2. Open.\n\nText.\n\n1. New list."
+    doc = DocContent.model_validate(_guide(body=body))
+    blocks = prepare(doc, load_brand(ws.brand), ws.screens).sections[0].blocks
+    steps = [b for b in blocks if isinstance(b, Steps)]
+    assert [s.start for s in steps] == [1, 2, 1]  # a paragraph ends the procedure
+    html = build_html(prepare(doc, load_brand(ws.brand), ws.screens))
+    assert '<ol class="steps" start="2">' in html
+    out = ws.out / "continue.docx"
+    write_docx(doc, load_brand(ws.brand), ws.screens, out)
+    numbering = Document(str(out)).part.numbering_part.element.xml
+    assert re.findall(r'w:startOverride w:val="(\d+)"', numbering)[-3:] == ["1", "2", "1"]
+
+
+def test_code_is_not_token_resolved(ws: Workspace) -> None:
+    body = "Run `docker inspect -f '{{.RestartCount}}' x`.\n\n```\necho {{product}}\n```"
+    doc = DocContent.model_validate(_guide(body=body))
+    blocks = prepare(doc, load_brand(ws.brand), ws.screens).sections[0].blocks
+    assert "{{.RestartCount}}" in "".join(r.text for r in blocks[0].runs)  # type: ignore[union-attr]
+    assert blocks[1].text == "echo {{product}}"  # type: ignore[union-attr]
+
+
+def test_html_renders_levels_steps_notes_code_and_table(ws: Workspace) -> None:
+    doc = DocContent.model_validate(
+        tiny_content(
+            formats=["pdf", "docx"],
+            contents=True,
+            sections=[
+                {"heading": "Top", "body": "1. Click **Sign in**.\n\n> Note text\n\n```\nls\n```"},
+                {"heading": "Sub", "level": 2, "body": "Run `x`.",
+                 "table": {"columns": ["A", "B"], "rows": [["1", "2"]]}},
+                {"heading": "Deeper", "level": 3, "body": "Text."},
+            ],
+        )
+    )  # fmt: skip
+    html = build_html(prepare(doc, load_brand(ws.brand), ws.screens))
+    assert '<ol class="steps">' in html and '<div class="note">' in html
+    assert "<pre><code>ls</code></pre>" in html and "<code>x</code>" in html
+    assert re.search(r"<h2[^>]*>Top</h2>", html) and re.search(r"<h3[^>]*>Sub</h3>", html)
+    assert re.search(r"<h4[^>]*>Deeper</h4>", html) and "<table" in html
+    assert 'class="contents"' in html
+
+
+def _write_fixture_docx(ws: Workspace, sections: list[dict[str, object]]) -> Path:
+    from sitewatch.docs.render_docx import write_docx
+
+    doc = DocContent.model_validate(
+        tiny_content(formats=["docx"], contents=True, sections=sections)
+    )
+    out = ws.out / "fixture.docx"
+    write_docx(doc, load_brand(ws.brand), ws.screens, out)
+    return out
+
+
+def test_docx_uses_heading_styles_by_level(ws: Workspace) -> None:
+    out = _write_fixture_docx(
+        ws,
+        [
+            {"heading": "One", "body": "x"},
+            {"heading": "Two", "level": 2, "body": "x"},
+            {"heading": "Three", "level": 3, "body": "x"},
+        ],
+    )
+    assert _docx_headings(out) == [(1, "One"), (2, "Two"), (3, "Three")]
+    doc = Document(str(out))
+    title = [p for p in doc.paragraphs if p.style is not None and p.style.name == "Title"]
+    assert [p.text for p in title] == ["Fixture guide"]
+
+
+def test_docx_steps_restart_numbering_and_code_is_mono(ws: Workspace) -> None:
+    out = _write_fixture_docx(
+        ws,
+        [
+            {"heading": "A", "body": "1. One\n2. Two"},
+            {"heading": "B", "body": "1. Again\n\nRun `uv run x`.\n\n```\nls -l\n```\n\n> A note"},
+        ],
+    )
+    doc = Document(str(out))
+    steps = [p for p in doc.paragraphs if p.style is not None and p.style.name == "List Number"]
+    assert [p.text for p in steps] == ["One", "Two", "Again"]
+    num_ids = [p._p.pPr.numPr.numId.val for p in steps]  # pyright: ignore[reportPrivateUsage, reportOptionalMemberAccess]
+    assert num_ids[0] == num_ids[1] != num_ids[2]
+    numbering = doc.part.numbering_part.element.xml
+    assert numbering.count("w:startOverride") >= 2
+    mono = [r for p in doc.paragraphs for r in p.runs if r.font.name == "IBM Plex Mono"]
+    assert {r.text for r in mono} >= {"uv run x", "ls -l"}
+    notes = [p for p in doc.paragraphs if p.style is not None and p.style.name == "Note"]
+    assert [p.text for p in notes] == ["A note"]
+
+
+def test_docx_tables_and_precropped_pictures(ws: Workspace) -> None:
+    out = _write_fixture_docx(
+        ws,
+        [
+            {
+                "heading": "Fix",
+                "body": "x",
+                "table": {"columns": ["Symptom", "Fix"], "rows": [["**Offline**", "Run `ps`"]]},
+                "screenshot": "alerts-navy.png",
+                "caption": "Alerts",
+                "crop": [10, 20, 90, 40],
+                "figures": [{"screenshot": "alerts-navy.png", "caption": "Again"}],
+            }
+        ],
+    )
+    doc = Document(str(out))
+    assert len(doc.tables) == 1
+    cells = [[c.text for c in row.cells] for row in doc.tables[0].rows]
+    assert cells == [["Symptom", "Fix"], ["Offline", "Run ps"]]
+    assert sorted(_docx_images(out)) == [(90, 40), (192, 108)]  # the crop is pre-cropped
+    assert "Alerts" in docx_text(out) and "Again" in docx_text(out)
+
+
+def test_docx_has_a_toc_field_that_updates_on_open(ws: Workspace) -> None:
+    out = _write_fixture_docx(
+        ws, [{"heading": "One", "body": "x"}, {"heading": "Two", "body": "y"}]
+    )
+    with zipfile.ZipFile(out) as z:
+        body = z.read("word/document.xml").decode("utf-8")
+        settings = z.read("word/settings.xml").decode("utf-8")
+    assert 'TOC \\o "1-2" \\h \\z \\u' in body
+    assert "w:updateFields" in settings
+
+
+def test_extra_figures_are_validated(ws: Workspace) -> None:
+    doc = _guide(figures=[{"screenshot": "gone-navy.png", "caption": "Gone"}])
+    with pytest.raises(BuildError, match="gone-navy.png"):
+        prepare(load_content(ws.write_content(doc)), load_brand(ws.brand), ws.screens)
+
+
+def test_figure_display_width_rule(tmp_path: Path) -> None:
+    Image.new("RGB", (1920, 1080)).save(tmp_path / "s.png")
+    full = Figure(tmp_path / "s.png", "c")
+    assert full.display_width_in() == pytest.approx(7.0)
+    narrow = Figure(tmp_path / "s.png", "c", (0, 0, 400, 300), (1920, 1080))
+    assert narrow.display_width_in() == pytest.approx(400 / 125)  # 125 px per inch
+    tall = Figure(tmp_path / "s.png", "c", (0, 0, 600, 1000), (1920, 1080))
+    assert tall.display_width_in() == pytest.approx(3.8 * 0.6)  # height cap
+    png = Image.open(io.BytesIO(narrow.png_bytes()))
+    assert png.size == (400, 300)
+
+
+def test_pdf_contents_show_page_numbers(ws: Workspace, chromium: None) -> None:
+    from sitewatch.docs.render_pdf import write_pdf
+
+    doc = DocContent.model_validate(
+        tiny_content(
+            formats=["pdf"],
+            contents=True,
+            sections=[
+                {"heading": "First chapter", "body": "Text."},
+                {"heading": "Second chapter", "body": "Text.", "new_page": True},
+                {"heading": "A subsection", "level": 2, "body": "Text."},
+            ],
+        )
+    )
+    out = ws.out / "fixture.pdf"
+    write_pdf(doc, load_brand(ws.brand), ws.screens, out)
+    pages = outline_pages(out)
+    found = {title: page for title, page in pages}
+    assert found["Second chapter"] == found["A subsection"] > found["First chapter"]
+    first = PdfReader(str(out)).pages[0].extract_text()
+    line = next(x for x in first.splitlines() if "Second chapter" in x)
+    assert line.rstrip().endswith(str(found["Second chapter"]))
+
+
+# --- the real build ---------------------------------------------------------------------------
+
+
+def test_guides_build_clean(built: tuple[list[str], Path]) -> None:
+    problems, out = built
+    assert problems == []
+    for stem in ("user-guide", "admin-install-guide"):
+        assert (out / f"{stem}.pdf").is_file() and (out / f"{stem}.docx").is_file()
+
+
+def _squash(text: str) -> str:
+    return re.sub(r"\s+", "", text)
+
+
+@pytest.mark.parametrize(
+    ("which", "stem"), [("user", "user-guide"), ("admin", "admin-install-guide")]
+)
+def test_docx_is_a_twin_of_the_pdf(
+    built: tuple[list[str], Path], guides: dict[str, Prepared], which: str, stem: str
+) -> None:
+    _, out = built
+    pdf, docx = out / f"{stem}.pdf", out / f"{stem}.docx"
+    expected = _expected_headings(guides[which])
+    assert _docx_headings(docx) == expected
+    skip = {_squash(guides[which].title), "Contents"}  # the cover title wraps, so ignore spaces
+    outline = [t for t, _ in outline_pages(pdf) if _squash(t) not in skip]
+    assert outline == [h for _, h in expected]
+    figures = [f for s in guides[which].sections for f in s.all_figures]
+    assert sorted(_docx_images(docx)) == sorted((f.crop[2], f.crop[3]) for f in figures if f.crop)
+    assert _pdf_image_count(pdf) == len(figures)
+
+
+@pytest.mark.parametrize("stem", ["user-guide", "admin-install-guide"])
+def test_pdf_contents_match_the_outline(built: tuple[list[str], Path], stem: str) -> None:
+    _, out = built
+    pdf = out / f"{stem}.pdf"
+    reader = PdfReader(str(pdf))
+    contents = " ".join(
+        p.extract_text() for p in reader.pages[:3] if "Contents" in (p.extract_text() or "")
+    )
+    contents = re.sub(r"\s+", " ", contents)
+    for title, page in outline_pages(pdf)[1:]:  # the first bookmark is the cover title
+        if title == "Contents" or title not in contents:
+            continue
+        assert re.search(re.escape(title) + r"[ .]*" + str(page) + r"\b", contents), title
+
+
+@pytest.mark.parametrize("stem", ["user-guide", "admin-install-guide"])
+def test_rendered_text_has_labels_and_no_placeholder_leaks(
+    built: tuple[list[str], Path], stem: str
+) -> None:
+    _, out = built
+    for text in (pdf_text(out / f"{stem}.pdf"), docx_text(out / f"{stem}.docx")):
+        assert "{{" not in text.replace("{{.RestartCount}}", "").replace("{{json", "")
+        assert "Coming soon" in text
