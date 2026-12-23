@@ -38,6 +38,7 @@ footnotes:
   spec_poc: "docs/superpowers/specs/2026-12-21-ai-cctv-monitoring-poc-design.md (architecture, tested hardware)"
   spec_docs: "docs/superpowers/specs/2026-12-24-wardline-documents-design.md (hardware sizing)"
   customer: "docs/customer-request.md (what to ask the customer for)"
+  health: "config/frigate/healthcheck.py (when Frigate counts as healthy)"
 sections:
   - heading: About this guide
     body: |
@@ -133,7 +134,8 @@ sections:
 
   - heading: Install the site box and console
     body: |
-      Follow these sections in order on the host that will run the stack.
+      Follow these sections in order on the host that will run the stack. Then connect the
+      cameras and start the stack.
 
   - heading: Prepare the host
     level: 2
@@ -233,31 +235,15 @@ sections:
       Create `config/console/sites.yaml` before the first start. Otherwise Docker creates a
       folder in its place.[^compose]
 
-  - heading: Start the stack
-    level: 2
-    body: |
-      1. Build the Wardline image and start the services:
-
-      ```
-      docker compose up -d --build
-      ```
-
-      2. Check the services until every one reads `(healthy)`. Frigate can take up to 3
-         minutes on a cold start.[^runbook_start]
-
-      ```
-      docker compose ps
-      ```
-
-      3. Open `http://127.0.0.1:8080` in a browser on the host and sign in with the operator
-         account.[^readme_stack]
-      4. On the Alerts page, check the **Sites** panel: each site with a running site box reads
-         **Online**.
-
   - heading: Connect cameras
     body: |
       Real cameras replace the simulated ones. The reference configuration has four camera
       slots, one per reference site, in `config/frigate/live.yml`.[^runbook_live]
+
+      Connect the cameras before the first start. Every camera slot needs a working stream URL
+      in `.env`, or its camera block commented out. The camera URLs in `.env.example` are
+      placeholders, not cameras: Frigate cannot load them, and the stack does not become
+      healthy.[^runbook_live][^health]
 
   - heading: Ask for the camera details
     level: 2
@@ -314,7 +300,9 @@ sections:
       4. For a slot with no camera, comment out its camera block in
          `config/frigate/live.yml`. Frigate rejects an empty input. That site then shows
          offline.
-      5. Restart the stack with `docker compose up -d`.
+      5. Repeat for every slot.
+
+      If the stack is already running, apply the change with `docker compose up -d`.
 
   - heading: Add a camera beyond the four slots
     level: 2
@@ -324,8 +312,34 @@ sections:
          `docker-compose.yml`.
       3. Add a camera block to `config/frigate/live.yml`.
       4. Add the camera, with its zones, under its site in `config/sites/<site>.yaml`.
-      5. Restart Frigate with `docker compose restart frigate`. The site agent reloads the
-         site file by itself.[^runbook_live]
+      5. If the stack is already running, restart Frigate with
+         `docker compose restart frigate`. The site agent reloads the site file by
+         itself.[^runbook_live]
+
+  - heading: Start the stack
+    body: |
+      Start the stack once every camera slot is connected or commented out (see "Connect
+      cameras").
+
+      1. Build the Wardline image and start the services:
+
+      ```
+      docker compose up -d --build
+      ```
+
+      2. Check the services until every one reads `(healthy)`. Frigate can take up to 3
+         minutes on a cold start. It is healthy only when the capture and detection processes
+         of every camera it loads are running.[^runbook_start][^health]
+
+      ```
+      docker compose ps
+      ```
+
+      3. Open `http://127.0.0.1:8080` in a browser on the host and sign in with the operator
+         account.[^readme_stack]
+      4. On the Alerts page, check the **Sites** panel: each site whose cameras are connected
+         reads **Online**. A site whose camera block you commented out reads **Offline** until
+         its camera is connected.
 
   - heading: Draw the zones
     level: 2
@@ -488,10 +502,17 @@ sections:
          with. It can only write to the topic.
       4. `NTFY_PHONE_USER` and `NTFY_PHONE_PASSWORD`: the account the phone reads with. It can
          only read the topic.
-      5. `NTFY_BIND=<tailscale-ip>` and `NTFY_BASE_URL=http://<tailscale-ip>:2586`. The base
+      5. Set `NTFY_PUBLISHER_PASSWORD` and `NTFY_PHONE_PASSWORD` to two different long random
+         values. Never keep the example values. Generate each one with:
+
+      ```
+      uv run python -c "import secrets; print(secrets.token_urlsafe(48))"
+      ```
+
+      6. `NTFY_BIND=<tailscale-ip>` and `NTFY_BASE_URL=http://<tailscale-ip>:2586`. The base
          URL must match, character for character, the server URL typed into the
          phone.[^push]
-      6. Start the push server and restart the console:
+      7. Start the push server and restart the console:
 
       ```
       docker compose --profile notify up -d
@@ -797,7 +818,7 @@ sections:
         - ["`FRIGATE_MEM_LIMIT`", "Frigate's memory cap, 2560m by default[^env]"]
         - ["`FRIGATE_RTSP_<NAME>`", "Each camera's RTSP URL. Secret"]
         - ["`NTFY_URL`", "The push server inside the stack. Empty turns phone alerts off"]
-        - ["`NTFY_TOPIC`", "The random topic phone alerts are sent on"]
+        - ["`NTFY_TOPIC`", "The random topic phone alerts are sent on. Secret"]
         - ["`NTFY_PUBLISHER_USER`, `NTFY_PUBLISHER_PASSWORD`", "The console's push account. Secret"]
         - ["`NTFY_PHONE_USER`, `NTFY_PHONE_PASSWORD`", "The phone's push account. Secret"]
         - ["`NTFY_BIND`, `NTFY_BASE_URL`", "Where the push server listens and the URL the phone uses"]

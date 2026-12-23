@@ -646,3 +646,43 @@ def test_rendered_text_has_labels_and_no_placeholder_leaks(
     for text in (pdf_text(out / f"{stem}.pdf"), docx_text(out / f"{stem}.docx")):
         assert "{{" not in text.replace("{{.RestartCount}}", "").replace("{{json", "")
         assert "Coming soon" in text
+
+
+# --- D4 fix round 1 -------------------------------------------------------------------------
+
+
+def _section(p: Prepared, heading: str) -> tuple[int, str]:
+    """(index, full text including code) of the section with this heading."""
+    for i, s in enumerate(p.sections):
+        if s.heading == heading:
+            text = ["".join(r.text for r in runs) for _, runs in _units(s)]
+            text += [b.text for b in s.blocks if isinstance(b, Code)]
+            return i, "\n".join(text)
+    raise AssertionError(f"no section {heading!r}")
+
+
+def test_admin_connects_cameras_before_the_first_start(guides: dict[str, Prepared]) -> None:
+    """The live profile needs a working stream, or a commented-out block, for every camera
+    slot before Frigate can be healthy (config/frigate/healthcheck.py, demo-runbook.md)."""
+    admin = guides["admin"]
+    cameras, cameras_text = _section(admin, "Connect cameras")
+    stream, stream_text = _section(admin, "Add a camera stream")
+    start, start_text = _section(admin, "Start the stack")
+    zones, _ = _section(admin, "Draw the zones")
+    assert cameras < stream < start < zones  # zones are drawn on the running stack
+    assert admin.sections[start].level == 1
+    assert "before the first start" in cameras_text and "placeholders" in cameras_text
+    assert "comment out" in stream_text and "Restart the stack" not in stream_text
+    assert "Online" in start_text and "Offline" in start_text  # commented-out sites
+
+
+def test_admin_push_accounts_get_their_own_random_passwords(guides: dict[str, Prepared]) -> None:
+    admin = guides["admin"]
+    _, text = _section(admin, "Phone alert settings")
+    assert "NTFY_PUBLISHER_PASSWORD" in text and "NTFY_PHONE_PASSWORD" in text
+    assert "secrets.token_urlsafe(48)" in text and "two different" in text
+    assert "Never keep the example values" in text
+    table = admin.sections[_section(admin, "Settings reference")[0]].table
+    assert table is not None
+    topic = [r for r in table.rows if "".join(x.text for x in r[0]) == "NTFY_TOPIC"]
+    assert topic and "Secret" in "".join(x.text for x in topic[0][1])
