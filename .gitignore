@@ -12,3 +12,4 @@ config/console/sites.yaml
 test-results/
 playwright-report/
 blob-report/
+/dist/

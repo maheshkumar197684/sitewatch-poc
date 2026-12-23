@@ -25,6 +25,7 @@ sitewatch-console = "sitewatch.console.app:main"
 sitewatch-sim = "sitewatch.sim.cli:main"
 sitewatch-enricher = "sitewatch.enricher.app:main"
 sitewatch = "sitewatch.cli:main"
+wardline-docs = "sitewatch.docs.build:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -61,8 +62,12 @@ venv = ".venv"
 
 [dependency-groups]
 dev = [
+    "fonttools[woff]>=4.69.1",
+    "pypdf>=7.4.2",
     "pyright>=1.1.414",
     "pytest>=9.2.0",
     "pytest-playwright>=0.10.0",
+    "python-docx>=1.2.0",
+    "python-pptx>=1.0.2",
     "ruff>=0.17.8",
 ]

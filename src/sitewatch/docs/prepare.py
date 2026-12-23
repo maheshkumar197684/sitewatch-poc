@@ -1,0 +1,163 @@
+"""Turns one DocContent plus the Brand into the renderer-neutral form all three outputs share."""
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from sitewatch.docs.checks import unresolved_placeholders
+from sitewatch.docs.model import Brand, DocContent, Package
+from sitewatch.docs.text import (
+    Block,
+    Bullets,
+    Card,
+    Cards,
+    Footnotes,
+    Para,
+    Run,
+    Runs,
+    feature_label,
+    parse_body,
+    parse_inline,
+    resolve_tokens,
+)
+from sitewatch.docs.validate import validate_screens
+
+
+@dataclass(frozen=True)
+class Figure:
+    path: Path
+    caption: str
+
+
+@dataclass
+class PSection:
+    heading: str
+    blocks: list[Block]
+    figure: Figure | None
+
+
+@dataclass
+class PSlide:
+    title: str
+    bullets: list[Runs]
+    figure: Figure | None
+    notes: str
+    cards: Cards | None
+    sources: list[str] = field(default_factory=list[str])
+
+
+@dataclass
+class Prepared:
+    doc: DocContent
+    brand: Brand
+    title: str
+    subtitle: str
+    sections: list[PSection]
+    slides: list[PSlide]
+    footnotes: list[str]
+    footer: str
+    draft: bool
+
+
+def _package_card(pkg: Package, brand: Brand, notes: Footnotes, where: str) -> Card:
+    includes = tuple(parse_inline(i, brand, notes, where) for i in pkg.includes)
+    blocks: tuple[Para | Bullets, ...] = (
+        Para(parse_inline(pkg.summary, brand, notes, where)),
+        Bullets(includes),
+        Para((Run(brand.pricing_label, bold=True),)),
+    )
+    return Card(pkg.name, pkg.mode, blocks)
+
+
+def brand_block(name: str, brand: Brand, notes: Footnotes, where: str) -> Block:
+    if name == "packages":
+        return Cards(tuple(_package_card(p, brand, notes, where) for p in brand.packages))
+    p = brand.privacy
+    return Bullets(
+        (
+            parse_inline(f"**{p.lead}**", brand, notes, where),
+            *(parse_inline(point, brand, notes, where) for point in p.points),
+            parse_inline(p.legal_context, brand, notes, where),
+        )
+    )
+
+
+def _figure(
+    screens_dir: Path, name: str | None, caption: str | None, brand: Brand, where: str
+) -> Figure | None:
+    if not name:
+        return None
+    return Figure(screens_dir / name, resolve_tokens(caption or "", brand, where))
+
+
+def footer_text(brand: Brand) -> str:
+    parts = [brand.product, brand.company.legal_name, brand.company.website]
+    if unresolved_placeholders(brand):
+        parts.append("DRAFT")
+    return " · ".join(parts)
+
+
+def prepare(doc: DocContent, brand: Brand, screens_dir: Path) -> Prepared:
+    """Validate the document (raising BuildError) and resolve its text for rendering."""
+    validate_screens(doc, brand, screens_dir)
+    notes = Footnotes(doc.footnotes)
+    sections: list[PSection] = []
+    for i, s in enumerate(doc.sections, 1):
+        where = f"{doc.id} section {i}"
+        blocks: list[Block] = list(parse_body(s.body, brand, notes, where))
+        if s.features:
+            items: list[Runs] = []
+            for key in s.features:
+                feature = brand.features.get(key)
+                label = feature_label(brand, key, where)
+                summary = (
+                    resolve_tokens(feature.summary, brand, where) if feature is not None else ""
+                )
+                items.append(
+                    (Run(label, bold=True), Run(f" — {summary}")) if summary else (Run(label),)
+                )
+            blocks.append(Bullets(tuple(items)))
+        if s.block:
+            blocks.append(brand_block(s.block, brand, notes, where))
+        sections.append(
+            PSection(
+                heading=resolve_tokens(s.heading, brand, where),
+                blocks=blocks,
+                figure=_figure(screens_dir, s.screenshot, s.caption, brand, where),
+            )
+        )
+    slides: list[PSlide] = []
+    for i, s in enumerate(doc.slides, 1):
+        where = f"{doc.id} slide {i}"
+        bullets = [parse_inline(b, brand, notes, where) for b in s.bullets]
+        cards: Cards | None = None
+        if s.block == "packages":
+            block = brand_block("packages", brand, notes, where)
+            assert isinstance(block, Cards)
+            cards = block
+        elif s.block == "privacy":
+            block = brand_block("privacy", brand, notes, where)
+            assert isinstance(block, Bullets)
+            bullets.extend(block.items)
+        used = sorted({int(r.text) for b in bullets for r in b if r.sup})
+        sources = [f"{n}. {notes.text(n)}" for n in used]
+        slides.append(
+            PSlide(
+                title=resolve_tokens(s.title, brand, where),
+                bullets=bullets,
+                figure=_figure(screens_dir, s.screenshot, s.caption, brand, where),
+                notes=resolve_tokens(s.notes, brand, where),
+                cards=cards,
+                sources=sources,
+            )
+        )
+    return Prepared(
+        doc=doc,
+        brand=brand,
+        title=resolve_tokens(doc.title, brand, doc.id),
+        subtitle=resolve_tokens(doc.subtitle, brand, doc.id),
+        sections=sections,
+        slides=slides,
+        footnotes=[notes.text(n) for n in range(1, len(notes.order) + 1)],
+        footer=footer_text(brand),
+        draft=bool(unresolved_placeholders(brand)),
+    )

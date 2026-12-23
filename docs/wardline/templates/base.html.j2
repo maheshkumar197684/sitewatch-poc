@@ -1,0 +1,74 @@
+{#- Wardline print template. Every value is autoescaped; only `style` (our own CSS) is Markup. -#}
+{% macro runs(rs) -%}
+  {%- for r in rs -%}
+    {%- if r.sup %}<sup>{{ r.text }}</sup>
+    {%- elif r.bold %}<strong>{{ r.text }}</strong>
+    {%- else %}{{ r.text }}{% endif -%}
+  {%- endfor -%}
+{%- endmacro %}
+{% macro block(b) %}
+  {% if b.kind == "para" %}
+<p>{{ runs(b.runs) }}</p>
+  {% elif b.kind == "bullets" %}
+<ul>
+    {% for item in b.items %}
+  <li>{{ runs(item) }}</li>
+    {% endfor %}
+</ul>
+  {% elif b.kind == "cards" %}
+<div class="cards">
+    {% for card in b.cards %}
+  <div class="card">
+    <h3>{{ card.title }}</h3>
+    <p class="card-mode">{{ card.subtitle }}</p>
+      {% for cb in card.blocks %}{{ block(cb) }}{% endfor %}
+  </div>
+    {% endfor %}
+</div>
+  {% endif %}
+{% endmacro %}
+<!doctype html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8">
+<title>{{ p.title }}</title>
+<style>
+{{ style }}
+</style>
+</head>
+<body class="{{ p.doc.kind }} {{ p.doc.edition }}">
+<footer class="page-footer">{{ p.footer }}</footer>
+<table class="page-frame">
+<tfoot><tr><td><div class="footer-space"></div></td></tr></tfoot>
+<tbody><tr><td>
+<header class="cover">
+  <p class="product">{{ brand.product }}</p>
+  <h1>{{ p.title }}</h1>
+  {% if p.subtitle %}<p class="subtitle">{{ p.subtitle }}</p>{% endif %}
+</header>
+{% for s in p.sections %}
+<section>
+  <h2>{{ s.heading }}</h2>
+  {% for b in s.blocks %}{{ block(b) }}{% endfor %}
+  {% if s.figure %}
+  <figure>
+    <img src="{{ s.figure.path.as_uri() }}" alt="{{ s.figure.caption }}">
+    <figcaption>{{ s.figure.caption }}</figcaption>
+  </figure>
+  {% endif %}
+</section>
+{% endfor %}
+{% if p.footnotes %}
+<section class="sources">
+  <h2>Sources</h2>
+  <ol>
+  {% for note in p.footnotes %}
+    <li>{{ note }}</li>
+  {% endfor %}
+  </ol>
+</section>
+{% endif %}
+</td></tr></tbody>
+</table>
+</body>
+</html>

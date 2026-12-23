@@ -1,0 +1,130 @@
+# Wardline brand data: one source for names, contacts, package text, feature flags and
+# screenshot rules. Read by `uv run wardline-docs` (src/sitewatch/docs).
+#
+# Content files use tokens that resolve from here: {{legal_name}} {{website}} {{email}}
+# {{phone}} {{address}} {{product}} {{pricing}} and {{feature:<key>}} (the feature name, plus
+# "(Coming soon)" while its status is coming_soon).
+
+product: Wardline
+
+# Bracketed values are placeholders: the build lists each one and stamps DRAFT in every footer
+# until all are filled.
+company:
+  legal_name: "[Company legal name]"
+  website: "[Website]"
+  email: "[Email]"
+  phone: "[Phone]"
+  address: "[Address]"
+
+# Same look as the console. Red is for alerts only.
+colors:
+  navy: "#0f2238"
+  white: "#ffffff"
+  ink: "#1b2430"
+  ink_2: "#344052"
+  muted: "#5d6978"
+  line: "#d6dce4"
+  panel: "#eef1f5"
+  alert_red: "#c62828"
+
+font:
+  family: IBM Plex Sans
+  fallback: Arial
+
+pricing_label: Contact us for pricing
+coming_soon_label: Coming soon
+
+# status: available | coming_soon. A coming_soon feature named anywhere in a built document
+# without the "Coming soon" label close by fails the build (name and aliases, any case).
+features:
+  live_cameras:
+    name: Live cameras
+    status: available
+    summary: refreshing pictures from each camera in the console.
+  live_video:
+    # Flip to available only after the live video check on the real stack passes.
+    name: Live video
+    status: coming_soon
+    summary: smooth video from each camera in the console.
+  admin_setup:
+    name: Admin setup
+    status: coming_soon
+    summary: set up sites and cameras yourself in the console.
+  user_management:
+    name: User management
+    status: coming_soon
+    summary: add and remove console users yourself.
+  camera_discovery:
+    name: Camera discovery
+    aliases: [Find cameras]
+    status: coming_soon
+    summary: find the cameras on a site network automatically.
+  alert_routing_editor:
+    name: Alert routing editor
+    aliases: [Alert routing]
+    status: coming_soon
+    summary: choose who gets which alert, and when, yourself.
+  self_service_zones_rules:
+    name: Self-service zones and rules
+    aliases: [Zone editor, Rules editor]
+    status: coming_soon
+    summary: draw zones and change rules yourself; today Wardline configures them for you.
+
+# Every package shows pricing_label; no prices.
+packages:
+  - key: alert
+    name: Wardline Alert
+    mode: Self-monitored
+    summary: AI person and vehicle detection on your existing cameras, with alerts to your phone.
+    includes:
+      - AI person and vehicle detection on existing cameras
+      - Phone alerts with a photo
+      - The Wardline console
+      - Incident history
+  - key: pro
+    name: Wardline Pro
+    mode: Self-monitored
+    summary: Everything in Wardline Alert, plus live views, an audit trail and multiple sites.
+    includes:
+      - Everything in Wardline Alert
+      - "{{feature:live_cameras}} and {{feature:live_video}}"
+      - Audit trail
+      - Custom zones and rules, configured for you
+      - Multiple sites
+  - key: guarded
+    name: Wardline Guarded
+    mode: Fully monitored
+    summary: Everything in Wardline Pro, plus our operators watching around the clock.
+    includes:
+      - Everything in Wardline Pro
+      - Our operators watching around the clock
+      - We call you or the police, following your call list
+
+# Privacy lead for every edition (block: privacy).
+privacy:
+  lead: "No facial recognition, no license-plate reading, no biometrics, no audio."
+  points:
+    - Wardline detects people and vehicles; it does not identify who they are.
+    - The console keeps only the incident snapshot and a short clip.
+    - Continuous recordings stay on the site box at your site.
+  legal_context: >-
+    This matters under laws such as the Illinois Biometric Information Privacy Act (BIPA) and
+    the Texas Capture or Use of Biometric Identifier Act (CUBI). This is context, not legal
+    advice.
+
+# Screenshot rules (docs/wardline/screens). Every screenshot needs a caption. For each rule whose
+# pattern matches the file name: allowed_kinds (catalogue | deck | guide) and allowed_docs
+# (document ids) limit where it may appear; caption_must_include lists text the caption must
+# contain (any case). Not enforced here, but binding (R4): prefer alerts, noise and next-phase
+# images over live-cameras as hero images.
+screens:
+  - pattern: "noise-*.png"
+    caption_must_include: ["Sample data from test footage"]
+  - pattern: "live-video-*.png"
+    allowed_kinds: [guide]
+    allowed_docs: [user-guide]
+    caption_must_include: ["connecting"]
+  - pattern: "results-*.png"
+    caption_must_include: ["available after your pilot"]
+  - pattern: "next-phase-*.png"
+    caption_must_include: ["Next phase (design preview)", "Coming soon"]
