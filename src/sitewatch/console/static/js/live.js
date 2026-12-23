@@ -7,6 +7,7 @@
   const API = "/api/v1";
   const REFRESH_MS = 2000;
   const LIST_MS = 2000;
+  const LIST_TIMEOUT_MS = 5000;
   const STALE_S = 10;
   const MAX_IN_FLIGHT = 4;
   const SLOT_TIMEOUT_MS = 6000;
@@ -248,11 +249,15 @@
   async function loadList() {
     if (state.listBusy) return;
     state.listBusy = true;
+    // A hung request (console restarting) must not stop polling: abort it after LIST_TIMEOUT_MS.
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), LIST_TIMEOUT_MS);
     try {
       const r = await fetch(API + "/live/cameras", {
         credentials: "same-origin",
         headers: { Accept: "application/json" },
         cache: "no-store",
+        signal: ctl.signal,
       });
       if (r.status === 401) {
         window.location.assign("/login");
@@ -262,6 +267,7 @@
     } catch (e) {
       /* console unreachable (restarting?): keep what is shown and retry */
     } finally {
+      clearTimeout(timer);
       state.listBusy = false;
     }
   }

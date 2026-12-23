@@ -128,8 +128,9 @@ Keep to what the system does. Avoid "never misses", "AI understands", "replaces 
 filter at the top. Each tile shows the newest picture and "updated N s ago"; a camera with an
 open ALERT gets a red frame and an ALERT badge linking to the incident (REVIEW is amber). Click a
 tile, or Tab to it and press Enter, to see it large; Escape closes. Say it plainly: these are
-pictures, not video, refreshed about every 2 seconds (about 0.5 frames per second), and nothing
-is recorded here. Tile states: "No live picture yet", "No recent picture" (older than 10 s,
+pictures, not video, refreshed about every 2 seconds (about 0.5 frames per second). The
+console keeps no live pictures (memory only, never stored); incident clips and recordings are
+kept by the site box (Frigate) under its own retention, not by this page. Tile states: "No live picture yet", "No recent picture" (older than 10 s,
 greyed) and "Camera offline". Opening the page is written to the audit log. A site box only sends
 fast pictures while someone has the page open; otherwise one per camera every 30 s, so the first
 pictures can take a couple of seconds to speed up.

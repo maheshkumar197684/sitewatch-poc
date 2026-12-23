@@ -121,3 +121,5 @@ network.
 5. **Who may see what.** Every logged-in operator sees every site (there is one operator role today); no per-site scoping.
 6. **Audit.** One `live_view_opened` audit entry per page load with actor = operator, `incident_id` null, detail `{}`.
 7. **Alert highlight.** The camera list endpoint computes each camera's open verdict from the incidents table (`site_id`, `camera`, open status, highest verdict). SSE events from `/api/v1/stream` only trigger a re-fetch of that list; it is also polled every 10 s.
+
+   *Addendum (fix round 1):* the page-load entry alone could be bypassed by fetching a picture URL directly. The operator picture route also writes a `live_view` audit entry (actor = operator, `incident_id` null, detail `{"site_id": ...}`), at most once per operator and site per 5 minutes (in-memory throttle in `LiveStore`, console clock). `live_view_opened` per page load stays.

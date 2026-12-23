@@ -8,8 +8,9 @@ shutdown, pre-call checklist): **`docs/demo-runbook.md`**. What to ask the custo
 test: `docs/customer-request.md`.
 
 The console has a **Live cameras** page (`/live`): pictures refreshed about every 2 seconds,
-pushed by the site agent, held in memory only and never recorded. Live pictures live in the
-console process, so run a single console process (one uvicorn worker).
+pushed by the site agent. The console keeps these live pictures in memory only and never
+stores them; incident clips and recordings are kept by the site box (Frigate) under its own
+retention. Live pictures live in the console process, so run a single console process (one uvicorn worker).
 
 ## Setup
 

@@ -17,6 +17,7 @@ LIVE_PICTURE_MAX = 512 * 1024
 LIVE_MAX_CAMERAS = 64
 WATCH_WINDOW = timedelta(seconds=10)
 PICTURE_EXPIRY = timedelta(seconds=60)
+AUDIT_WINDOW = timedelta(minutes=5)
 _CAMERA_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
@@ -32,6 +33,7 @@ class LiveStore:
         self._lock = threading.Lock()
         self._pictures: dict[tuple[str, str], tuple[bytes, datetime]] = {}
         self._watched: dict[str, datetime] = {}
+        self._audited: dict[tuple[str, str], datetime] = {}
 
     def _purge_locked(self, now: datetime) -> None:
         stale = [k for k, (_, at) in self._pictures.items() if now - at > PICTURE_EXPIRY]
@@ -70,6 +72,17 @@ class LiveStore:
     def mark_watched(self, site_id: str) -> None:
         with self._lock:
             self._watched[site_id] = self._clock.now()
+
+    def audit_due(self, operator: str, site_id: str) -> bool:
+        """True (and remembered) when this operator has not been audited for this site lately."""
+        now = self._clock.now()
+        with self._lock:
+            for k in [k for k, at in self._audited.items() if now - at >= AUDIT_WINDOW]:
+                del self._audited[k]
+            if (operator, site_id) in self._audited:
+                return False
+            self._audited[(operator, site_id)] = now
+            return True
 
     def watching(self, site_id: str) -> bool:
         now = self._clock.now()
@@ -147,10 +160,19 @@ def live_cameras(request: Request) -> dict[str, Any]:
 
 
 @router.get("/live/{site_id}/{camera}.jpg")
-def live_picture(site_id: str, camera: str, request: Request) -> Response:
+def live_picture(
+    site_id: str, camera: str, request: Request, operator: Annotated[str, Depends(require_operator)]
+) -> Response:
     if not _CAMERA_RE.fullmatch(camera):
         raise HTTPException(status_code=404, detail="no live picture")
     store = _store(request)
+    repo: Repository = request.app.state.repo
+    # Whoever looks at a picture is audited (not only page loads), at most once per operator and
+    # site per 5 minutes so the 2 s refresh does not flood the table. Known sites only.
+    if any(s["site_id"] == site_id for s in repo.list_sites()) and store.audit_due(
+        operator, site_id
+    ):
+        repo.add_audit(operator, "live_view", detail={"site_id": site_id})
     store.mark_watched(site_id)
     got = store.get(site_id, camera)
     if got is None:

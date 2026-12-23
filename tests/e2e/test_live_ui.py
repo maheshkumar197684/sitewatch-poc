@@ -178,3 +178,27 @@ def test_live_recovers_after_console_restart(
     put_picture(console_url, "construction-b", "yard")
     expect(status).to_have_text(re.compile(r"updated \d+ s ago"), timeout=8000)
     expect(tile(page, "yard").locator("img.live-img")).to_be_visible()
+
+
+def test_live_list_poll_resumes_after_hung_response(
+    page: Page, console_url: str, ingest: Ingest, server: LiveServer
+) -> None:
+    ingest.heartbeat("construction-b", {"yard": "online"})
+    put_picture(console_url, "construction-b", "yard")
+    open_live(page, console_url)
+    status = tile(page, "yard").get_by_test_id("live-status")
+    expect(status).to_have_text(re.compile(r"updated"))
+    held = [0]
+
+    def hold(route) -> None:  # type: ignore[no-untyped-def]
+        if held[0] == 0:
+            held[0] = 1  # never answer this one: the page must time it out
+            return
+        route.continue_()
+
+    page.route("**/api/v1/live/cameras", hold)
+    wait_until(page, lambda: held[0] == 1)
+    # While the hung request is outstanding an ALERT appears; after the ~5 s timeout the next
+    # poll must pick it up (only the camera list carries the highlight).
+    ingest.incident(site="construction-b", camera="yard", verdict="ALERT")
+    expect(tile(page, "yard").get_by_role("link", name="ALERT")).to_be_visible(timeout=12000)

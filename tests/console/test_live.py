@@ -225,3 +225,34 @@ def test_live_never_touches_disk(client: TestClient, hdr: Any, app: FastAPI, set
         assert put(client, hdr, "warehouse-a", f"cam{i}").status_code == 200
     assert snapshot() == before
     assert not any(settings.media_dir.rglob("*.jpg")) if settings.media_dir.exists() else True
+
+
+def _live_view_entries(repo: Any) -> list[dict[str, Any]]:
+    return [e for e in repo.list_audit(500) if e["action"] == "live_view"]
+
+
+def test_direct_picture_fetch_is_audited_once_per_window(
+    authed: TestClient, repo: Any, clock: FakeClock
+) -> None:
+    assert _live_view_entries(repo) == []
+    assert authed.get("/api/v1/live/warehouse-a/cam1.jpg").status_code == 404
+    entries = _live_view_entries(repo)
+    assert len(entries) == 1
+    assert entries[0]["actor"] == "op" and entries[0]["incident_id"] is None
+    assert entries[0]["detail"] == {"site_id": "warehouse-a"}
+    for _ in range(3):
+        clock.advance(2)
+        authed.get("/api/v1/live/warehouse-a/cam1.jpg")
+    assert len(_live_view_entries(repo)) == 1
+    authed.get("/api/v1/live/construction-b/cam1.jpg")  # another site
+    assert len(_live_view_entries(repo)) == 2
+    clock.advance(5 * 60)  # window over
+    authed.get("/api/v1/live/warehouse-a/cam1.jpg")
+    entries = _live_view_entries(repo)
+    assert len(entries) == 3
+    assert [e["detail"]["site_id"] for e in entries].count("warehouse-a") == 2
+
+
+def test_picture_fetch_for_unknown_site_is_not_audited(authed: TestClient, repo: Any) -> None:
+    assert authed.get("/api/v1/live/nowhere/cam1.jpg").status_code == 404
+    assert _live_view_entries(repo) == []
