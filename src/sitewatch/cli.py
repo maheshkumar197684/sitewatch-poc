@@ -121,7 +121,7 @@ def _check_rtsp(env_name: str) -> int:
 
 
 def _push_test() -> int:
-    """Send a "SiteWatch test" push from the laptop. Publishes to NTFY_BASE_URL (the published
+    """Send a "Wardline test" push from the laptop. Publishes to NTFY_BASE_URL (the published
     ntfy URL the phone uses; default http://127.0.0.1:2586), never to NTFY_URL, which is the
     compose-internal http://ntfy:80 and means nothing (or something else) on the host."""
     import httpx
@@ -174,7 +174,7 @@ def main(argv: list[str] | None = None) -> int:
         help="probe an RTSP URL read from an environment variable (never from argv)",
     )
     cr.add_argument("--env", required=True, metavar="VAR", help="name of the variable")
-    sub.add_parser("push-test", help='send a "SiteWatch test" phone push through ntfy')
+    sub.add_parser("push-test", help='send a "Wardline test" phone push through ntfy')
     args = parser.parse_args(argv)
     if args.command == "hash-password":
         return _hash_password(args.stdin)

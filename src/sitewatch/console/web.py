@@ -47,7 +47,9 @@ _SECURITY_HEADERS: list[tuple[bytes, bytes]] = [
 ]
 AUDIT_FETCH_LIMIT = 500
 DISMISSED_LIMIT = 60
-MOTION_TRIGGER_DEFINITION = "motion OFF→ON, counted at most once per 30 s per camera"
+MOTION_TRIGGER_DEFINITION = (
+    "the camera's motion sensor switching on, counted at most once per 30\u00a0s per camera"
+)
 
 _env = Environment(
     loader=FileSystemLoader(TEMPLATES_DIR),
@@ -171,7 +173,7 @@ def _site_names(repo: Repository) -> dict[str, dict[str, Any]]:
 def login_page(request: Request) -> Response:
     if _operator(request) is not None:
         return _redirect("/")
-    return _render("login.html")
+    return _render("login.html", support_contact=request.app.state.settings.support_contact)
 
 
 @router.get("/")
@@ -212,6 +214,22 @@ class SiteNoise:
     site_id: str
     name: str
     metrics: NoiseMetrics
+    window: str = "–"  # the noise window in the site's own zone: "11:40 AM – 11:40 PM CST"
+
+
+def window_label(since: datetime, until: datetime, tz: str | None) -> str:
+    """'12/21/2026 5:40 PM – 12/22/2026 5:40 AM UTC'; the end date only when it differs."""
+    start, _ = us_time_parts(since, tz)
+    end, zone = us_time_parts(until, tz)
+    d0, d1 = us_date(since, tz), us_date(until, tz)
+    return f"{d0} {start} – {end if d0 == d1 else f'{d1} {end}'} {zone}"
+
+
+def clock_window(since: datetime, until: datetime, tz: str | None) -> str:
+    """'11:40 AM – 11:40 PM CST': the window as times of day in one zone."""
+    start, _ = us_time_parts(since, tz)
+    end, zone = us_time_parts(until, tz)
+    return f"{start} – {end} {zone}"
 
 
 @dataclass(frozen=True)
@@ -262,7 +280,12 @@ def noise_page(request: Request) -> Response:
     total = repo.noise_metrics(None, since, until)
     sites = _site_names(repo)
     per_site = [
-        SiteNoise(sid, str(s["name"]), total.by_site.get(sid, NoiseMetrics()))
+        SiteNoise(
+            sid,
+            str(s["name"]),
+            total.by_site.get(sid, NoiseMetrics()),
+            clock_window(since, until, s.get("timezone")),
+        )
         for sid, s in sites.items()
     ]
     for sid, m in total.by_site.items():
@@ -287,8 +310,7 @@ def noise_page(request: Request) -> Response:
         dismissed=_dismissed_views(repo, dismissed, sites),
         reduction=reduction,
         definition=MOTION_TRIGGER_DEFINITION,
-        since=us_time_parts(since, None)[0],
-        until=us_time_parts(until, None)[0],
+        window=window_label(since, until, None),
     )
 
 

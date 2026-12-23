@@ -142,7 +142,7 @@
               });
               changed();
             }
-            status.textContent = "Renamed " + name + " to " + next + " (mockup)";
+            status.textContent = "Renamed " + name + " to " + next;
             drawShapes();
             focusButton(next, "Rename");
           });
@@ -180,7 +180,7 @@
               r.zones = r.zones.filter(function (z) { return z !== name; });
             });
             changed();
-            status.textContent = "Deleted " + name + " (mockup)";
+            status.textContent = "Deleted " + name;
             drawShapes();
             status.focus();
           }, warning);
@@ -233,7 +233,7 @@
       bucket().redraw = null;
       drawShapes();
     });
-    const save = adminOnly(el("button", { type: "button", class: "btn btn-primary", text: "Save zone (mockup)" }));
+    const save = adminOnly(el("button", { type: "button", class: "btn btn-primary", text: "Save zone" }));
     save.addEventListener("click", function () {
       const b = bucket();
       if (b.draft.length < 3) {
@@ -245,7 +245,7 @@
         const target = shapeOf(b.redraw);
         if (target) target.points = b.draft.slice();
         else b.saved.push({ name: b.redraw, points: b.draft.slice() });
-        status.textContent = "Redrew " + b.redraw + ", kept on this page only (mockup)";
+        status.textContent = "Redrew " + b.redraw + ", kept on this page only";
         b.redraw = null;
       } else {
         const name = nameIn.value.trim() || "zone " + (cam.zones.length + 1);
@@ -256,7 +256,7 @@
         b.saved.push({ name: name, points: b.draft.slice() });
         cam.zones.push(name);
         nameIn.value = "";
-        status.textContent = "Zone kept on this page only (mockup)";
+        status.textContent = "Zone kept on this page only";
       }
       b.draft.length = 0;
       drawShapes();
@@ -267,7 +267,7 @@
     // Picture on the left, everything you do with it on the right.
     panel.appendChild(el("section", { class: "card zone-card" }, [
       el("h2", { text: "Draw a zone" }),
-      el("p", { class: "muted small", text: "Mockup: zones are kept on this page only. Admins can rename, redraw or delete any zone. Points are stored as fractions of the frame (0 to 1)." }),
+      el("p", { class: "muted small", text: "Zones are kept on this page only. Admins can rename, redraw or delete any zone. Points are stored as fractions of the frame (0 to 1)." }),
       el("div", { class: "mock-row" }, [field("mock-zone-site", "Site", siteSel), field("mock-zone-camera", "Camera", camSel)]),
       el("div", { class: "zone-work" }, [
         el("div", { class: "zone-stage" }, [frame, count]),

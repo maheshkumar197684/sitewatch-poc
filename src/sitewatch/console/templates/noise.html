@@ -5,7 +5,7 @@
 {% block main %}
 <main class="page">
   <div class="page-bar">
-    <p class="page-lead muted">Last 12 hours, {{ since }} – {{ until }} UTC, all sites.</p>
+    <p class="page-lead muted">Last 12 hours, all sites: {{ window }}.</p>
   </div>
 
   <section class="funnel" aria-label="Totals">
@@ -42,28 +42,29 @@
     </div>
   </section>
 
-  <p class="definition"><strong>Motion trigger</strong> = {{ definition }} (like a typical NVR motion alarm with a cooldown). <strong>Motion only</strong> = a motion trigger with no detected object on that camera within 10 s.</p>
+  <p class="definition">A <strong>motion trigger</strong> is {{ definition }}, like a typical NVR motion alarm with a cooldown. <strong>Motion only</strong> means a motion trigger with no object detected on that camera within 10&nbsp;s.</p>
 
   <section class="card" aria-labelledby="per-site-title">
     <h2 id="per-site-title">Per site</h2>
     <table class="table table-num">
       <thead>
-        <tr><th scope="col">Site</th><th scope="col">Motion triggers</th><th scope="col">Alerts</th><th scope="col">Review</th><th scope="col">Dismissed</th><th scope="col">Motion only</th></tr>
+        <tr><th scope="col">Site</th><th scope="col" class="col-text">Site time</th><th scope="col">Motion triggers</th><th scope="col">Alerts</th><th scope="col">Review</th><th scope="col">Dismissed</th><th scope="col">Motion only</th></tr>
       </thead>
       <tbody>
         {% for s in per_site %}
         <tr data-testid="noise-site-row">
           <th scope="row">{{ s.name }}</th>
+          <td class="col-text muted">{{ s.window }}</td>
           <td>{{ s.metrics.motion_triggers }}</td>
-          <td class="n-alert">{{ s.metrics.alerts }}</td>
-          <td class="n-review">{{ s.metrics.reviews }}</td>
+          <td{% if s.metrics.alerts %} class="n-alert"{% endif %}>{{ s.metrics.alerts }}</td>
+          <td{% if s.metrics.reviews %} class="n-review"{% endif %}>{{ s.metrics.reviews }}</td>
           <td>{{ s.metrics.dismissed }}</td>
           <td>{{ s.metrics.motion_only }}</td>
         </tr>
         {% endfor %}
       </tbody>
       <tfoot>
-        <tr><th scope="row">All sites</th><td>{{ total.motion_triggers }}</td><td class="n-alert">{{ total.alerts }}</td><td class="n-review">{{ total.reviews }}</td><td>{{ total.dismissed }}</td><td>{{ total.motion_only }}</td></tr>
+        <tr><th scope="row">All sites</th><td class="col-text"></td><td>{{ total.motion_triggers }}</td><td{% if total.alerts %} class="n-alert"{% endif %}>{{ total.alerts }}</td><td{% if total.reviews %} class="n-review"{% endif %}>{{ total.reviews }}</td><td>{{ total.dismissed }}</td><td>{{ total.motion_only }}</td></tr>
       </tfoot>
     </table>
   </section>

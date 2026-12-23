@@ -188,8 +188,20 @@ def test_small_sample_recall_is_insufficient() -> None:
     r = score(RUN, LABELS, [alert(cam="con_yard", at=12)], noise(5), now=NOW)
     assert r.real_events == 2 and r.targets["recall"].status == "insufficient_sample"
     assert r.clips == 2 and r.labelled_events == 3
-    assert "Measured on 3 labelled events (2 real) in 2 clips" in r.sample_statement
+    assert "Measured on 3 labeled events (2 real) in 2 clips" in r.sample_statement
     assert "not field data" in r.sample_statement
+
+
+def test_report_copy_is_us_typography() -> None:
+    r = score(RUN, LABELS, [alert(cam="con_yard", at=12)], noise(5), now=NOW)
+    assert r.sample_statement.endswith("in 2 clips \u2013 test footage, not field data.")
+    assert "labelled" not in r.sample_statement
+    targets = {k: t.target for k, t in r.targets.items()}
+    assert targets["recall"] == "\u2265 95%, and every staged intruder"
+    assert targets["reduction"] == "\u2265 90%"
+    assert targets["false_alert_rate"] == "\u2264 5% of ALERTs"
+    assert targets["latency"] == "\u2264 5 s"
+    assert all("labelled" not in t.label for t in r.targets.values())
 
 
 def _big() -> tuple[list[RunEntry], dict[str, Labels]]:
@@ -271,3 +283,12 @@ def test_false_alert_on_noise_event_is_named() -> None:
     r = score(RUN, LABELS, [alert("con_yard", 52, dur=4, iid="inc-9")], noise(5), now=NOW)
     assert r.false_alert_notes == ["inc-9 on noise con-cat-1: cat"]
     assert r.duplicate_alerts == 0
+
+
+def test_markdown_report_carries_the_product_name() -> None:
+    from sitewatch.sim.score import render_markdown
+
+    r = score(RUN, LABELS, [alert(cam="con_yard", at=12)], noise(5), now=NOW)
+    text = render_markdown(r)
+    assert text.startswith("# Wardline scoring report\n")
+    assert "SiteWatch" not in text

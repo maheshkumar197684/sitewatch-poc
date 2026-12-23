@@ -24,8 +24,8 @@
 
     const panel = adminOnly(el("div", { class: "find-panel", role: "region", "aria-label": "Find cameras" }));
     card.appendChild(panel);
-    panel.appendChild(el("p", { class: "mock-note", text: "Mockup: no network scan happens." }));
-    panel.appendChild(el("p", { class: "mock-status", role: "status", "aria-live": "polite", text: "Scanning the site network… (mockup)" }));
+    panel.appendChild(el("p", { class: "mock-note", text: "No network scan runs: the devices below are examples." }));
+    panel.appendChild(el("p", { class: "mock-status", role: "status", "aria-live": "polite", text: "Scanning the site network…" }));
     const closeBtn = el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "Close" });
     panel.appendChild(el("div", { class: "mock-actions" }, [closeBtn]));
     closeBtn.addEventListener("click", function () {
@@ -119,7 +119,7 @@
         say("");
         ticked.forEach(function (r) {
           r.state = r.d.fails ? "failed" : "ok";
-          r.status.textContent = r.d.fails ? "Login failed (mockup)" : "Reachable — 2 streams found (mockup)";
+          r.status.textContent = r.d.fails ? "Login failed" : "Reachable — 2 streams found";
           r.status.className = "find-status " + (r.d.fails ? "is-failed" : "is-ok");
         });
       });
@@ -153,8 +153,8 @@
         onAdded(good.length);
       });
 
-      panel.appendChild(el("p", { class: "mock-note", text: "Mockup: no network scan happens." }));
-      panel.appendChild(el("p", { class: "mock-status", role: "status", "aria-live": "polite", text: "Found " + M.plural(DEVICES.length, "device") + " (mockup)" }));
+      panel.appendChild(el("p", { class: "mock-note", text: "No network scan runs: the devices below are examples." }));
+      panel.appendChild(el("p", { class: "mock-status", role: "status", "aria-live": "polite", text: "Found " + M.plural(DEVICES.length, "device") }));
       panel.appendChild(el("div", { class: "table-scroll find-scroll" }, [table]));
       panel.appendChild(
         el("p", { class: "muted small", text: "Some cameras do not answer a scan (older models, or the standard switched off). Add those by hand in the camera list." })

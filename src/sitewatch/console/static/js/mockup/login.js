@@ -9,7 +9,7 @@
   registerTab("Login", function (panel, st) {
     const status = el("p", { class: "mock-status", role: "status", "aria-live": "polite" });
     const form = el("form", { class: "mock-form", autocomplete: "off" }, [
-      field("mock-login-user", "User", el("input", { id: "mock-login-user", type: "text", autocomplete: "off" })),
+      field("mock-login-user", "Username", el("input", { id: "mock-login-user", type: "text", autocomplete: "off" })),
       field("mock-login-pass", "Password", el("input", { id: "mock-login-pass", type: "password", autocomplete: "off" })),
       field("mock-login-code", "2-step code (optional)", el("input", { id: "mock-login-code", type: "text", inputmode: "numeric", autocomplete: "off" })),
       el("div", { class: "mock-actions" }, [
@@ -19,15 +19,15 @@
     ]);
     form.addEventListener("submit", function (ev) {
       ev.preventDefault();
-      status.textContent = "Signed in as " + st.role + " (mockup)";
+      status.textContent = "Signed in as " + st.role;
     });
     form.querySelector("#mock-forgot").addEventListener("click", function () {
-      status.textContent = "Reset link sent (mockup)";
+      status.textContent = "Reset link sent";
     });
     panel.appendChild(
       el("section", { class: "card mock-card-narrow" }, [
         el("h2", { text: "Sign in" }),
-        el("p", { class: "muted small", text: "Mockup: any input works" }),
+        el("p", { class: "muted small", text: "Sign in with any username and password." }),
         form,
         status,
       ])

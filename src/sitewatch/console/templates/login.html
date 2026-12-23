@@ -17,8 +17,8 @@
     <p class="login-side-text">Monitoring console</p>
     <dl class="login-support">
       <dt>Support</dt>
-      {# Placeholder until the support line is set: replace before customer use. #}
-      <dd>support@wardline.example</dd>
+      {# One setting: SITEWATCH_SUPPORT_CONTACT (shows "[Support email]" until it is set). #}
+      <dd>{{ support_contact }}</dd>
     </dl>
   </aside>
   <main class="login-wrap">
@@ -26,7 +26,7 @@
       <h1 id="login-title">Operator sign-in</h1>
       <p class="muted login-intro">Sign in with the operator account for this monitoring center.</p>
       <form method="post" action="/login" id="login-form" class="stack" novalidate>
-        <label for="login-user">User</label>
+        <label for="login-user">Username</label>
         <input id="login-user" name="user" autocomplete="username" required autofocus>
         <label for="login-password">Password</label>
         <input id="login-password" name="password" type="password" autocomplete="current-password" required>

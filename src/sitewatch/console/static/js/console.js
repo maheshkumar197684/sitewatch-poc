@@ -213,13 +213,18 @@
         el("span", { cls: "site-main" }, [
           el("span", { cls: "site-name", text: s.name }),
           el("span", { cls: "site-status" }, [
+            // Green "Online" only when every camera is up; otherwise a neutral "Partly online".
             online
-              ? el("span", { cls: "ok", text: "Online" })
+              ? camsOff
+                ? el("span", { cls: "partial", text: "Partly online" })
+                : el("span", { cls: "ok", text: "Online" })
               : el("span", { cls: "offline", text: "OFFLINE" }),
             online && cams.length
               ? el("span", {
                   cls: camsOff ? "warn" : "muted",
-                  text: camsOff ? camsOff + " of " + cams.length + " cameras offline" : cams.length + (cams.length === 1 ? " camera" : " cameras"),
+                  text: camsOff
+                    ? camsOff + " of " + cams.length + (cams.length === 1 ? " camera" : " cameras") + " offline"
+                    : cams.length + (cams.length === 1 ? " camera" : " cameras"),
                 })
               : null,
           ]),
@@ -703,6 +708,14 @@
     set("alerts", m.alerts);
     set("alerts-word", m.alerts === 1 ? "alert" : "alerts");
     set("reviews", m.reviews);
+    set("reviews-word", m.reviews === 1 ? "review" : "reviews");
+    // A zero is not an ALERT or REVIEW: only non-zero counts carry the verdict color.
+    const tint = (k, cls, on) => {
+      const n = box.querySelector('[data-k="' + k + '"]');
+      if (n) n.classList.toggle(cls, on);
+    };
+    tint("alerts", "t-alert", m.alerts > 0);
+    tint("reviews", "t-review", m.reviews > 0);
   }
 
   // ---------- sound -----------------------------------------------------------------------

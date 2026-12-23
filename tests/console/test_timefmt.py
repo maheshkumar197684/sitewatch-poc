@@ -71,3 +71,10 @@ def test_jinja_filters_are_registered() -> None:
         "{{ t | us_time('America/Chicago') }}|{{ t | us_time(none, true) }}|{{ t | us_date }}"
     )
     assert tpl.render(t=EVENING) == "11:00 PM CST|5:00:00 AM UTC|12/24/2026"
+
+
+def test_directory_zone_name_falls_back_to_utc() -> None:
+    # "America" and "US" are tzdata directories: ZoneInfo raises an OSError for them.
+    assert us_time(EVENING, "America") == "5:00 AM UTC"
+    assert us_time(EVENING, "US") == "5:00 AM UTC"
+    assert us_date(EVENING, "America") == "12/24/2026"

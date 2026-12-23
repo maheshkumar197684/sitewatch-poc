@@ -107,7 +107,7 @@ def test_score_cli_against_live_console(tmp_path: Path, monkeypatch: pytest.Monk
             assert r.status_code == 303
             page = http.get("/results")
         assert page.status_code == 200
-        assert "Measured on 3 labelled events (2 real) in 2 clips" in page.text
+        assert "Measured on 3 labeled events (2 real) in 2 clips" in page.text
         assert "con-intruder-1" in page.text and "wh-forklift-1" in page.text
         assert "Insufficient sample" in page.text
 

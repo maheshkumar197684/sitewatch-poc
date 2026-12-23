@@ -194,6 +194,8 @@ services:
       SITEWATCH_ENRICHER_KEY_HASH: ${SITEWATCH_ENRICHER_KEY_HASH:-}
       # The enricher only sees incidents received in the last N hours (ALERT first, newest first).
       ENRICH_MAX_AGE_H: ${ENRICH_MAX_AGE_H:-6}
+      # Support line on the sign-in page; empty shows the placeholder "[Support email]".
+      SITEWATCH_SUPPORT_CONTACT: ${SITEWATCH_SUPPORT_CONTACT:-}
       # Read-only site and rule configuration for the setup mockup (/next-phase).
       SITEWATCH_VIDEO_RELAY_URL: ${SITEWATCH_VIDEO_RELAY_URL:-http://frigate:1984}
       SITEWATCH_SETUP_SITES_DIR: /app/config/sites

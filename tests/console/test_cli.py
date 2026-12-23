@@ -87,3 +87,11 @@ def test_console_main_honours_log_level(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(console_app.uvicorn, "run", lambda *_a, **_k: None)
     console_app.main()
     assert levels == ["DEBUG"]
+
+
+def test_push_test_help_names_the_new_push_title(capsys) -> None:
+    with pytest.raises(SystemExit):
+        cli.main(["--help"])
+    out = capsys.readouterr().out
+    assert '"Wardline test"' in out and "SiteWatch test" not in out
+    assert cli._push_test.__doc__ and "Wardline test" in cli._push_test.__doc__

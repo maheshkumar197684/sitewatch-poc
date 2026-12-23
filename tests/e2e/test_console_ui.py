@@ -51,7 +51,7 @@ def test_noise_header_numbers(page: Page, console_url: str, seeded: Seeded) -> N
     )
     # 113 seeded triggers, 2 alerts, 2 review.
     expect(page.get_by_test_id("noise-header")).to_contain_text(
-        "113 motion triggers → 2 alerts · 2 review"
+        "113 motion triggers → 2 alerts · 2 reviews"
     )
 
 
@@ -472,10 +472,10 @@ def test_mockup_login_screen(page: Page, console_url: str) -> None:
     expect(panel.get_by_label("Password")).to_be_visible()
     expect(panel.get_by_label("2-step code (optional)")).to_be_visible()
     expect(panel.get_by_role("button", name="Forgot password")).to_be_visible()
-    expect(panel.get_by_text("Mockup: any input works")).to_be_visible()
+    expect(panel.get_by_text("Sign in with any username and password.")).to_be_visible()
     panel.get_by_label("User").fill("anyone")
     panel.get_by_role("button", name="Sign in").click()
-    expect(panel.get_by_text("Signed in as Admin (mockup)")).to_be_visible()
+    expect(panel.get_by_text("Signed in as Admin")).to_be_visible()
     assert posts == []
 
 
@@ -497,7 +497,7 @@ def test_mockup_users_add(page: Page, console_url: str) -> None:
     expect(rows.last).to_contain_text("Dana Dispatcher")
     expect(rows.last).to_contain_text("dana@example.com")
     rows.first.get_by_role("button", name="Reset password").click()
-    expect(rows.first).to_contain_text("Temporary password sent (mockup)")
+    expect(rows.first).to_contain_text("Temporary password sent")
     page.reload()
     tab(page, "Users").click()
     expect(page.locator("#panel-users tbody tr")).to_have_count(3)
@@ -607,7 +607,7 @@ def test_mockup_focus_and_state_survive_rerenders(page: Page, console_url: str) 
     login_panel = page.locator("#panel-login")
     login_panel.get_by_label("User").fill("half-typed")
     login_panel.get_by_role("button", name="Sign in").click()
-    expect(login_panel.get_by_text("Signed in as Admin (mockup)")).to_be_visible()
+    expect(login_panel.get_by_text("Signed in as Admin")).to_be_visible()
     tab(page, "Users").click()
     users = page.locator("#panel-users")
     users.locator("tbody tr").first.get_by_role("button", name="Reset password").click()
@@ -619,10 +619,10 @@ def test_mockup_focus_and_state_survive_rerenders(page: Page, console_url: str) 
     assert len(held) == 1
     held[0].continue_()
     expect(users.get_by_label("Warehouse A")).to_be_visible()
-    expect(users.locator("tbody tr").first).to_contain_text("Temporary password sent (mockup)")
+    expect(users.locator("tbody tr").first).to_contain_text("Temporary password sent")
     expect(users.get_by_label("Name", exact=True)).to_have_value("Half Typed")
     tab(page, "Login").click()
-    expect(login_panel.get_by_text("Signed in as Admin (mockup)")).to_be_visible()
+    expect(login_panel.get_by_text("Signed in as Admin")).to_be_visible()
     expect(login_panel.get_by_label("User")).to_have_value("half-typed")
     tab(page, "Users").click()
     users.get_by_label("Email").fill("half@example.com")
@@ -673,7 +673,7 @@ def test_mockup_zone_drawing(page: Page, console_url: str) -> None:
     expect(panel.locator(".zone-dot")).to_have_count(3)
     click_frame(page, panel, [(0.2, 0.7)])
     panel.get_by_label("Zone name").fill("fence")
-    panel.get_by_role("button", name="Save zone (mockup)").click()
+    panel.get_by_role("button", name="Save zone").click()
     expect(panel.get_by_test_id("zone-list").locator("li").last).to_contain_text("fence (4 points)")
     polygon = panel.locator("svg polygon")
     expect(polygon).to_have_count(1)
@@ -714,9 +714,9 @@ def test_mockup_rules_real(page: Page, console_url: str) -> None:
     form.get_by_label("When").fill("8:00 PM – 5:00 AM")
     form.get_by_label("Result").select_option("REVIEW")
     assert form.get_by_label("Sensitivity").get_attribute("type") == "range"
-    form.get_by_role("button", name="Add rule (mockup)").click()
+    form.get_by_role("button", name="Add rule").click()
     expect(rows).to_have_count(3)
-    expect(rows.nth(2)).to_contain_text("new (mockup)")
+    expect(rows.nth(2)).to_contain_text("New")
     expect(rows.nth(2)).to_contain_text("9 s")
     expect(rows.nth(2)).to_contain_text("REVIEW")
     page.locator("#mock-role").select_option("Supervisor")
@@ -935,14 +935,14 @@ def test_mockup_zones_rename_delete(page: Page, console_url: str) -> None:
     panel = pick_zone_camera(page)
     click_frame(page, panel, [(0.2, 0.2), (0.6, 0.2), (0.6, 0.7), (0.2, 0.7)])
     panel.get_by_label("Zone name").fill("fence")
-    panel.get_by_role("button", name="Save zone (mockup)").click()
+    panel.get_by_role("button", name="Save zone").click()
     # A rule that uses the new zone.
     tab(page, "Rules").click()
     rules = page.locator("#panel-rules")
     rules.get_by_label("Site", exact=True).select_option(label="Construction B")
     form = rules.locator("#mock-rule-add")
     form.get_by_label("Where").select_option("fence")
-    form.get_by_role("button", name="Add rule (mockup)").click()
+    form.get_by_role("button", name="Add rule").click()
     expect(rules.get_by_test_id("rules-table").locator("tbody tr").last).to_contain_text("fence")
     panel = pick_zone_camera(page)
     zones = panel.get_by_test_id("zone-list")
@@ -978,7 +978,7 @@ def test_mockup_rules_edit_delete(page: Page, console_url: str) -> None:
     panel.get_by_role("button", name="Save").click()
     row = rows.filter(has_text="CON-01")
     expect(row).to_contain_text("10 s")
-    expect(row).to_contain_text("edited (mockup)")
+    expect(row).to_contain_text("Edited")
     row.get_by_role("button", name="Delete").click()
     expect(row.get_by_text("Delete?")).to_be_visible()
     row.get_by_role("button", name="Yes").click()
@@ -990,7 +990,7 @@ def test_mockup_rules_edit_delete(page: Page, console_url: str) -> None:
     panel.get_by_label("Site", exact=True).select_option(label="Construction B")
     row = panel.get_by_test_id("rules-table").locator("tbody tr").filter(has_text="CON-01")
     expect(row).to_contain_text("5 s")
-    expect(row).not_to_contain_text("edited (mockup)")
+    expect(row).not_to_contain_text("Edited")
 
 
 def test_mockup_routing_crud(page: Page, console_url: str) -> None:
@@ -1232,7 +1232,7 @@ def wh_card(page: Page) -> Locator:
 def scan_warehouse(page: Page) -> Locator:
     card = wh_card(page)
     card.get_by_role("button", name="Find cameras").click()
-    expect(card.get_by_text("Scanning the site network… (mockup)")).to_be_visible()
+    expect(card.get_by_text("Scanning the site network…")).to_be_visible()
     expect(card.get_by_role("table", name="Devices found")).to_be_visible()
     return card
 
@@ -1250,7 +1250,7 @@ def login_to_devices(card: Locator) -> None:
 def test_mockup_find_cameras_flow(page: Page, console_url: str) -> None:
     open_mockup(page, console_url)
     card = scan_warehouse(page)
-    expect(card).to_contain_text("Mockup: no network scan happens.")
+    expect(card).to_contain_text("No network scan runs: the devices below are examples.")
     expect(card).to_contain_text(
         "Some cameras do not answer a scan (older models, or the standard switched off). "
         "Add those by hand in the camera list."
@@ -1266,14 +1266,10 @@ def test_mockup_find_cameras_flow(page: Page, console_url: str) -> None:
     card.get_by_label("Name for 192.168.10.13").fill("aisle_dome_1")
     login_to_devices(card)
     expect(card.get_by_label("Camera login password")).to_have_value("")
-    expect(device_row(card, "192.168.10.12")).to_contain_text(
-        "Reachable — 2 streams found (mockup)"
-    )
-    expect(device_row(card, "192.168.10.13")).to_contain_text(
-        "Reachable — 2 streams found (mockup)"
-    )
+    expect(device_row(card, "192.168.10.12")).to_contain_text("Reachable — 2 streams found")
+    expect(device_row(card, "192.168.10.13")).to_contain_text("Reachable — 2 streams found")
     card.get_by_role("button", name="Add selected").click()
-    expect(page.get_by_text("2 cameras added (mockup)")).to_be_visible()
+    expect(page.get_by_text("2 cameras added")).to_be_visible()
     card = wh_card(page)
     expect(card).to_contain_text("dock_door_2")
     expect(card).to_contain_text("aisle_dome_1")
@@ -1294,11 +1290,11 @@ def test_mockup_find_cameras_login_failed(page: Page, console_url: str) -> None:
     card = scan_warehouse(page)
     card.get_by_label("Select 192.168.10.14").check()
     login_to_devices(card)
-    expect(device_row(card, "192.168.10.14")).to_contain_text("Login failed (mockup)")
+    expect(device_row(card, "192.168.10.14")).to_contain_text("Login failed")
     card.get_by_role("button", name="Add selected").click()
     expect(card.get_by_role("alert").filter(has_text="No reachable")).to_be_visible()
     expect(wh_card(page).get_by_label(re.compile("^Name for"))).not_to_have_count(0)
-    expect(page.get_by_text("added (mockup)")).to_have_count(0)
+    expect(page.get_by_text(re.compile(r"^\d+ cameras? added$"))).to_have_count(0)
 
 
 def test_mockup_find_cameras_names_validated(page: Page, console_url: str) -> None:
@@ -1318,7 +1314,7 @@ def test_mockup_find_cameras_names_validated(page: Page, console_url: str) -> No
     card.get_by_label("Name for 192.168.10.13").fill("same_name")
     card.get_by_role("button", name="Add selected").click()
     expect(card.get_by_role("alert").filter(has_text="already")).to_be_visible()
-    expect(page.get_by_text("added (mockup)")).to_have_count(0)
+    expect(page.get_by_text(re.compile(r"^\d+ cameras? added$"))).to_have_count(0)
     expect(card.locator(".cam-scroll").get_by_text("same_name")).to_have_count(0)
 
 

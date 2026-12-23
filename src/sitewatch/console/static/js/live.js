@@ -151,7 +151,7 @@
     foot.append(names, status);
     root.append(frame, foot);
     const tile = {
-      root, img, badge, statusEl: status,
+      root, frame, img, badge, statusEl: status,
       site, siteName, camera,
       status: "unknown", age: null, verdict: null, incidentId: null,
       hidden: false, entry: newEntry(img),
@@ -195,8 +195,11 @@
     tile.root.classList.toggle("is-stale", d.stale);
     tile.root.classList.toggle("is-offline", tile.status === "offline");
     tile.statusEl.textContent = d.text;
-    // Without any picture there is nothing to show; the status text says why.
+    // Without any picture there is nothing to show; the status text says why, and the empty
+    // frame repeats it, centered (drawn by CSS from data-state, so it is not a second text node).
     tile.root.classList.toggle("has-picture", tile.age !== null);
+    if (tile.age === null) tile.frame.dataset.state = d.text;
+    else delete tile.frame.dataset.state;
     if (state.large && state.large.tile === tile) {
       $("live-large-status").textContent = describe(tile, state.large.entry.failed).text;
     }

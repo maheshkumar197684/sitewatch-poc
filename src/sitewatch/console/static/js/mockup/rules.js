@@ -69,8 +69,8 @@
       const rule = el("th", { scope: "row" }, [el("span", { class: "mono rule-id", text: r.id })]);
       if (r.description) rule.appendChild(el("div", { class: "muted small", text: r.description }));
       rule.appendChild(el("div", { class: "muted small", text: "kind " + (r.kind || "alert") + ", priority " + (r.priority || "high") }));
-      if (r.mock === "new") rule.appendChild(el("span", { class: "chip", text: "new (mockup)" }));
-      else if (r.mock === "edited") rule.appendChild(el("span", { class: "chip", text: "edited (mockup)" }));
+      if (r.mock === "new") rule.appendChild(el("span", { class: "chip", text: "New" }));
+      else if (r.mock === "edited") rule.appendChild(el("span", { class: "chip", text: "Edited" }));
       const edit = adminOnly(el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "Edit", "aria-label": "Edit " + r.id, "data-rule": r.id }));
       const del = adminOnly(el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "Delete", "aria-label": "Delete " + r.id, "data-rule": r.id }));
       const actions = adminOnly(el("td", null, [edit, del]));
@@ -106,7 +106,7 @@
             { key: "who", label: "Who (objects, comma separated)" },
             { key: "zones", label: "Where (zones)", type: "checks", options: siteZones(s, r.zones || []) },
             { key: "min_duration_s", label: "How long (seconds)", type: "number", required: true },
-            { key: "hours", label: "When (display only)" },
+            { key: "hours", label: "When" },
             { key: "verdict", label: "Result", type: "select", options: ["ALERT", "REVIEW"] },
             { key: "sens", label: "Sensitivity (1 to 10)", type: "number", required: true },
             { key: "description", label: "Description" },
@@ -141,7 +141,7 @@
             r.priority = v.priority;
             if (r.mock !== "new") r.mock = "edited";
             fillRows();
-            live.textContent = "Saved " + r.id + " (mockup)";
+            live.textContent = "Saved " + r.id;
             focusButton(r.id, "Edit");
           },
           onCancel: function () {
@@ -158,7 +158,7 @@
           s.rules.splice(s.rules.indexOf(r), 1);
           fillRows();
           invalidate("Sites");
-          live.textContent = "Deleted " + r.id + " (mockup)";
+          live.textContent = "Deleted " + r.id;
           live.focus();
         });
       });
@@ -194,9 +194,9 @@
     const sens = rangeField("mock-rule-sens", "Sensitivity", 5, false);
     const form = el("form", { class: "mock-form" }, [
       el("div", { class: "grid-2" }, [field("mock-rule-who", "Who", who), field("mock-rule-where", "Where", where)]),
-      el("div", { class: "grid-2" }, [field("mock-rule-how", "How long (seconds)", howLong), field("mock-rule-when", "When (display only)", whenIn)]),
+      el("div", { class: "grid-2" }, [field("mock-rule-how", "How long (seconds)", howLong), field("mock-rule-when", "When", whenIn)]),
       el("div", { class: "grid-2" }, [field("mock-rule-result", "Result", result), sens.node]),
-      el("div", { class: "mock-actions" }, [el("button", { type: "submit", class: "btn btn-primary", text: "Add rule (mockup)" })]),
+      el("div", { class: "mock-actions" }, [el("button", { type: "submit", class: "btn btn-primary", text: "Add rule" })]),
     ]);
     form.addEventListener("submit", function (ev) {
       ev.preventDefault();
@@ -226,7 +226,7 @@
     });
     const addCard = adminOnly(el("section", { class: "card", id: "mock-rule-add" }, [
       el("h2", { text: "Add rule" }),
-      el("p", { class: "muted small", text: "Mockup: new rules appear in the table and are not saved." }),
+      el("p", { class: "muted small", text: "New rules appear in the table and are not saved." }),
       form,
     ]));
     siteSel.addEventListener("change", fillRows);

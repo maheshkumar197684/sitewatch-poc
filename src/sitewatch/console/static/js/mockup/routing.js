@@ -124,7 +124,7 @@
               r.people = v.people;
               r.escalate_min = minutes;
               fillRows();
-              live.textContent = "Saved " + title + " (mockup)";
+              live.textContent = "Saved " + title;
               focusButton(r.id, "Edit");
             },
             onCancel: function () {
@@ -141,7 +141,7 @@
           confirmDelete(actions, title, function () {
             st.routes.splice(st.routes.indexOf(r), 1);
             fillRows();
-            live.textContent = "Deleted " + title + " (mockup)";
+            live.textContent = "Deleted " + title;
             live.focus();
           }, otherWith(r.verdict, r) ? undefined : noRouteText(r.verdict));
         });
@@ -220,12 +220,12 @@
       fillRows();
       form.reset();
       fillChoices();
-      live.textContent = "Added route " + st.routes.length + " (mockup)";
+      live.textContent = "Added route " + st.routes.length;
       verdictSel.focus();
     });
     const addCard = adminOnly(el("section", { class: "card", id: "mock-route-add" }, [
       el("h2", { text: "Add route" }),
-      el("p", { class: "muted small", text: "Mockup: routes are kept on this page only. Who is messaged is example data." }),
+      el("p", { class: "muted small", text: "Routes are kept on this page only. Who is messaged is example data." }),
       form,
     ]));
     const readOnly = el("p", { class: "muted small", text: "Read only for supervisors." });

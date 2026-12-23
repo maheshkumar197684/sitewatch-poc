@@ -83,7 +83,7 @@ def create_app(
             await notifier.stop()
             await video_relay.close()
 
-    app = FastAPI(title="SiteWatch Console", lifespan=lifespan)  # CORS intentionally off
+    app = FastAPI(title="Wardline Console", lifespan=lifespan)  # CORS intentionally off
     app.state.settings = settings
     app.state.clock = clock
     app.state.repo = repo

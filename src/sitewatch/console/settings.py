@@ -16,6 +16,9 @@ TOPIC_MIN_LENGTH = 24
 TOPIC_PLACEHOLDER = "sitewatch-change-me"  # the .env.example value
 _TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")  # Tailscale CGNAT range
 _TRUE = {"1", "true", "yes", "on"}
+# Shown on the sign-in page until SITEWATCH_SUPPORT_CONTACT is set. A visible fill-in, never a
+# made-up address, so nobody mistakes it for a real support line.
+SUPPORT_CONTACT_PLACEHOLDER = "[Support email]"
 
 
 def _flag(value: str | None, default: bool) -> bool:
@@ -204,6 +207,8 @@ class ConsoleSettings:
     setup_templates_dir: Path | None = None
     # Frigate go2rtc API the live video page relays from (empty = live video off).
     video_relay_url: str = ""
+    # The support line on the sign-in page (one value: an email address or phone number).
+    support_contact: str = SUPPORT_CONTACT_PLACEHOLDER
 
     @classmethod
     def from_env(cls) -> "ConsoleSettings":
@@ -220,6 +225,8 @@ class ConsoleSettings:
             setup_sites_dir=_opt_path(env.get("SITEWATCH_SETUP_SITES_DIR")),
             setup_templates_dir=_opt_path(env.get("SITEWATCH_SETUP_TEMPLATES_DIR")),
             video_relay_url=env.get("SITEWATCH_VIDEO_RELAY_URL", "").strip().rstrip("/"),
+            support_contact=env.get("SITEWATCH_SUPPORT_CONTACT", "").strip()
+            or SUPPORT_CONTACT_PLACEHOLDER,
         )
 
     @property

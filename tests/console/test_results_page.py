@@ -1,6 +1,7 @@
 """/results renders the newest scoring report; bad files give an error state, never a 500."""
 
 import os
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -154,3 +155,15 @@ def test_symlinks_and_other_names_are_ignored(
 
 def test_empty_state_without_results_dir(authed: TestClient) -> None:
     assert "No scoring report yet" in authed.get("/results").text
+
+
+def test_results_copy_is_customer_ready(authed: TestClient, results_dir: Path) -> None:
+    (results_dir / "score-20261222T060000Z.json").write_text(
+        make_report().model_dump_json(), encoding="utf-8"
+    )
+    text = authed.get("/results").text
+    assert "the spec's metric" not in text
+    assert "Reduction to ALERTs only: 95.0%." in text
+    # False alerts is a quality figure, not an ALERT: its card carries no ALERT edge.
+    card = re.search(r'<div class="stat ([^"]+)">\s*<span class="stat-label">False alerts', text)
+    assert card and "stat-alert" not in card.group(1)

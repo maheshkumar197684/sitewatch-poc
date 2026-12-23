@@ -33,7 +33,7 @@
       <span class="stat-value" data-testid="results-caught">{{ r.caught }} / {{ r.real_events }}</span>
       <span class="stat-note">staged real events, expected verdict or higher</span>
     </div>
-    <div class="stat stat-alert">
+    <div class="stat stat-motion">
       <span class="stat-label">False alerts</span>
       <span class="stat-value" data-testid="results-false-alerts">{{ r.false_alerts }}</span>
       <span class="stat-note">{{ pct(r.false_alert_rate) }} of {{ r.alerts }} alerts</span>
@@ -60,7 +60,7 @@
         {% endfor %}
       </tbody>
     </table>
-    <p class="muted table-caption">Reduction to ALERTs only (the spec's metric): {{ pct(r.reduction) }}. Fewer items to check, counting ALERTs and REVIEW: {{ pct(r.to_check_reduction) }}.</p>
+    <p class="muted table-caption">Reduction to ALERTs only: {{ pct(r.reduction) }}. Fewer items to check, counting ALERTs and REVIEW: {{ pct(r.to_check_reduction) }}.</p>
   </section>
 
   <section class="card" aria-labelledby="events-title">

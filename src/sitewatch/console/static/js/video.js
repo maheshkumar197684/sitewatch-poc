@@ -210,7 +210,7 @@
     foot.append(names, status);
     root.append(frame, foot);
     const tile = {
-      root, video, img, play, badge, close, statusEl: status,
+      root, frame, video, img, play, badge, close, statusEl: status,
       site, siteName, camera,
       status: "unknown", verdict: null, incidentId: null,
       mode: "idle", auto: true, retryAt: 0, notBefore: 0, lastPic: 0, picPending: false, picTimer: null,
@@ -264,6 +264,9 @@
     else if (tile.mode === "fallback") text = "Video unavailable \u2014 showing live picture";
     else text = "Not playing";
     tile.statusEl.textContent = text;
+    // An empty frame says why, centered (CSS draws data-state; no second text node).
+    if (tile.status === "offline" || tile.mode === "connecting") tile.frame.dataset.state = text;
+    else delete tile.frame.dataset.state;
     tile.root.classList.toggle("is-offline", tile.status === "offline");
     tile.root.classList.toggle("is-stale", tile.status === "offline" || tile.mode === "fallback");
     tile.play.hidden = !(tile.mode === "idle" && tile.status !== "offline");

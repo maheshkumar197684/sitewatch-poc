@@ -542,7 +542,7 @@ def test_times_are_us_12_hour(page: Page, server: LiveServer, ingest: Ingest) ->
     )
     page.goto(f"{server.url}/noise")
     expect(page.get_by_test_id("dismissed-card").first).to_contain_text("10:15 PM MST")
-    expect(page.locator("main")).to_contain_text("5:40 PM – 5:40 AM UTC")
+    expect(page.locator("main")).to_contain_text("12/21/2026 5:40 PM – 12/22/2026 5:40 AM UTC")
     for path in BODY_PAGES:
         if path == "/video":
             continue
@@ -789,7 +789,7 @@ def mockup_states(page: Page) -> Iterator[str]:
     card.get_by_label("Camera login user").fill("viewer")
     card.get_by_label("Camera login password").fill("x")
     card.get_by_role("button", name="Test login").click()
-    expect(card).to_contain_text("Login failed (mockup)")
+    expect(card).to_contain_text("Login failed")
     yield "Find cameras"
     # An edit row and a delete confirmation.
     mock_tab(page, "Users").click()

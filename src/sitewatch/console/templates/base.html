@@ -41,10 +41,10 @@
       <div class="strip-items">
         <div class="tonight" title="Last {{ tonight.window_hours }} hours, all sites">
           <span class="tonight-label">Tonight</span>
-          <span class="tonight-figures" data-testid="noise-header" id="noise-header"><b data-k="motion">{{ tonight.motion_triggers }}</b> <span data-k="motion-word">{{ "motion trigger" if tonight.motion_triggers == 1 else "motion triggers" }}</span> → <b class="t-alert" data-k="alerts">{{ tonight.alerts }}</b> <span data-k="alerts-word">{{ "alert" if tonight.alerts == 1 else "alerts" }}</span> · <b class="t-review" data-k="reviews">{{ tonight.reviews }}</b> review</span>
+          <span class="tonight-figures" data-testid="noise-header" id="noise-header"><b data-k="motion">{{ tonight.motion_triggers }}</b> <span data-k="motion-word">{{ "motion trigger" if tonight.motion_triggers == 1 else "motion triggers" }}</span> → <b{% if tonight.alerts %} class="t-alert"{% endif %} data-k="alerts">{{ tonight.alerts }}</b> <span data-k="alerts-word">{{ "alert" if tonight.alerts == 1 else "alerts" }}</span> · <b{% if tonight.reviews %} class="t-review"{% endif %} data-k="reviews">{{ tonight.reviews }}</b> <span data-k="reviews-word">{{ "review" if tonight.reviews == 1 else "reviews" }}</span></span>
         </div>
         <span class="badge badge-demo" data-testid="demo-time"{% if not demo_time %} hidden{% endif %} id="demo-time" title="Site agents are running on a simulated clock">DEMO TIME</span>
-        <span class="badge badge-push{% if not push %} is-off{% endif %}" data-testid="push-state" title="{{ 'ALERTs are also pushed to the guard phone (ntfy)' if push else 'Phone push is not configured (NTFY_URL unset)' }}">Push: {{ "on" if push else "off" }}</span>
+        <span class="badge badge-push{% if not push %} is-off{% endif %}" data-testid="push-state" title="{{ 'ALERTs are also pushed to the guard phone (ntfy)' if push else 'Phone push is not configured (NTFY_URL unset)' }}">Push {{ "on" if push else "off" }}</span>
         {% block topbar_tools %}{% endblock %}
       </div>
     </header>

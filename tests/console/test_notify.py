@@ -818,9 +818,10 @@ def test_header_shows_push_state(push_app: Callable[..., FastAPI], client: TestC
         c.post("/login", data={"user": "op", "password": "correct-horse"})
         return c.get("/").text
 
-    assert "Push: off" in page(client)
+    # Same grammar as the console's "Sound on" toggle.
+    assert ">Push off<" in page(client) and "Push:" not in page(client)
     with TestClient(push_app()) as c:
-        assert "Push: on" in page(c)
+        assert ">Push on<" in page(c)
 
 
 # --- request building and the CLI test push --------------------------------------------
@@ -1268,3 +1269,14 @@ def test_claim_is_part_of_the_upsert_transaction(repo: Repository, clock: FakeCl
     assert repo.upsert_incident_push(again, clock.now(), claim_push=True)[0] is UpsertResult.STALE
     push = repo.get_push("inc-1")
     assert push is not None and push["state"] == "pending"
+
+
+def test_notify_takes_local_time_from_timefmt_not_the_web_module() -> None:
+    import ast
+
+    import sitewatch.console.notify as notify_mod
+
+    tree = ast.parse(Path(notify_mod.__file__).read_text(encoding="utf-8"))
+    sources = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+    assert "sitewatch.console.web" not in sources
+    assert "sitewatch.console.timefmt" in sources

@@ -29,7 +29,7 @@
         const reset = el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "Reset password" });
         reset.setAttribute("aria-label", "Reset password for " + u.name);
         reset.addEventListener("click", function () {
-          msg.textContent = "Temporary password sent (mockup)";
+          msg.textContent = "Temporary password sent";
         });
         const edit = adminOnly(el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "Edit", "aria-label": "Edit " + u.name }));
         const del = adminOnly(el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "Delete", "aria-label": "Delete " + u.name }));
@@ -63,7 +63,7 @@
                 });
               }
               fillRows();
-              live.textContent = "Saved " + u.name + " (mockup)";
+              live.textContent = "Saved " + u.name;
               focusEdit(u.name);
             },
             onCancel: function () {
@@ -81,7 +81,7 @@
               r.people = r.people.filter(function (n) { return n !== u.name; });
             });
             fillRows();
-            live.textContent = "Deleted " + u.name + " and removed them from alert routes (mockup)";
+            live.textContent = "Deleted " + u.name + " and removed them from alert routes";
             live.focus();
           });
         });
@@ -152,7 +152,7 @@
     panel.appendChild(el("section", { class: "card" }, [el("h2", { text: "Users" }), live, el("div", { class: "table-scroll" }, [table])]));
     panel.appendChild(el("section", { class: "card" }, [
       el("h2", { text: "Add user" }),
-      el("p", { class: "muted small", text: "Mockup: the password is not stored or sent anywhere." }),
+      el("p", { class: "muted small", text: "The password is not stored or sent anywhere." }),
       form,
     ]));
     fillSeed();

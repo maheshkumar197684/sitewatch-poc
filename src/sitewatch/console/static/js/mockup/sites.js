@@ -268,7 +268,7 @@
 
       find.addEventListener("click", function () {
         M.findCameras(site, st, card, function (n) {
-          live.textContent = M.plural(n, "camera") + " added (mockup)";
+          live.textContent = M.plural(n, "camera") + " added";
           st.usersStale = true;
           invalidate("Zones", "Rules", "Alert routing");
           fill();
@@ -319,7 +319,7 @@
               u.sites = u.sites.map(function (n) { return n === old ? site.name : n; });
             });
           }
-          live.textContent = "Saved " + site.name + " (mockup)";
+          live.textContent = "Saved " + site.name;
           changed();
           focusCard(site, "Edit");
         });
@@ -347,7 +347,7 @@
             const left = u.sites.filter(function (n) { return n !== site.name; });
             u.sites = left.length ? left : ["No sites yet"];
           });
-          live.textContent = "Deleted " + site.name + " and its zones, rules and routes (mockup)";
+          live.textContent = "Deleted " + site.name + " and its zones, rules and routes";
           changed();
           live.focus();
         }, warning);
@@ -398,14 +398,14 @@
         cams.apply(site);
         applySchedule(site, hf.start.value, hf.end.value);
         st.sites.push(site);
-        live.textContent = "Added " + site.name + " (mockup)";
+        live.textContent = "Added " + site.name;
         changed();
         const add = panel.querySelector("#mock-site-add input");
         if (add) add.focus();
       });
       return adminOnly(el("section", { class: "card", id: "mock-site-add" }, [
         el("h2", { text: "Add site" }),
-        el("p", { class: "muted small", text: "Mockup: the site is kept on this page only." }),
+        el("p", { class: "muted small", text: "The site is kept on this page only." }),
         form,
       ]));
     }

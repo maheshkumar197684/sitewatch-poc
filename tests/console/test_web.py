@@ -1,5 +1,6 @@
 """Server-rendered console pages: auth gate, security headers, escaping (no browser needed)."""
 
+import html
 import re
 from datetime import UTC, datetime
 from pathlib import Path
@@ -7,6 +8,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from sitewatch.console.settings import ConsoleSettings
 from sitewatch.console.web import local_time
 from tests.conftest import FakeClock, valid_incident_kwargs
 from tests.console import test_operator_api as _api
@@ -73,7 +75,16 @@ def test_static_assets_served(client: TestClient) -> None:
 def test_header_shows_tonight_numbers(authed: TestClient, seeded: None, clock: FakeClock) -> None:
     clock.advance(60)  # seeded incidents start exactly "now"; the window is [now-12h, now)
     text = re.sub(r"<[^>]+>", "", authed.get("/").text)
-    assert re.search(r"\d+ motion triggers → 2 alerts · 1 review", text)
+    assert re.search(r"\d+ motion triggers → 2 alerts · 1 review\b", text)
+    assert not re.search(r"1 reviews", text)
+
+
+def test_header_pluralizes_reviews(authed: TestClient, ingest: Ingest, clock: FakeClock) -> None:
+    ingest.incident("r-1", verdict="REVIEW")
+    ingest.incident("r-2", verdict="REVIEW", camera="gate")
+    clock.advance(60)
+    text = re.sub(r"<[^>]+>", "", authed.get("/").text)
+    assert re.search(r"→ 0 alerts · 2 reviews", text)
 
 
 def test_demo_time_badge_only_when_present(authed: TestClient, ingest: Ingest) -> None:
@@ -85,7 +96,13 @@ def test_demo_time_badge_only_when_present(authed: TestClient, ingest: Ingest) -
 
 def test_noise_page_counts_definition_and_dismissed(authed: TestClient, seeded: None) -> None:
     text = authed.get("/noise").text
-    assert "motion OFF→ON, counted at most once per 30 s per camera" in text
+    plain = html.unescape(re.sub(r"<[^>]+>", "", text))
+    assert (
+        "A motion trigger is the camera's motion sensor switching on, counted at most once "
+        "per 30\u00a0s per camera, like a typical NVR motion alarm with a cooldown." in plain
+    )
+    assert "Motion only means a motion trigger with no object detected on that camera" in plain
+    assert "</strong> =" not in text and "OFF→ON" not in text
     assert '<p class="dcard-reason">cat</p>' in text  # the dismissed reason from the seed
     assert "No dismissed events" not in text
 
@@ -177,9 +194,66 @@ def test_audit_times_are_us_format(authed: TestClient, seeded: None) -> None:
 
 def test_noise_window_is_us_format(authed: TestClient) -> None:
     text = authed.get("/noise").text
-    # 12-hour window ending at the console clock, 2026-12-21 23:00 UTC.
-    assert "11:00 AM – 11:00 PM UTC" in text
+    # 12-hour window ending at the console clock, 2026-12-21 23:00 UTC, with its date.
+    assert "12/21/2026 11:00 AM – 11:00 PM UTC" in text
     assert "11:00–23:00" not in text
+
+
+def test_noise_window_spanning_midnight_shows_both_dates(
+    authed: TestClient, clock: FakeClock
+) -> None:
+    clock.advance(6 * 3600)  # now 2026-12-22 05:00 UTC
+    text = authed.get("/noise").text
+    assert "12/21/2026 5:00 PM – 12/22/2026 5:00 AM UTC" in text
+
+
+def test_noise_per_site_rows_show_the_window_in_site_time(authed: TestClient, seeded: None) -> None:
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", authed.get("/noise").text))
+    # The test sites are on UTC: the site-time column repeats the window in the site's zone.
+    assert "Site time" in text
+    assert "11:00 AM – 11:00 PM UTC" in text
+
+
+def test_noise_counts_are_colored_only_when_above_zero(
+    authed: TestClient, seeded: None, clock: FakeClock
+) -> None:
+    clock.advance(60)  # seeded incidents start exactly "now"; the window is [now-12h, now)
+    text = authed.get("/noise").text
+    assert not re.search(r'class="n-(alert|review)">0<', text)
+    assert re.search(r'class="n-alert">[1-9]\d*<', text)
+
+
+def test_login_support_line_comes_from_one_setting(
+    client: TestClient, settings: ConsoleSettings, clock: FakeClock
+) -> None:
+    from dataclasses import replace
+
+    from sitewatch.console.app import create_app
+    from sitewatch.console.settings import SUPPORT_CONTACT_PLACEHOLDER
+
+    assert SUPPORT_CONTACT_PLACEHOLDER == "[Support email]"
+    assert settings.support_contact == SUPPORT_CONTACT_PLACEHOLDER
+    text = client.get("/login").text
+    assert "<dd>[Support email]</dd>" in text and "wardline.example" not in text
+    with TestClient(
+        create_app(replace(settings, support_contact="help@<b>x</b>.test"), clock)
+    ) as c:
+        assert "<dd>help@&lt;b&gt;x&lt;/b&gt;.test</dd>" in c.get("/login").text
+
+
+def test_support_contact_is_read_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SITEWATCH_SUPPORT_CONTACT", "  (555) 010-0199  ")
+    assert ConsoleSettings.from_env().support_contact == "(555) 010-0199"
+    monkeypatch.setenv("SITEWATCH_SUPPORT_CONTACT", " ")
+    assert ConsoleSettings.from_env().support_contact == "[Support email]"
+
+
+def test_login_field_is_labeled_username(client: TestClient) -> None:
+    assert '<label for="login-user">Username</label>' in client.get("/login").text
+
+
+def test_openapi_title_is_the_product_name(client: TestClient) -> None:
+    assert client.app.title == "Wardline Console"  # type: ignore[attr-defined]
 
 
 def test_false_alarm_reasons_come_from_the_api_list(authed: TestClient) -> None:

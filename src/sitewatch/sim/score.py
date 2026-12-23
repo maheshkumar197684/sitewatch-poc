@@ -78,26 +78,26 @@ def _targets(
     return {
         "recall": TargetResult(
             label="Staged real events caught (recall)",
-            target=">= 95%, and every staged intruder",
+            target="\u2265 95%, and every staged intruder",
             value=f"{caught} of {real} ({_pct(recall)})"
             + (f"; fewer than {MIN_SAMPLE} real events" if real < MIN_SAMPLE else ""),
             status=recall_status,
         ),
         "reduction": TargetResult(
             label="Reduction from motion triggers to ALERTs",
-            target=">= 90%",
+            target="\u2265 90%",
             value=_pct(reduction),
             status=check(reduction, lambda v: v >= TARGET_REDUCTION),
         ),
         "false_alert_rate": TargetResult(
             label="False ALERTs (no real event)",
-            target="<= 5% of ALERTs",
+            target="\u2264 5% of ALERTs",
             value=_pct(fa_rate),
             status=check(fa_rate, lambda v: v <= TARGET_FALSE_ALERT_RATE),
         ),
         "latency": TargetResult(
-            label="Alert latency (worst case, from the labelled alert-due time)",
-            target="<= 5 s",
+            label="Alert latency (worst case, from the labeled alert-due time)",
+            target="\u2264 5 s",
             value="n/a" if latency_max is None else f"{latency_max:.1f} s",
             status=check(latency_max, lambda v: v <= TARGET_LATENCY_S),
         ),
@@ -237,8 +237,8 @@ def score(
         per_event=per_event,
         targets=_targets(len(real), caught, missed_alert_events, recall, reduction, fa_rate, lmax),
         sample_statement=(
-            f"Measured on {labelled} labelled events ({len(real)} real) in {clips} clips "
-            "- test footage, not field data."
+            f"Measured on {labelled} labeled events ({len(real)} real) in {clips} clips "
+            "\u2013 test footage, not field data."
         ),
     )
 
@@ -251,7 +251,7 @@ def render_markdown(r: ScoreReport) -> str:
         return "n/a" if v is None else f"{v:.1f}{unit}"
 
     lines = [
-        "# SiteWatch scoring report",
+        "# Wardline scoring report",
         "",
         f"Generated {r.generated_at.isoformat()}. {r.sample_statement}",
         "",

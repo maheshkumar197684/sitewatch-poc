@@ -51,7 +51,7 @@ from sitewatch.clock import Clock, SystemClock
 from sitewatch.console.db import Repository, StoredIncident
 from sitewatch.console.media import SNAPSHOT_MAX, is_jpeg
 from sitewatch.console.settings import NotifySettings
-from sitewatch.console.web import local_time
+from sitewatch.console.timefmt import us_time_parts
 from sitewatch.logging_utils import redact_url
 
 log = logging.getLogger(__name__)
@@ -134,7 +134,7 @@ def alert_message(
     public_url: str,
     attachment: bytes | None = None,
 ) -> PushMessage:
-    hhmm, zone = local_time(inc.condition_met_at or inc.started_at, timezone)
+    hhmm, zone = us_time_parts(inc.condition_met_at or inc.started_at, timezone)
     when = f"{hhmm} {zone} site time"
     if inc.demo_time:
         when += " · DEMO TIME"
