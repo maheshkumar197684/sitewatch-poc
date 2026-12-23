@@ -17,7 +17,7 @@ authed = _api.authed
 ingest = _api.ingest
 seeded = _api.seeded
 
-PAGES = ["/", "/live", "/noise", "/results", "/audit", "/next-phase"]
+PAGES = ["/", "/live", "/video", "/noise", "/results", "/audit", "/next-phase"]
 WEB_DIR = Path(__file__).resolve().parents[2] / "src" / "sitewatch" / "console"
 
 
@@ -263,6 +263,32 @@ def test_live_page_requires_login_and_audits(client: TestClient, authed: TestCli
     assert entries[0]["actor"] == "op"
     assert entries[0]["incident_id"] is None and entries[0]["detail"] == {}
     authed.get("/live")
+    assert len(opened()) == 2
+
+
+def test_video_page_requires_login_and_audits(client: TestClient, authed: TestClient, repo) -> None:
+    anon = client.get("/video", follow_redirects=False)
+    assert anon.status_code == 303 and anon.headers["location"] == "/login"
+
+    def opened() -> list[dict]:
+        return [e for e in repo.list_audit(500) if e["action"] == "live_video_opened"]
+
+    assert opened() == []
+    r = authed.get("/video")
+    assert r.status_code == 200
+    assert (
+        "Live video from the site's cameras, about 1–2 seconds behind. Not recorded here." in r.text
+    )
+    link = re.search(r'<a href="/video"[^>]*>Live video</a>', r.text)
+    assert link is not None and 'aria-current="page"' in link.group(0)
+    assert r.text.index(">Live cameras</a>") < r.text.index(">Live video</a>")
+    assert r.text.index(">Live video</a>") < r.text.index(">Noise vs alerts</a>")
+    assert "/static/js/video.js" in r.text
+    entries = opened()
+    assert len(entries) == 1
+    assert entries[0]["actor"] == "op"
+    assert entries[0]["incident_id"] is None and entries[0]["detail"] == {}
+    authed.get("/video")
     assert len(opened()) == 2
 
 

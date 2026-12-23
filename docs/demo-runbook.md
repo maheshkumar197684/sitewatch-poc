@@ -137,6 +137,14 @@ camera of a site box that has stopped reporting). Opening the page is written to
 fast pictures while someone has the page open; otherwise one per camera every 30 s, so the first
 pictures can take a couple of seconds to speed up.
 
+**Live video (`/video`)** — smooth live video per site: pick a site, one tile per camera,
+about 1–2 seconds behind. On the laptop this is the demo's smooth-video moment; at a customer
+it needs the site tunnel to reach the site box's video relay. At most 4 videos play at once
+(a fifth tile shows `Play`, which stops the oldest). Video is relayed, not recorded: the console
+stores none of it. If a stream fails the tile says "Video unavailable — showing live picture",
+shows the live picture and tries again after 30 seconds. Opening the page is written to the
+audit log.
+
 **Noise vs alerts (`/noise`)** — motion triggers vs ALERT vs REVIEW vs dismissed, per site.
 "This is the point of the product: how many raw motion events a guard would otherwise see,
 and how many became alerts." Say "on our test footage" every time you quote a number.

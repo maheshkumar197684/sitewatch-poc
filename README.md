@@ -14,6 +14,9 @@ are memory only and never stored; continuous recordings stay on the site box (Fr
 own retention. Live pictures live in the console process, so run a single console process (one
 uvicorn worker).
 
+The **Live video** page (`/video`) plays smooth live video per site, relayed from the site box
+(4 at a time, never recorded by the console).
+
 ## Setup
 
 Needs Windows 11 + Docker Desktop (WSL2), or Linux / Raspberry Pi 5 with Docker Engine and the

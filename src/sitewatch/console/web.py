@@ -206,6 +206,16 @@ def live_page(request: Request) -> Response:
     return _render("live.html", **_base(request, user, "live"))
 
 
+@router.get("/video")
+def video_page(request: Request) -> Response:
+    user = _operator(request)
+    if user is None:
+        return _redirect("/login")
+    # One audit entry per page load: who opened live video is recorded.
+    _repo(request).add_audit(user, "live_video_opened")
+    return _render("video.html", **_base(request, user, "video"))
+
+
 @dataclass(frozen=True)
 class SiteNoise:
     site_id: str
