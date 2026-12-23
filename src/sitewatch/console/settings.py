@@ -24,6 +24,10 @@ def _flag(value: str | None, default: bool) -> bool:
     return value.strip().lower() in _TRUE
 
 
+def _opt_path(value: str | None) -> Path | None:
+    return Path(value.strip()) if value and value.strip() else None
+
+
 def bind_class(host: str) -> str:
     """'loopback', 'tailscale', 'wildcard', 'lan' (any other IP) or 'name' (not an IP)."""
     host = host.strip().strip("[]")
@@ -195,6 +199,9 @@ class ConsoleSettings:
     enricher_key_hash: str = ""
     # The enricher only sees incidents received within this many hours (R44).
     enrich_max_age_h: float = 6.0
+    # Read-only seed for the setup mockup (/next-phase): the site agent's config directories.
+    setup_sites_dir: Path | None = None
+    setup_templates_dir: Path | None = None
 
     @classmethod
     def from_env(cls) -> "ConsoleSettings":
@@ -208,6 +215,8 @@ class ConsoleSettings:
             notify=NotifySettings.from_env(env),
             enricher_key_hash=env.get("SITEWATCH_ENRICHER_KEY_HASH", "").strip(),
             enrich_max_age_h=float(env.get("ENRICH_MAX_AGE_H", "").strip() or 6),
+            setup_sites_dir=_opt_path(env.get("SITEWATCH_SETUP_SITES_DIR")),
+            setup_templates_dir=_opt_path(env.get("SITEWATCH_SETUP_TEMPLATES_DIR")),
         )
 
     @property

@@ -654,6 +654,16 @@ class Repository:
             out.setdefault(r["incident_id"], set()).add(r["kind"])
         return out
 
+    def latest_snapshot_by_camera(self) -> dict[tuple[str, str], str]:
+        """(site_id, camera) -> incident_id of the newest incident with a stored snapshot."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT i.site_id, i.camera, i.incident_id FROM incidents i "
+                "JOIN incident_media m ON m.incident_id=i.incident_id AND m.kind='snapshot' "
+                "ORDER BY i.started_at, i.incident_id"
+            ).fetchall()
+        return {(r["site_id"], r["camera"]): r["incident_id"] for r in rows}
+
     def apply_guard_action(
         self,
         incident_id: str,

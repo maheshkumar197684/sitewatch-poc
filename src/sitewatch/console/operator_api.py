@@ -19,6 +19,8 @@ from sitewatch.console.db import Outcome, Repository, StoredIncident
 from sitewatch.console.events import EventBus
 from sitewatch.console.media import validate_incident_id
 from sitewatch.console.session import COOKIE_NAME, SessionManager, csrf_guard, require_operator
+from sitewatch.console.settings import ConsoleSettings
+from sitewatch.console.setup_mockup import build_setup_seed
 from sitewatch.contracts import Verdict
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_operator)])
@@ -336,3 +338,13 @@ async def stream(request: Request) -> EventSourceResponse:
         return sessions.verify(token) == user
 
     return EventSourceResponse(event_stream(bus, still_valid), ping=SSE_PING_SECONDS)
+
+
+@router.get("/mockup/setup")
+async def mockup_setup(request: Request) -> dict[str, object]:
+    """Read-only seed for the setup mockup: the real sites, cameras and rules."""
+    settings: ConsoleSettings = request.app.state.settings
+    snapshots = await asyncio.to_thread(_repo(request).latest_snapshot_by_camera)
+    return await asyncio.to_thread(
+        build_setup_seed, settings.setup_sites_dir, settings.setup_templates_dir, snapshots
+    )
