@@ -171,7 +171,7 @@ cameras:
 # console relays /api/stream.mp4?src=<camera> (compose: http://frigate:1984, internal only).
 go2rtc:
   streams:
-    wh_dock: rtsp://mediamtx:8554/wh_dock
-    con_yard: rtsp://mediamtx:8554/con_yard
-    ret_entrance: rtsp://mediamtx:8554/ret_entrance
-    care_exit: rtsp://mediamtx:8554/care_exit
+    wh_dock: rtsp://mediamtx:8554/wh_dock#media=video
+    con_yard: rtsp://mediamtx:8554/con_yard#media=video
+    ret_entrance: rtsp://mediamtx:8554/ret_entrance#media=video
+    care_exit: rtsp://mediamtx:8554/care_exit#media=video

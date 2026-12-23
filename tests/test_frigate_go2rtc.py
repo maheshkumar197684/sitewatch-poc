@@ -9,6 +9,7 @@ from tests.test_phone_profile import _load  # pyright: ignore[reportPrivateUsage
 
 ROOT = Path(__file__).resolve().parents[1]
 PROFILES = ["demo", "demo-phone", "live"]
+VIDEO_ONLY = "#media=video"  # no audio is relayed
 _PLACEHOLDER = re.compile(r"\{FRIGATE_RTSP_[A-Z0-9_]+\}")
 
 
@@ -23,12 +24,12 @@ def test_go2rtc_streams_mirror_each_camera_detect_input(profile: str) -> None:
         want = detect[0]
         assert want == f"rtsp://mediamtx:8554/{name}" or _PLACEHOLDER.fullmatch(want)
         src = streams[name]
-        assert src == want or src == [want]
+        assert isinstance(src, str) and src.endswith(VIDEO_ONLY)
+        assert src.removesuffix(VIDEO_ONLY) == want
 
 
 @pytest.mark.parametrize("profile", PROFILES)
 def test_go2rtc_block_has_no_literal_credentials(profile: str) -> None:
     streams = _load(ROOT / f"config/frigate/{profile}.yml")["go2rtc"]["streams"]
     for src in streams.values():
-        for s in [src] if isinstance(src, str) else src:
-            assert "@" not in _PLACEHOLDER.sub("", s)
+        assert "@" not in _PLACEHOLDER.sub("", src)

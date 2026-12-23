@@ -10,10 +10,12 @@ from sitewatch.console.app import create_app
 from sitewatch.console.settings import ConsoleSettings
 from sitewatch.console.video import (
     VIDEO_CONNECT_TIMEOUT_S,
+    VIDEO_MAX_DURATION_S,
     VIDEO_MAX_STREAMS,
     VIDEO_READ_TIMEOUT_S,
+    VideoResponse,
     VideoSlots,
-    relay_stream,
+    VideoStream,
 )
 from sitewatch.contracts import Heartbeat
 from tests.conftest import FakeClock
@@ -89,7 +91,7 @@ def test_streams_upstream_bytes(vclient: TestClient, hdr: Any, up: Upstream) -> 
     assert r.headers["content-type"] == "video/mp4"
     assert r.headers["cache-control"] == "no-store"
     assert r.content == MP4
-    assert [str(q.url) for q in up.requests] == [f"{RELAY}/api/stream.mp4?src=front"]
+    assert [str(q.url) for q in up.requests] == [f"{RELAY}/api/stream.mp4?src=front&video=h264"]
 
 
 def test_offline_status_camera_is_still_relayed(vclient: TestClient, hdr: Any) -> None:
@@ -192,34 +194,129 @@ def test_slot_released_after_mid_stream_error(
     assert app.state.video_slots.in_use == 0
 
 
-def test_cancelled_stream_closes_upstream_and_releases_slot() -> None:
+async def _endless_resp() -> tuple[httpx.AsyncClient, httpx.Response]:
     async def body() -> Any:
         while True:
             yield b"x" * 100
             await asyncio.sleep(0)
 
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _r: httpx.Response(200, content=body()))
+    )
+    resp = await client.send(client.build_request("GET", "http://x/y"), stream=True)
+    return client, resp
+
+
+def test_cancelled_stream_closes_upstream_and_releases_slot() -> None:
     async def run() -> None:
         slots = VideoSlots(2)
         assert slots.acquire()
-        client = httpx.AsyncClient(
-            transport=httpx.MockTransport(lambda _r: httpx.Response(200, content=body()))
-        )
-        resp = await client.send(client.build_request("GET", "http://x/y"), stream=True)
-        gen = relay_stream(resp, slots)
+        client, resp = await _endless_resp()
+        gen = VideoStream(resp, slots, lambda: True).chunks()
         assert await gen.__anext__()
         await gen.aclose()
-        assert slots.in_use == 0
-        assert resp.is_closed
+        assert slots.in_use == 0 and resp.is_closed
         await client.aclose()
 
     asyncio.run(run())
 
 
-def test_slots_never_negative() -> None:
-    s = VideoSlots(1)
-    s.release()
-    assert s.in_use == 0
-    assert s.acquire() and not s.acquire()
+def test_disconnect_before_body_starts_releases_slot() -> None:
+    async def run() -> None:
+        slots = VideoSlots(2)
+        assert slots.acquire()
+        client, resp = await _endless_resp()
+        response = VideoResponse(VideoStream(resp, slots, lambda: True))
+
+        async def receive() -> dict[str, Any]:
+            return {"type": "http.disconnect"}
+
+        async def send(_m: Any) -> None:
+            return None
+
+        scope = {"type": "http", "asgi": {"spec_version": "2.3"}, "method": "GET", "headers": []}
+        await response(scope, receive, send)
+        assert slots.in_use == 0 and resp.is_closed
+        await client.aclose()
+
+    asyncio.run(run())
+
+
+def test_close_is_idempotent_and_double_release_is_an_error() -> None:
+    async def run() -> None:
+        slots = VideoSlots(2)
+        assert slots.acquire()
+        client, resp = await _endless_resp()
+        st = VideoStream(resp, slots, lambda: True)
+        await st.close()
+        await st.close()
+        assert slots.in_use == 0
+        await client.aclose()
+
+    asyncio.run(run())
+    with pytest.raises(ValueError):
+        VideoSlots(1).release()
+
+
+class Mono:
+    def __init__(self) -> None:
+        self.t = 0.0
+
+    def __call__(self) -> float:
+        self.t += 1.0  # every look at the clock is one second later
+        return self.t
+
+
+def test_session_invalidated_mid_stream_ends_stream() -> None:
+    async def run() -> None:
+        slots = VideoSlots(2)
+        assert slots.acquire()
+        client, resp = await _endless_resp()
+        valid = [True]
+        st = VideoStream(resp, slots, lambda: valid[0], mono=Mono())
+        got = 0
+        async for _ in st.chunks():
+            got += 1
+            if got == 20:
+                valid[0] = False
+            assert got < 200, "stream must end after the session is revoked"
+        assert 20 < got < 60
+        assert slots.in_use == 0 and resp.is_closed
+        await client.aclose()
+
+    asyncio.run(run())
+
+
+def test_max_duration_ends_stream() -> None:
+    async def run() -> None:
+        slots = VideoSlots(2)
+        assert slots.acquire()
+        client, resp = await _endless_resp()
+        st = VideoStream(resp, slots, lambda: True, mono=Mono(), max_duration_s=50.0)
+        got = 0
+        async for _ in st.chunks():
+            got += 1
+            assert got < 500
+        assert got > 10
+        assert slots.in_use == 0 and resp.is_closed
+        await client.aclose()
+
+    asyncio.run(run())
+    assert VIDEO_MAX_DURATION_S == 600
+
+
+def test_logout_revokes_running_stream_check(vclient: TestClient, hdr: Any, vapp: FastAPI) -> None:
+    beat(vclient, hdr)
+    assert vclient.get("/api/v1/video/warehouse-a/front.mp4").status_code == 200
+    vclient.post("/logout")
+    assert vclient.get("/api/v1/video/warehouse-a/front.mp4").status_code in (401, 303, 307)
+
+
+def test_upstream_request_is_video_only(vclient: TestClient, hdr: Any, up: Upstream) -> None:
+    beat(vclient, hdr)
+    vclient.get("/api/v1/video/warehouse-a/front.mp4")
+    params = dict(up.requests[0].url.params)
+    assert params == {"src": "front", "video": "h264"}
 
 
 def test_upstream_down_is_502(settings: ConsoleSettings, clock: FakeClock, hdr: Any) -> None:

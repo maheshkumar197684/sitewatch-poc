@@ -161,7 +161,7 @@ cameras:
 # console relays /api/stream.mp4?src=<camera> (compose: http://frigate:1984, internal only).
 go2rtc:
   streams:
-    wh_dock: "{FRIGATE_RTSP_WH_DOCK}"
-    con_yard: "{FRIGATE_RTSP_CON_YARD}"
-    ret_entrance: "{FRIGATE_RTSP_RET_ENTRANCE}"
-    care_exit: "{FRIGATE_RTSP_CARE_EXIT}"
+    wh_dock: "{FRIGATE_RTSP_WH_DOCK}#media=video"
+    con_yard: "{FRIGATE_RTSP_CON_YARD}#media=video"
+    ret_entrance: "{FRIGATE_RTSP_RET_ENTRANCE}#media=video"
+    care_exit: "{FRIGATE_RTSP_CARE_EXIT}#media=video"

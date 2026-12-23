@@ -4,23 +4,27 @@ import asyncio
 import logging
 import re
 import threading
-from collections.abc import AsyncGenerator
+import time
+from collections.abc import AsyncGenerator, Callable
 from functools import partial
 from typing import Annotated, Any
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
+from starlette.types import Receive, Scope, Send
 
 from sitewatch.console.db import Repository
 from sitewatch.console.live import LiveStore
-from sitewatch.console.session import require_operator
+from sitewatch.console.session import COOKIE_NAME, SessionManager, require_operator
 from sitewatch.logging_utils import redact_url
 
 _log = logging.getLogger(__name__)
 VIDEO_MAX_STREAMS = 8
 VIDEO_READ_TIMEOUT_S = 15.0
 VIDEO_CONNECT_TIMEOUT_S = 3.0
+VIDEO_MAX_DURATION_S = 600.0  # then the browser reconnects: re-authenticated and re-audited
+VIDEO_SESSION_CHECK_S = 5.0
 _CAMERA_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _TIMEOUT = httpx.Timeout(
     connect=VIDEO_CONNECT_TIMEOUT_S, read=VIDEO_READ_TIMEOUT_S, write=5.0, pool=3.0
@@ -49,7 +53,9 @@ class VideoSlots:
 
     def release(self) -> None:
         with self._lock:
-            self._used = max(0, self._used - 1)
+            if self._used <= 0:
+                raise ValueError("video slot released twice")
+            self._used -= 1
 
 
 class VideoRelay:
@@ -70,19 +76,68 @@ class VideoRelay:
             self._client = None
 
 
-async def relay_stream(resp: httpx.Response, slots: VideoSlots) -> AsyncGenerator[bytes]:
-    """Yield the upstream body chunk by chunk. Always closes it and frees the slot, also when
-    the browser goes away (generator closed or cancelled) or the upstream stalls or fails."""
-    try:
-        async for chunk in resp.aiter_raw():
-            yield chunk
-    except httpx.HTTPError as exc:
-        _log.warning("video relay upstream failed mid-stream: %s", type(exc).__name__)
-    finally:
+class VideoStream:
+    """One relayed stream: owns the upstream response and exactly one slot. `close()` is
+    idempotent, so every exit path (end, error, disconnect, cancel, never started) may call it."""
+
+    def __init__(
+        self,
+        resp: httpx.Response,
+        slots: VideoSlots,
+        still_valid: Callable[[], bool],
+        mono: Callable[[], float] = time.monotonic,
+        max_duration_s: float = VIDEO_MAX_DURATION_S,
+    ) -> None:
+        self._resp = resp
+        self._slots = slots
+        self._still_valid = still_valid
+        self._mono = mono
+        self._max = max_duration_s
+        self.closed = False
+
+    async def close(self) -> None:
+        if self.closed:
+            return
+        self.closed = True
         try:
-            await resp.aclose()
+            await self._resp.aclose()
         finally:
-            slots.release()
+            self._slots.release()
+
+    async def chunks(self) -> AsyncGenerator[bytes]:
+        """Upstream body chunk by chunk. Ends when the upstream ends or fails, the operator's
+        session stops verifying (checked every 5 s), or the duration cap is reached."""
+        started = checked = self._mono()
+        try:
+            async for chunk in self._resp.aiter_raw():
+                now = self._mono()
+                if now - started >= self._max:
+                    break
+                if now - checked >= VIDEO_SESSION_CHECK_S:
+                    checked = now
+                    if not self._still_valid():
+                        break
+                yield chunk
+        except httpx.HTTPError as exc:
+            _log.warning("video relay upstream failed mid-stream: %s", type(exc).__name__)
+        finally:
+            await self.close()
+
+
+class VideoResponse(StreamingResponse):
+    """Frees the stream even when Starlette never starts (or abandons) the body iterator."""
+
+    def __init__(self, stream: VideoStream) -> None:
+        super().__init__(
+            stream.chunks(), media_type="video/mp4", headers={"Cache-Control": "no-store"}
+        )
+        self._stream = stream
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self._stream.close()
 
 
 router = APIRouter(prefix="/api/v1/video", dependencies=[Depends(require_operator)])
@@ -96,7 +151,7 @@ def video_config(request: Request) -> dict[str, bool]:
 @router.get("/{site_id}/{camera}.mp4")
 async def video_stream(
     site_id: str, camera: str, request: Request, operator: Annotated[str, Depends(require_operator)]
-) -> StreamingResponse:
+) -> VideoResponse:
     state: Any = request.app.state
     repo: Repository = state.repo
     if not _CAMERA_RE.fullmatch(camera):
@@ -126,7 +181,7 @@ async def video_stream(
     resp: httpx.Response | None = None
     try:
         client = relay.client()
-        req = client.build_request("GET", url, params={"src": camera})
+        req = client.build_request("GET", url, params={"src": camera, "video": "h264"})
         resp = await client.send(req, stream=True)
         if resp.status_code != 200:
             raise httpx.HTTPStatusError("bad status", request=req, response=resp)
@@ -141,6 +196,10 @@ async def video_stream(
             await resp.aclose()
         slots.release()
         raise
-    return StreamingResponse(
-        relay_stream(resp, slots), media_type="video/mp4", headers={"Cache-Control": "no-store"}
-    )
+    sessions: SessionManager = state.sessions
+    token = request.cookies.get(COOKIE_NAME)
+
+    def still_valid() -> bool:
+        return sessions.verify(token) == operator
+
+    return VideoResponse(VideoStream(resp, slots, still_valid))
