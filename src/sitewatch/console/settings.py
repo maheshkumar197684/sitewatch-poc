@@ -202,6 +202,8 @@ class ConsoleSettings:
     # Read-only seed for the setup mockup (/next-phase): the site agent's config directories.
     setup_sites_dir: Path | None = None
     setup_templates_dir: Path | None = None
+    # Frigate go2rtc API the live video page relays from (empty = live video off).
+    video_relay_url: str = ""
 
     @classmethod
     def from_env(cls) -> "ConsoleSettings":
@@ -217,6 +219,7 @@ class ConsoleSettings:
             enrich_max_age_h=float(env.get("ENRICH_MAX_AGE_H", "").strip() or 6),
             setup_sites_dir=_opt_path(env.get("SITEWATCH_SETUP_SITES_DIR")),
             setup_templates_dir=_opt_path(env.get("SITEWATCH_SETUP_TEMPLATES_DIR")),
+            video_relay_url=env.get("SITEWATCH_VIDEO_RELAY_URL", "").strip().rstrip("/"),
         )
 
     @property

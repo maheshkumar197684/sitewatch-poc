@@ -166,3 +166,12 @@ cameras:
       exit_door:
         # provisional: centre of the frame (the exit door and its step); redraw in the Frigate UI per clip
         coordinates: "0.250,0.100,0.750,0.100,0.750,1,0.250,1"
+
+# Live video: one go2rtc stream per camera, same name, same source as its detect input. The
+# console relays /api/stream.mp4?src=<camera> (compose: http://frigate:1984, internal only).
+go2rtc:
+  streams:
+    wh_dock: rtsp://mediamtx:8554/wh_dock
+    con_yard: rtsp://mediamtx:8554/con_yard
+    ret_entrance: rtsp://mediamtx:8554/ret_entrance
+    care_exit: rtsp://mediamtx:8554/care_exit

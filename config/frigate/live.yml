@@ -156,3 +156,12 @@ cameras:
     zones:
       exit_door:
         coordinates: "0.250,0.100,0.750,0.100,0.750,1,0.250,1"
+
+# Live video: one go2rtc stream per camera, same name, same source as its detect input. The
+# console relays /api/stream.mp4?src=<camera> (compose: http://frigate:1984, internal only).
+go2rtc:
+  streams:
+    wh_dock: "{FRIGATE_RTSP_WH_DOCK}"
+    con_yard: "{FRIGATE_RTSP_CON_YARD}"
+    ret_entrance: "{FRIGATE_RTSP_RET_ENTRANCE}"
+    care_exit: "{FRIGATE_RTSP_CARE_EXIT}"

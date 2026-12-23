@@ -195,6 +195,7 @@ services:
       # The enricher only sees incidents received in the last N hours (ALERT first, newest first).
       ENRICH_MAX_AGE_H: ${ENRICH_MAX_AGE_H:-6}
       # Read-only site and rule configuration for the setup mockup (/next-phase).
+      SITEWATCH_VIDEO_RELAY_URL: ${SITEWATCH_VIDEO_RELAY_URL:-http://frigate:1984}
       SITEWATCH_SETUP_SITES_DIR: /app/config/sites
       SITEWATCH_SETUP_TEMPLATES_DIR: /app/config/rules/templates
     volumes:

@@ -182,3 +182,12 @@ cameras:
         # PROVISIONAL: redraw in the Frigate UI on the phone's view (docs/demo-iphone.md,
         # "Draw the exit_door zone"), then copy only these coordinates back here.
         coordinates: "0.250,0.100,0.750,0.100,0.750,1,0.250,1"
+
+# Live video: one go2rtc stream per camera, same name, same source as its detect input. The
+# console relays /api/stream.mp4?src=<camera> (compose: http://frigate:1984, internal only).
+go2rtc:
+  streams:
+    wh_dock: rtsp://mediamtx:8554/wh_dock
+    con_yard: rtsp://mediamtx:8554/con_yard
+    ret_entrance: rtsp://mediamtx:8554/ret_entrance
+    care_exit: "{FRIGATE_RTSP_PHONE}"

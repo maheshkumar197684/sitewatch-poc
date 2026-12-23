@@ -6,6 +6,7 @@ import os
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 
+import httpx
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -26,10 +27,12 @@ from sitewatch.console.operator_api import audit_json
 from sitewatch.console.operator_api import router as operator_router
 from sitewatch.console.session import CredentialChecker, LoginRateLimiter, SessionManager
 from sitewatch.console.settings import ConsoleSettings, load_sites
+from sitewatch.console.video import VideoRelay, VideoSlots
+from sitewatch.console.video import router as video_router
 from sitewatch.console.web import install_web
 from sitewatch.logging_utils import setup_logging
 
-_QUIET_PATHS = ("/api/v1/ingest/live/", "/api/v1/live/")
+_QUIET_PATHS = ("/api/v1/ingest/live/", "/api/v1/live/", "/api/v1/video/")
 
 
 class LiveAccessFilter(logging.Filter):
@@ -51,8 +54,10 @@ def create_app(
     settings: ConsoleSettings,
     clock: Clock | None = None,
     notifier_factory: Callable[[Repository], Notifier] | None = None,
+    video_transport: httpx.AsyncBaseTransport | None = None,
 ) -> FastAPI:
-    """`notifier_factory` lets tests swap the ntfy transport and timings."""
+    """`notifier_factory` lets tests swap the ntfy transport and timings; `video_transport` the
+    go2rtc relay transport."""
     clock = clock if clock is not None else SystemClock()
     sessions = SessionManager(settings.session_secret, clock)  # fails fast on a weak secret
     settings.notify.validate()  # fails fast on an incomplete push config
@@ -66,6 +71,8 @@ def create_app(
     else:
         notifier = Notifier(settings.notify, repo, clock)
 
+    video_relay = VideoRelay(video_transport)
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
         bus.bind_loop(asyncio.get_running_loop())
@@ -74,6 +81,7 @@ def create_app(
             yield
         finally:
             await notifier.stop()
+            await video_relay.close()
 
     app = FastAPI(title="SiteWatch Console", lifespan=lifespan)  # CORS intentionally off
     app.state.settings = settings
@@ -83,6 +91,9 @@ def create_app(
     app.state.notifier = notifier
     app.state.media_dir = settings.media_dir
     app.state.live = LiveStore(clock)
+    app.state.video_audit = LiveStore(clock)  # live_video audit marks, apart from live_view
+    app.state.video_slots = VideoSlots()
+    app.state.video_relay = video_relay
     app.state.authenticator = SiteAuthenticator({s.site_id: s.key_hash for s in sites})
     app.state.service_auth = ServiceAuthenticator(settings.enricher_key_hash)
     app.state.sessions = sessions
@@ -95,6 +106,7 @@ def create_app(
     app.include_router(login_router)
     app.include_router(operator_router)
     app.include_router(live_router)
+    app.include_router(video_router)
     app.include_router(enricher_router)  # X-Service-Key only (optional AI enricher)
     install_web(app)  # pages, /static and security headers (CSP) on every response
 
