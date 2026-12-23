@@ -157,3 +157,16 @@ Tasks 5 and 6 run before Task 4 (Task 4 waits for the soak). All Global Constrai
   - `test_mockup_rules_edit_delete` — edit `CON-01` min duration to 10 → row shows `10 s` and `edited (mockup)`; delete it with Yes → row gone; reload → back.
   - `test_mockup_routing_crud` — two default routes listed; add route (REVIEW, site Care D, person Sam Supervisor, Phone push) → listed; edit its escalation to 10; delete it; deleting user Sam Supervisor in Users removes him from every route.
 - [ ] Step 2: implement; `uv run pytest -q` + lint clean; update the runbook; commit `feat(console): mockup zones, rules and routing create, edit, delete`.
+
+### Task 7: Camera list for large sites (spec addendum 2)
+
+**Files:** Modify `static/js/mockup/sites.js`, `static/css/app.css`; Test `tests/e2e/test_console_ui.py`.
+
+**Interfaces — Consumes:** `confirmDelete(container, label, onYes, warning?)`, `adminOnly`, `invalidate`, `state.sites` (cameras `{name, zones, snapshot_incident_id}`; rules have `cameras: string[]`).
+
+- [ ] Step 1: failing e2e tests:
+  - `test_mockup_camera_list_add_rename_remove` — edit `Construction B`: list shows its real camera; `Add camera` `gate_2` → new row; rename the real camera → Zones tab camera select shows the new name with its zones kept, and rules that named the old camera show the new name; Remove `gate_2` → `Delete?`, Yes → row gone; no comma-separated `Cameras` text box exists.
+  - `test_mockup_camera_remove_warns` — removing a camera that has zones shows the zone count; if a rule names only that camera the warning names the rule id.
+  - `test_mockup_camera_search_many` — mocked seed site with 25 cameras: `Search cameras` with `dock` shows only matching rows in both the edit form and the site card; no sideways page scroll at 1920 px.
+  - Validation: empty or duplicate camera name → inline message, not added.
+- [ ] Step 2: implement; full `uv run pytest -q` + ruff/format/pyright clean; commit `feat(console): mockup camera list with add, rename, remove and search`.

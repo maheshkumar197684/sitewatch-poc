@@ -112,3 +112,6 @@ The user, after clicking through the preview: "admin should be able to perform C
 - Delete confirmation is in-page (`Delete? Yes / Cancel`), keyboard reachable, not a browser dialog.
 - Supervisor keeps only hours and sensitivity edits; every create/edit/delete control is hidden for Supervisor. Guard unchanged.
 - Controller call: split `next_phase.js` (835 lines) into a shell plus one file per tab before adding CRUD, so each file stays readable.
+
+### Addendum 2 — camera list for large sites (user-approved 2026-12-23)
+User asked about sites with 20+ cameras and approved "yes, add the camera list to the mockup". The comma-separated cameras text box in the site add/edit forms becomes a camera list: one row per camera with an editable name (rename keeps its zones) and `Remove`, an `Add camera` input and button, and a `Search cameras` filter. Removing a camera asks `Delete?` (`Yes`/`Cancel`) and warns how many zones go with it and names any rule that would be left with no camera (an empty camera list would widen the rule). Renaming a camera updates rules that name it. The site card's camera table also gets a `Search cameras` filter. Admin-only, in-page state only, same constraints as before.
