@@ -68,6 +68,7 @@
       });
       const rule = el("th", { scope: "row" }, [el("span", { text: r.id })]);
       if (r.description) rule.appendChild(el("div", { class: "muted small", text: r.description }));
+      rule.appendChild(el("div", { class: "muted small", text: "kind " + (r.kind || "alert") + ", priority " + (r.priority || "high") }));
       if (r.mock === "new") rule.appendChild(el("span", { class: "chip", text: "new (mockup)" }));
       else if (r.mock === "edited") rule.appendChild(el("span", { class: "chip", text: "edited (mockup)" }));
       const edit = adminOnly(el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "Edit", "aria-label": "Edit " + r.id, "data-rule": r.id }));
@@ -97,16 +98,20 @@
             sens: String(sensOf(r)),
             description: r.description || "",
             cameras: r.cameras || [],
+            kind: r.kind || "alert",
+            priority: r.priority || "high",
           },
           fields: [
             { key: "id", label: "Rule id", required: true },
             { key: "who", label: "Who (objects, comma separated)" },
             { key: "zones", label: "Where (zones)", type: "checks", options: siteZones(s, r.zones || []) },
             { key: "min_duration_s", label: "How long (seconds)", type: "number", required: true },
-            { key: "hours", label: "When" },
+            { key: "hours", label: "When (display only)" },
             { key: "verdict", label: "Result", type: "select", options: ["ALERT", "REVIEW"] },
             { key: "sens", label: "Sensitivity (1 to 10)", type: "number", required: true },
             { key: "description", label: "Description" },
+            { key: "kind", label: "Kind", type: "select", options: ["alert", "allow"] },
+            { key: "priority", label: "Priority", type: "select", options: ["low", "medium", "high"] },
             { key: "cameras", label: "Cameras", type: "checks", options: s.cameras.map(function (c) { return c.name; }).concat((r.cameras || []).filter(function (n) {
               return !s.cameras.some(function (c) { return c.name === n; });
             })) },
@@ -132,6 +137,8 @@
             r.sens = Math.round(sensV);
             r.min_score = minScoreOf(r.sens);
             r.description = v.description;
+            r.kind = v.kind;
+            r.priority = v.priority;
             if (r.mock !== "new") r.mock = "edited";
             fillRows();
             live.textContent = "Saved " + r.id + " (mockup)";
@@ -187,7 +194,7 @@
     const sens = rangeField("mock-rule-sens", "Sensitivity", 5, false);
     const form = el("form", { class: "mock-form" }, [
       el("div", { class: "grid-2" }, [field("mock-rule-who", "Who", who), field("mock-rule-where", "Where", where)]),
-      el("div", { class: "grid-2" }, [field("mock-rule-how", "How long (seconds)", howLong), field("mock-rule-when", "When", whenIn)]),
+      el("div", { class: "grid-2" }, [field("mock-rule-how", "How long (seconds)", howLong), field("mock-rule-when", "When (display only)", whenIn)]),
       el("div", { class: "grid-2" }, [field("mock-rule-result", "Result", result), sens.node]),
       el("div", { class: "mock-actions" }, [el("button", { type: "submit", class: "btn btn-primary", text: "Add rule (mockup)" })]),
     ]);

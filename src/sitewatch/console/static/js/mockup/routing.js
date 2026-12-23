@@ -47,9 +47,26 @@
             return s ? s.name : id;
           });
     }
-    function problem(sitesV, channelsV, minutes) {
+    // "All sites" is exclusive: ticking it clears the specific sites, and ticking a site clears it.
+    function exclusive(box) {
+      box.addEventListener("change", function (ev) {
+        const t = ev.target;
+        if (!t || t.type !== "checkbox" || !t.checked) return;
+        box.querySelectorAll("input").forEach(function (c) {
+          if (c !== t && (t.value === ALL || c.value === ALL)) c.checked = false;
+        });
+      });
+    }
+    function otherWith(verdict, except) {
+      return st.routes.some(function (o) { return o !== except && o.verdict === verdict; });
+    }
+    function noRouteText(verdict) {
+      return "No other route sends " + verdict + "s. " + verdict + "s would reach nobody.";
+    }
+    function problem(sitesV, channelsV, minutes, peopleV) {
       if (!sitesV.length) return "Pick at least one site.";
       if (!channelsV.length) return "Pick at least one channel.";
+      if (!peopleV.length) return "Pick at least one person to message.";
       if (!(minutes >= 1)) return "Escalation must be at least 1 minute.";
       return "";
     }
@@ -93,7 +110,10 @@
             onSave: function (v) {
               const sitesV = toSites(v.sites);
               const minutes = Number(v.escalate_min);
-              const bad = problem(sitesV, v.channels, minutes);
+              let bad = problem(sitesV, v.channels, minutes, v.people);
+              if (!bad && v.verdict !== r.verdict && !otherWith(r.verdict, r)) {
+                bad = noRouteText(r.verdict) + " Add another " + r.verdict + " route first.";
+              }
               if (bad) {
                 live.textContent = bad;
                 return;
@@ -113,6 +133,8 @@
             },
           });
           row.replaceWith(editor);
+          const sitesSet = editor.querySelector("fieldset[aria-label^='Sites for']");
+          if (sitesSet) exclusive(sitesSet);
           editor.querySelector("select").focus();
         });
         del.addEventListener("click", function () {
@@ -121,7 +143,7 @@
             fillRows();
             live.textContent = "Deleted " + title + " (mockup)";
             live.focus();
-          });
+          }, otherWith(r.verdict, r) ? undefined : noRouteText(r.verdict));
         });
         body.appendChild(row);
       });
@@ -176,6 +198,7 @@
         peopleBox.appendChild(el("label", { class: "day", for: id }, [cb, el("span", { text: n })]));
       });
     }
+    exclusive(sitesBox);
     const form = el("form", { class: "mock-form" }, [
       el("div", { class: "grid-2" }, [field("mock-route-verdict", "Result", verdictSel), field("mock-route-esc", "Escalate after (minutes)", escIn)]),
       sitesBox,
@@ -189,7 +212,7 @@
       const sitesV = toSites(ticked(sitesBox));
       const channelsV = ticked(channelsBox);
       const minutes = Number(escIn.value);
-      const bad = problem(sitesV, channelsV, minutes);
+      const bad = problem(sitesV, channelsV, minutes, ticked(peopleBox));
       msg.textContent = bad;
       if (bad) return;
       st.routeSeq += 1;

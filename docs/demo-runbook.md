@@ -161,6 +161,7 @@ delete control is hidden for them (Users and Zones show "Admins only").
   every route; renaming a zone updates the rules that use it; deleting a site removes its zones,
   rules and routes from the view.
 
+The "When" text on a rule is display only: editing it does not change when the rule is enforced.
 Everything on these tabs is a mockup: nothing is saved and nothing is sent. The sites, cameras
 and rules come from the real configuration (read-only). The users, the alert routing defaults
 and the recipients are example data for the mockup, not configuration; do not present them as

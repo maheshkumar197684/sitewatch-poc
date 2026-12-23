@@ -1024,3 +1024,47 @@ def test_mockup_routing_crud(page: Page, console_url: str) -> None:
     routes.nth(2).get_by_role("button", name="Delete").click()
     routes.nth(2).get_by_role("button", name="Yes").click()
     expect(routes).to_have_count(2)
+
+
+def test_mockup_routing_guards_last_route_and_all_sites(page: Page, console_url: str) -> None:
+    open_mockup(page, console_url)
+    tab(page, "Alert routing").click()
+    panel = page.locator("#panel-alert-routing")
+    routes = panel.get_by_test_id("mock-route")
+    # Deleting the only ALERT route warns first.
+    first = routes.nth(0)
+    first.get_by_role("button", name="Delete").click()
+    expect(first).to_contain_text("No other route sends ALERTs. ALERTs would reach nobody.")
+    first.get_by_role("button", name="Cancel").click()
+    expect(routes).to_have_count(2)
+    # Editing it away from ALERT, or clearing its people, is refused.
+    first.get_by_role("button", name="Edit").click()
+    panel.get_by_label("Result for route 1").select_option("REVIEW")
+    panel.get_by_role("button", name="Save").click()
+    expect(panel.get_by_text("No other route sends ALERTs", exact=False).first).to_be_visible()
+    panel.get_by_label("Result for route 1").select_option("ALERT")
+    panel.get_by_role("group", name="People for route 1").get_by_label("Gita Guard").uncheck()
+    panel.get_by_role("button", name="Save").click()
+    expect(panel.get_by_text("Pick at least one person to message.")).to_be_visible()
+    panel.get_by_role("button", name="Cancel").click()
+    expect(routes.nth(0)).to_contain_text("Gita Guard")
+    # "All sites" and specific sites exclude each other.
+    sites = panel.locator("#mock-route-add").get_by_role("group", name="Sites")
+    sites.get_by_label("Care D").check()
+    sites.get_by_label("All sites").check()
+    expect(sites.get_by_label("Care D")).not_to_be_checked()
+    sites.get_by_label("Care D").check()
+    expect(sites.get_by_label("All sites")).not_to_be_checked()
+
+
+def test_mockup_rules_edit_kind_and_priority(page: Page, console_url: str) -> None:
+    open_mockup(page, console_url)
+    tab(page, "Rules").click()
+    panel = page.locator("#panel-rules")
+    panel.get_by_label("Site", exact=True).select_option(label="Construction B")
+    rows = panel.get_by_test_id("rules-table").locator("tbody tr")
+    rows.filter(has_text="CON-01").get_by_role("button", name="Edit").click()
+    panel.get_by_label("Kind for CON-01").select_option("allow")
+    panel.get_by_label("Priority for CON-01").select_option("low")
+    panel.get_by_role("button", name="Save").click()
+    expect(rows.filter(has_text="CON-01")).to_contain_text("kind allow, priority low")
