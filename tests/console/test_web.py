@@ -127,6 +127,26 @@ def test_next_phase_is_labelled_mockup(authed: TestClient) -> None:
         assert f">{label}<" in text
 
 
+MOCKUP_SCRIPTS = (
+    "next_phase",
+    "mockup/login",
+    "mockup/users",
+    "mockup/sites",
+    "mockup/zones",
+    "mockup/rules",
+    "mockup/routing",
+)
+
+
+def test_next_phase_scripts_referenced_and_served(authed: TestClient) -> None:
+    text = authed.get("/next-phase").text
+    paths = [f"/static/js/{name}.js" for name in MOCKUP_SCRIPTS]
+    positions = [text.index(f'src="{p}" defer') for p in paths]
+    assert positions == sorted(positions)
+    for p in paths:
+        assert authed.get(p).status_code == 200
+
+
 def test_audit_filters(authed: TestClient, seeded: None) -> None:
     authed.post(
         "/api/v1/incidents/alert-new/actions",
