@@ -874,12 +874,33 @@ class Repository:
             entry = self._audit_locked(actor, action, incident_id, detail, at)
         self._notify([entry])
 
-    def list_audit(self, limit: int = 200, since: datetime | None = None) -> list[dict[str, Any]]:
-        sql = "SELECT * FROM audit"
+    def list_audit(
+        self,
+        limit: int = 200,
+        since: datetime | None = None,
+        action: str = "",
+        actor: str = "",
+        incident: str = "",
+    ) -> list[dict[str, Any]]:
+        """Newest first. `action` is an exact match; `actor` and `incident` are case-insensitive
+        substrings. All filters run in SQL before the limit so busy rows cannot hide older ones."""
+        where: list[str] = []
         params: list[Any] = []
         if since is not None:
-            sql += " WHERE at >= ?"
+            where.append("at >= ?")
             params.append(_ts(since))
+        if action:
+            where.append("action = ?")
+            params.append(action)
+        if actor:
+            where.append("instr(lower(actor), ?) > 0")
+            params.append(actor.lower())
+        if incident:
+            where.append("instr(lower(COALESCE(incident_id, '')), ?) > 0")
+            params.append(incident.lower())
+        sql = "SELECT * FROM audit"
+        if where:
+            sql += " WHERE " + " AND ".join(where)
         sql += " ORDER BY id DESC LIMIT ?"
         params.append(limit)
         with self._lock:
@@ -895,6 +916,13 @@ class Repository:
             }
             for r in rows
         ]
+
+    def audit_actions(self) -> list[str]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT DISTINCT action FROM audit ORDER BY action"
+            ).fetchall()
+        return [str(r["action"]) for r in rows]
 
     # --- metrics -----------------------------------------------------------
     def noise_metrics(self, site_id: str | None, since: datetime, until: datetime) -> NoiseMetrics:

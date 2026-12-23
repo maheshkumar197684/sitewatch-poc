@@ -264,3 +264,22 @@ def test_live_page_requires_login_and_audits(client: TestClient, authed: TestCli
     assert entries[0]["incident_id"] is None and entries[0]["detail"] == {}
     authed.get("/live")
     assert len(opened()) == 2
+
+
+def test_audit_filters_see_past_the_newest_500_rows(
+    authed: TestClient, seeded: None, repo, clock: FakeClock
+) -> None:
+    authed.post(
+        "/api/v1/incidents/alert-new/actions",
+        json={"action": "acknowledge", "seen_verdict": "ALERT", "seen_incident_id": "alert-new"},
+    )
+    for i in range(600):  # a live page left open for hours
+        repo.add_audit("viewer", "live_view", detail={"site_id": f"s{i}"})
+    assert len(repo.list_audit(500)) == 500
+    rows = 'data-testid="audit-row"'
+    assert authed.get("/audit", params={"action": "acknowledge"}).text.count(rows) == 1
+    assert authed.get("/audit", params={"incident": "alert-new"}).text.count(rows) == 2
+    assert authed.get("/audit", params={"actor": "OP"}).text.count(rows) == 1
+    assert [e["action"] for e in repo.list_audit(5, action="acknowledge")] == ["acknowledge"]
+    assert len(repo.list_audit(500, incident="ALERT-NEW")) == 2
+    assert len(repo.list_audit(5, action="live_view", actor="view")) == 5

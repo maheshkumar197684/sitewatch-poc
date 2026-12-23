@@ -35,7 +35,7 @@
   </form>
 
   <section class="card">
-    <p class="muted small table-caption">{{ rows | length }} shown{% if f_action or f_actor or f_incident %} (filtered){% endif %} · latest {{ fetch_limit }} entries searched</p>
+    <p class="muted small table-caption">{{ rows | length }} shown{% if f_action or f_actor or f_incident %} (filtered){% endif %} · newest {{ fetch_limit }} matching entries</p>
     {% if rows %}
     <table class="table audit">
       <thead>

@@ -355,17 +355,14 @@ def audit_page(request: Request, action: str = "", actor: str = "", incident: st
     user = _operator(request)
     if user is None:
         return _redirect("/login")
-    entries = _repo(request).list_audit(AUDIT_FETCH_LIMIT)
-    actions = sorted({str(e["action"]) for e in entries} | set(GUARD_ACTIONS))
-    actor_q, incident_q = actor.strip().lower(), incident.strip().lower()
+    repo = _repo(request)
+    # Filters run in SQL so a busy action (live views) cannot push older rows out of the window.
+    entries = repo.list_audit(
+        AUDIT_FETCH_LIMIT, action=action, actor=actor.strip(), incident=incident.strip()
+    )
+    actions = sorted(set(repo.audit_actions()) | set(GUARD_ACTIONS))
     rows: list[AuditView] = []
     for e in entries:
-        if action and e["action"] != action:
-            continue
-        if actor_q and actor_q not in str(e["actor"]).lower():
-            continue
-        if incident_q and incident_q not in str(e["incident_id"] or "").lower():
-            continue
         at: datetime = e["at"].astimezone(UTC)
         rows.append(
             AuditView(
