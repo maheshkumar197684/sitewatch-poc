@@ -7,9 +7,10 @@
   const { el, field, adminOnly } = M;
   const SCAN_MS = 1500;
 
-  // Fictional devices. No real brand names. The one marked fails the login test.
+  // Fictional devices. No real brand names. The one marked fails the login test. The first
+  // stands for the camera the site already has, so it carries that camera's name.
   const DEVICES = [
-    { address: "192.168.10.11", type: "IP camera (bullet)", name: "wh_dock" },
+    { address: "192.168.10.11", type: "IP camera (bullet)", name: "camera_1", existing: true },
     { address: "192.168.10.12", type: "IP camera (bullet)", name: "dock_door_2" },
     { address: "192.168.10.13", type: "IP camera (dome)", name: "aisle_dome_1" },
     { address: "192.168.10.14", type: "IP camera (dome)", name: "office_dome", fails: true },
@@ -43,10 +44,13 @@
     function showResults() {
       panel.replaceChildren();
       const taken = site.cameras.map(function (c) { return c.name; });
+      const devices = DEVICES.map(function (d) {
+        return d.existing && taken.length ? Object.assign({}, d, { name: taken[0] }) : d;
+      });
       // Per device: {d, tick, name, status, nameMsg, state: "new" | "ok" | "failed"}
       const rows = [];
       const tbody = el("tbody");
-      DEVICES.forEach(function (d) {
+      devices.forEach(function (d) {
         const known = taken.indexOf(d.name) !== -1;
         const tr = el("tr");
         if (known) {

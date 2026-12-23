@@ -76,7 +76,8 @@ uv run python -m tests.e2e.capture_screens <out-dir>   # every page, both looks,
 
 The committed screenshots in `docs/wardline/screens/` come from that script
 (`<page>-navy.png`, `<page>-control-room.png`). It runs its own console on a free local port with
-its own clean seeded night; it never uses Docker or the demo stack. The sign-in page's support
+its own clean seeded night; it never uses Docker or the demo stack. Results is captured as it really is today, "No scoring
+report yet": the script writes no scoring report and no figure that was not measured. The sign-in page's support
 line is one setting, `SITEWATCH_SUPPORT_CONTACT`; until it is set the page shows the placeholder
 `[Support email]`.
 

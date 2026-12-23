@@ -27,7 +27,7 @@
     panel.appendChild(
       el("section", { class: "card mock-card-narrow" }, [
         el("h2", { text: "Sign in" }),
-        el("p", { class: "muted small", text: "Sign in with any username and password." }),
+        el("p", { class: "muted small", text: "Any username and password works in this preview." }),
         form,
         status,
       ])

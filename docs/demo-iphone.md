@@ -72,7 +72,7 @@ Keep the phone fixed after drawing: if it moves, redraw.
 
 ## Demo time
 
-CARE-01 is only active at night. The console shows the demo clock as "Demo time"; its start
+CARE-01 is only active at night. The console shows the demo clock as "DEMO TIME"; its start
 comes from `DEMO_SITE_TIME` in `.env` (for example `23:00`), so the alert fires during the day.
 
 ## Mounting

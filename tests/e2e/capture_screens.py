@@ -10,6 +10,9 @@ Nothing touches data/, .env, Docker or the demo stack's ports.
 
 The data is this script's own: no e2e test fixtures (they carry XSS probe strings), and every
 page's visible text is checked for markup or test residue before its screenshot is kept.
+Results is captured in its true state: no labeled footage has been scored, so the page says
+"No scoring report yet". This script never writes a scoring report or any other figure that
+was not measured.
 Chromium here cannot play H.264, so Live video is captured in its designed "Connecting…" state.
 """
 
@@ -19,22 +22,20 @@ import re
 import sys
 import tempfile
 import uuid
-from datetime import timedelta
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
+import yaml
 from playwright.sync_api import Browser, Page, Route, expect, sync_playwright
 
-from sitewatch.contracts import Verdict
-from sitewatch.results_model import IncidentView, NoiseCounts
-from sitewatch.sim.footage import LabelEvent, Labels, RunEntry
-from sitewatch.sim.score import score
 from tests.e2e.support import (
     ENRICHER_KEY,
     OPERATOR_PASSWORD,
     OPERATOR_USER,
+    REPO_ROOT,
     Ingest,
     LiveServer,
     live_server,
@@ -48,6 +49,25 @@ RESERVED_PORTS = {8080, 8971, 2586, 8090}
 # Visible text that would give away test data or broken escaping.
 RESIDUE = re.compile(r"<|\bscript\b|fa-|e2e-|stacktest", re.IGNORECASE)
 REST = (1910, 1075)  # where the pointer waits, so no hover state shows in a screenshot
+# What each screenshot showed, keyed "<page>-<look>" (read by tests/e2e/test_capture_screens.py).
+FACTS: dict[str, dict[str, Any]] = {}
+FACTS_JS = """() => {
+  const q = s => document.querySelector(s);
+  const inView = s => { const e = q(s); if (!e) return false; const r = e.getBoundingClientRect();
+    return r.top >= 0 && r.bottom <= innerHeight && r.height > 0; };
+  return {
+    text: document.body.innerText,
+    values: [...document.querySelectorAll("input, textarea")].map(e => e.value).join(" "),
+    detail: q("#detail") ? q("#detail").innerText : "",
+    audit: [...document.querySelectorAll("[data-testid=audit-row]")]
+      .map(r => r.innerText.replace(/\\s+/g, " ").trim()),
+    results_empty: !!q("[data-testid=results-empty]"),
+    scorecard: !!q("[data-testid=results-sample]") || !!q("[data-testid^=target-]"),
+    config_error: !!q(".config-error"),
+    banner_in_view: inView(".mockup-banner"),
+    find_status_in_view: inView(".find-status.is-failed"),
+  };
+}"""
 
 # A synthetic night-time CCTV frame drawn on a canvas, with the detector's bounding box.
 FRAME_HTML = """<!DOCTYPE html><html><body style="margin:0;background:#000">
@@ -86,6 +106,16 @@ if (p.kind === 'person') {
   g.fillRect(p.box[0] + 10, p.box[1] + 40, p.box[2] - 20, p.box[3] - 70);
   g.fillRect(p.box[0] + 60, p.box[1] + 5, p.box[2] - 140, 50);
   g.fillStyle = 'rgba(255,240,200,0.8)'; g.fillRect(p.box[0] + 14, p.box[1] + 60, 30, 12);
+} else if (p.kind === 'glare') {
+  // a passing car's headlights on the entrance glass: two blooms and a reflected streak
+  for (const hx of [p.box[0] + 50, p.box[0] + p.box[2] - 50]) {
+    const hy = p.box[1] + 70, h = g.createRadialGradient(hx, hy, 4, hx, hy, 190);
+    h.addColorStop(0, 'rgba(255,250,232,0.95)'); h.addColorStop(0.12, 'rgba(255,242,205,0.6)');
+    h.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = h; g.fillRect(hx - 190, hy - 190, 380, 380);
+  }
+  g.fillStyle = 'rgba(255,245,215,0.16)';
+  g.fillRect(p.box[0] - 80, p.box[1] + 62, p.box[2] + 160, 14);
 } else if (p.kind === 'bird') {
   g.beginPath(); g.ellipse(p.box[0] + 40, p.box[1] + 30, 34, 12, 0, 0, 7); g.fill();
   g.beginPath(); g.moveTo(p.box[0] + 30, p.box[1] + 24); g.lineTo(p.box[0] + 8, p.box[1]);
@@ -143,25 +173,73 @@ OSD = {
     "retail-c": "RETAIL C",
 }
 
+# The cameras every page shows. The four the demo configuration has keep their names
+# (con_yard, wh_dock, ret_entrance, care_exit); the others follow the same pattern. The
+# setup mockup reads a capture-only copy of config/sites with exactly these cameras, so the
+# mockup and the live pages agree. The real configuration is not changed.
+SETUP_CAMERAS: dict[str, list[tuple[str, list[str]]]] = {
+    "construction-b": [("con_yard", ["perimeter", "equipment_yard"]), ("con_gate", ["perimeter"])],
+    "warehouse-a": [("wh_dock", ["loading_dock"]), ("wh_door", ["door"]),
+                    ("wh_yard", ["trailer_yard"])],
+    "retail-c": [("ret_entrance", ["entrance", "inside"]), ("ret_rear", ["rear_door"])],
+    "care-d": [("care_exit", ["exit_door"])],
+}  # fmt: skip
+# Site boxes reporting at capture time. Care D has no site box in the demo; Retail C's rear
+# camera is down, so the Sites panel shows "Partly online". No configuration error.
+HEARTBEATS = {
+    "warehouse-a": {"wh_dock": "online", "wh_door": "online", "wh_yard": "online"},
+    "construction-b": {"con_yard": "online", "con_gate": "online"},
+    "retail-c": {"ret_entrance": "online", "ret_rear": "offline"},
+}
 
-def seed_night(ingest: Ingest, browser: Browser, new_id: Ids) -> list[str]:
-    """Four sites after hours: two ALERTs, two REVIEWs, four dismissed, a config error."""
+
+def write_setup_sites(root: Path) -> Path:
+    """config/sites with the capture's cameras, for the setup mockup only."""
+    out = root / "setup-sites"
+    out.mkdir()
+    for src in sorted((REPO_ROOT / "config" / "sites").glob("*.yaml")):
+        site = yaml.safe_load(src.read_text(encoding="utf-8"))
+        site["cameras"] = [{"name": n, "zones": z} for n, z in SETUP_CAMERAS[site["site_id"]]]
+        (out / src.name).write_text(yaml.safe_dump(site, sort_keys=False), encoding="utf-8")
+    return out
+
+
+def beat(ingest: Ingest) -> None:
+    for site, cams in HEARTBEATS.items():
+        ingest.heartbeat(site, cams)
+
+
+@dataclass
+class Night:
+    yard: str  # Construction B's person ALERT (gets the AI description)
+    door: str
+    false_alarm: str  # Retail C's low-confidence REVIEW: headlight glare, nobody on camera
+    subjects: dict[str, str] = field(default_factory=dict)  # incident id -> what its picture shows
+
+
+def seed_night(ingest: Ingest, browser: Browser, new_id: Ids) -> Night:
+    """Three reporting sites after hours: two ALERTs, two REVIEWs, four dismissed."""
+    subjects: dict[str, str] = {}
 
     def incident(**kw: Any) -> str:
         return ingest.incident(new_id(), **kw)
 
+    def picture(iid: str, site: str, kind: str, **kw: Any) -> None:
+        subjects[iid] = kind
+        ingest.media(iid, "snapshot", snapshot(browser, kind=kind, **kw), site=site)
+
     ingest.step_s = 19
     for site, cam, n in [
-        ("construction-b", "yard", 140),
-        ("construction-b", "gate", 96),
-        ("warehouse-a", "dock", 88),
-        ("warehouse-a", "yard", 41),
-        ("retail-c", "entrance", 47),
+        ("construction-b", "con_yard", 140),
+        ("construction-b", "con_gate", 96),
+        ("warehouse-a", "wh_dock", 88),
+        ("warehouse-a", "wh_yard", 41),
+        ("retail-c", "ret_entrance", 47),
     ]:
         ingest.motion(site, cam, n, every_s=37)
     yard = incident(
         site="construction-b",
-        camera="yard",
+        camera="con_yard",
         verdict="ALERT",
         ago_s=95,
         duration_s=12,
@@ -169,20 +247,11 @@ def seed_night(ingest: Ingest, browser: Browser, new_id: Ids) -> list[str]:
         reasons=["person in equipment yard after hours", "in zone equipment_yard for 12 s"],
         top_score=0.91,
     )
-    ingest.media(
-        yard,
-        "snapshot",
-        snapshot(
-            browser,
-            kind="person",
-            box=[560, 250, 110, 240],
-            label="person 91%",
-            osd="CONSTRUCTION B  yard",
-        ),
-    )
+    picture(yard, "construction-b", "person", box=[560, 250, 110, 240], label="person 91%",
+            osd="CONSTRUCTION B  con_yard")  # fmt: skip
     door = incident(
         site="warehouse-a",
-        camera="door",
+        camera="wh_door",
         verdict="ALERT",
         ago_s=760,
         duration_s=21,
@@ -190,23 +259,11 @@ def seed_night(ingest: Ingest, browser: Browser, new_id: Ids) -> list[str]:
         reasons=["person at door after hours"],
         top_score=0.88,
     )
-    ingest.media(
-        door,
-        "snapshot",
-        snapshot(
-            browser,
-            seed=11,
-            kind="person",
-            box=[300, 240, 110, 240],
-            label="person 88%",
-            osd="WAREHOUSE A  door",
-            lampX=380,
-        ),
-        site="warehouse-a",
-    )
-    incident(
+    picture(door, "warehouse-a", "person", seed=11, box=[300, 240, 110, 240], label="person 88%",
+            osd="WAREHOUSE A  wh_door", lampX=380)  # fmt: skip
+    glare = incident(
         site="retail-c",
-        camera="entrance",
+        camera="ret_entrance",
         verdict="REVIEW",
         ago_s=330,
         duration_s=3,
@@ -214,9 +271,11 @@ def seed_night(ingest: Ingest, browser: Browser, new_id: Ids) -> list[str]:
         reasons=["possible person, low confidence"],
         top_score=0.62,
     )
+    picture(glare, "retail-c", "glare", seed=29, box=[470, 300, 300, 170], label="person 62%",
+            boxColor="#ffcc00", osd="RETAIL C  ret_entrance", lampX=520)  # fmt: skip
     incident(
         site="warehouse-a",
-        camera="dock",
+        camera="wh_dock",
         verdict="REVIEW",
         ago_s=1300,
         duration_s=7,
@@ -226,12 +285,12 @@ def seed_night(ingest: Ingest, browser: Browser, new_id: Ids) -> list[str]:
     )
     for i, (site, cam, label, reason, kind, box) in enumerate(
         [
-            ("construction-b", "gate", "bird", "Bird", "bird", [700, 200, 90, 60]),
-            ("retail-c", "entrance", "car", "Car parked, not in a monitored zone", "car",
+            ("construction-b", "con_gate", "bird", "Bird", "bird", [700, 200, 90, 60]),
+            ("retail-c", "ret_entrance", "car", "Car parked, not in a monitored zone", "car",
              [420, 380, 420, 190]),
-            ("construction-b", "yard", "cat", "Animal (cat), not a person", "bird",
+            ("construction-b", "con_yard", "cat", "Animal (cat), not a person", "bird",
              [880, 520, 90, 60]),
-            ("warehouse-a", "dock", "person",
+            ("warehouse-a", "wh_dock", "person",
              "Allowed: staffed shift 10:00\u00a0PM – 6:00\u00a0AM (dock crew)", "person",
              [640, 250, 110, 240]),
         ]
@@ -246,26 +305,14 @@ def seed_night(ingest: Ingest, browser: Browser, new_id: Ids) -> list[str]:
             rule_ids=[],
             top_score=0.7 + i * 0.05,
         )
-        ingest.media(
-            iid,
-            "snapshot",
-            snapshot(
-                browser,
-                seed=20 + i,
-                kind=kind,
-                box=box,
-                label=f"{label} {70 + i * 5}%",
-                osd=f"{OSD[site]}  {cam}",
-                boxColor="#8e8e93",
-            ),
-            site=site,
-        )
-    ingest.step_s = 0
-    # Last night's frame from Construction B's configured camera, for the Zones mockup tab. It
-    # is older than the 12-hour window, so it shows on no other page but the audit trail.
+        picture(iid, site, kind, seed=20 + i, box=box, label=f"{label} {70 + i * 5}%",
+                osd=f"{OSD[site]}  {cam}", boxColor="#8e8e93")  # fmt: skip
+    # Last night's clean frame from Warehouse A's yard camera, for the Zones mockup tab (the
+    # newest snapshot per camera is used). It is older than the 12-hour window, so it shows on
+    # no other page but the audit trail.
     older = incident(
-        site="construction-b",
-        camera="con_yard",
+        site="warehouse-a",
+        camera="wh_yard",
         verdict="DISMISSED",
         ago_s=26 * 3600,
         labels=["person"],
@@ -273,30 +320,19 @@ def seed_night(ingest: Ingest, browser: Browser, new_id: Ids) -> list[str]:
         rule_ids=[],
         top_score=0.74,
     )
-    ingest.media(
-        older,
-        "snapshot",
-        snapshot(browser, seed=41, osd="CONSTRUCTION B  con_yard", lampX=640),
-    )
-    # Heartbeats last, so every keyed site is "online" at the (advanced) fake time.
-    ingest.heartbeat("warehouse-a", {"dock": "online", "door": "online", "yard": "online"})
-    ingest.heartbeat("construction-b", {"yard": "online", "gate": "online"})
-    ingest.heartbeat(
-        "retail-c",
-        {"entrance": "online", "rear": "offline"},
-        config_version="v3",
-        config_error="rules/retail.yaml: zone 'parking' is not defined for camera 'rear'",
-    )
-    return [yard, door]
+    picture(older, "warehouse-a", "none", seed=23, osd="WAREHOUSE A  wh_yard", lampX=1000)
+    ingest.step_s = 0
+    beat(ingest)  # last, so every reporting site is online at the (advanced) fake time
+    return Night(yard=yard, door=door, false_alarm=glare, subjects=subjects)
 
 
 LIVE_CAMERAS = [
-    ("construction-b", "yard", 7, 900),
-    ("construction-b", "gate", 12, 420),
-    ("warehouse-a", "dock", 17, 640),
-    ("warehouse-a", "door", 11, 380),
-    ("warehouse-a", "yard", 23, 1000),
-    ("retail-c", "entrance", 29, 520),
+    ("construction-b", "con_yard", 7, 900),
+    ("construction-b", "con_gate", 12, 420),
+    ("warehouse-a", "wh_dock", 17, 640),
+    ("warehouse-a", "wh_door", 11, 380),
+    ("warehouse-a", "wh_yard", 23, 1000),
+    ("retail-c", "ret_entrance", 29, 520),
 ]
 
 
@@ -316,94 +352,6 @@ def live_frames(browser: Browser) -> dict[tuple[str, str], bytes]:
     }
 
 
-# One scored run of staged test footage: 20 real events (all caught, one late duplicate) and
-# 8 noise events, one of which (a cat on the yard camera) drew a false ALERT.
-SCORED_CLIPS = [
-    ("con_yard_fence_climb.mp4", "con_yard", "person climbs the perimeter fence", 3),
-    ("con_yard_walk_through.mp4", "con_yard", "person walks the equipment yard", 3),
-    ("wh_dock_after_hours.mp4", "wh_dock", "person at the dock door after hours", 3),
-    ("wh_dock_vehicle.mp4", "wh_dock", "person steps out of a parked van", 2),
-    ("ret_entrance_loiter.mp4", "ret_entrance", "person waits at the entrance", 3),
-    ("ret_entrance_night.mp4", "ret_entrance", "person tries the entrance door", 2),
-    ("care_exit_wander.mp4", "care_exit", "resident leaves through the exit door", 2),
-    ("care_exit_visitor.mp4", "care_exit", "person at the exit door after hours", 2),
-]
-SCORED_NOISE = ["cat", "headlights", "rain", "moth", "fox", "swaying tree", "shadow", "bird"]
-
-
-def seed_results(srv: LiveServer, new_id: Ids) -> None:
-    """A scoring report from the real scorer, on a staged run built here (test footage)."""
-    t0 = srv.clock.now() - timedelta(hours=3)
-    run: list[RunEntry] = []
-    labels: dict[str, Labels] = {}
-    incidents: list[IncidentView] = []
-    latencies = iter(
-        [1.6, 2.1, 1.9, 2.4, 1.7, 3.1, 2.2, 1.8, 2.6, 2.0, 1.5, 2.8, 2.3, 1.9, 3.4, 2.1, 1.7,
-         2.5, 2.2, 1.8]
-    )  # fmt: skip
-    noise = iter(SCORED_NOISE)
-    for c, (clip, cam, what, n) in enumerate(SCORED_CLIPS):
-        start = t0 + timedelta(minutes=12 * c)
-        run.append(RunEntry(clip=clip, camera=cam, wall_start=start))
-        events: list[LabelEvent] = []
-        for k in range(n):
-            at = 20.0 + 60 * k
-            ev = LabelEvent(f"{clip[:-4].replace('_', '-')}-{k + 1}", "real", what, at,
-                            at + 25, "ALERT", at + 4)  # fmt: skip
-            events.append(ev)
-            lat = next(latencies)
-            incidents.append(
-                IncidentView(
-                    incident_id=new_id(),
-                    camera=cam,
-                    verdict=Verdict.ALERT,
-                    started_at=start + timedelta(seconds=at + 1),
-                    ended_at=start + timedelta(seconds=at + 24),
-                    first_alert_received_at=start + timedelta(seconds=at + 4 + lat),
-                )
-            )
-        events.append(LabelEvent(f"{clip[:-4].replace('_', '-')}-n", "noise", next(noise),
-                                 230, 240, "DISMISSED", None))  # fmt: skip
-        labels[clip] = Labels(events=events)
-    # The one false ALERT: the cat on the yard camera; the one duplicate: a re-alert on a climb.
-    yard = run[0].wall_start
-    incidents.append(
-        IncidentView(
-            incident_id=new_id(),
-            camera="con_yard",
-            verdict=Verdict.ALERT,
-            started_at=yard + timedelta(seconds=231),
-            ended_at=yard + timedelta(seconds=236),
-            first_alert_received_at=yard + timedelta(seconds=234),
-        )
-    )
-    incidents.append(
-        IncidentView(
-            incident_id=new_id(),
-            camera="con_yard",
-            verdict=Verdict.ALERT,
-            started_at=yard + timedelta(seconds=36),
-            ended_at=yard + timedelta(seconds=44),
-            first_alert_received_at=yard + timedelta(seconds=37),
-        )
-    )
-    for i in range(4):
-        incidents.append(
-            IncidentView(
-                incident_id=new_id(),
-                camera="ret_entrance",
-                verdict=Verdict.REVIEW,
-                started_at=run[4].wall_start + timedelta(seconds=300 + 20 * i),
-                ended_at=run[4].wall_start + timedelta(seconds=306 + 20 * i),
-            )
-        )
-    report = score(run, labels, incidents, NoiseCounts(motion_triggers=486), now=srv.clock.now())
-    d = srv.app.state.settings.data_dir / "results"
-    d.mkdir(parents=True, exist_ok=True)
-    stamp = srv.clock.now().strftime("%Y%m%dT%H%M%SZ")
-    (d / f"score-{stamp}.json").write_text(report.model_dump_json(), encoding="utf-8")
-
-
 def clean(page: Page, name: str) -> None:
     """Refuse a screenshot whose visible text shows markup or test residue."""
     text = page.evaluate(
@@ -419,6 +367,7 @@ def shot(page: Page, out: Path, name: str, look: str) -> None:
     page.mouse.move(*REST)
     page.evaluate("document.fonts.ready.then(() => true)")
     clean(page, name)
+    FACTS[f"{name}-{look}"] = page.evaluate(FACTS_JS)
     page.screenshot(path=str(out / f"{name}-{look}.png"))
 
 
@@ -430,22 +379,42 @@ def login(page: Page, url: str) -> None:
     expect(page.get_by_test_id("live-indicator")).to_have_text("LIVE")
 
 
-def capture_alerts(page: Page, ingest: Ingest, new_id: Ids, out: Path, look: str) -> None:
+class Pacer:
+    """Moves the fake clock between guard actions, as a person would take time over them."""
+
+    def __init__(self, srv: LiveServer, ingest: Ingest) -> None:
+        self._srv, self._ingest = srv, ingest
+
+    def __call__(self, seconds: float) -> None:
+        self._srv.clock.advance(seconds)
+        beat(self._ingest)  # site boxes keep reporting meanwhile
+
+
+def capture_alerts(page: Page, ingest: Ingest, new_id: Ids, pace: Pacer, out: Path,
+                   look: str) -> None:  # fmt: skip
     rows = page.get_by_test_id("queue-row")
     rows.first.click()
     expect(page.get_by_role("button", name="Acknowledge")).to_be_visible()
     page.wait_for_timeout(400)
     shot(page, out, "alerts", look)
+    pace(55)
+    # A false alarm only where the picture shows nobody: Retail C's headlight-glare REVIEW.
+    rows.filter(has_text="Retail C").click()
+    expect(page.get_by_test_id("detail")).to_contain_text("possible person, low confidence")
     page.get_by_role("button", name="False alarm").click()
     page.get_by_label("Reason").select_option("lights/shadows")
-    page.get_by_label("Details (optional)").fill("Shadow from the yard light; nobody on camera.")
+    page.get_by_label("Details (optional)").fill(
+        "Headlight glare on the entrance glass from a passing car; nobody on camera."
+    )
+    page.wait_for_timeout(300)
     shot(page, out, "alerts-false-alarm", look)
     page.get_by_role("button", name="Cancel").click()
+    pace(70)
     # A new ALERT arriving live, captured mid-flash.
     ingest.incident(
         new_id(),
         site="warehouse-a",
-        camera="yard",
+        camera="wh_yard",
         verdict="ALERT",
         ago_s=4,
         rule_ids=["WH-01"],
@@ -455,7 +424,8 @@ def capture_alerts(page: Page, ingest: Ingest, new_id: Ids, out: Path, look: str
     expect(rows).to_have_count(5)
     page.wait_for_timeout(250)
     shot(page, out, "alerts-new-alert", look)
-    rows.nth(1).click()
+    pace(45)
+    rows.filter(has_text="Construction B").click()
     page.get_by_role("button", name="Escalate").click()
     page.get_by_label("Note").fill("Called site supervisor; police requested.")
     page.get_by_role("button", name="Confirm").click()
@@ -506,7 +476,8 @@ def capture_next_phase(page: Page, url: str, out: Path, look: str) -> None:
             panel.get_by_label("Password").fill("not-a-real-password")
             panel.get_by_role("button", name="Sign in").click()
         if name == "Zones":
-            panel.get_by_label("Site", exact=True).select_option(label="Construction B")
+            panel.get_by_label("Site", exact=True).select_option(label="Warehouse A")
+            panel.get_by_label("Camera", exact=True).select_option("wh_yard")
             expect(panel.locator(".zone-stage img")).to_be_visible()
             page.wait_for_function(
                 "() => { const i = document.querySelector('#panel-zones .zone-stage img');"
@@ -516,43 +487,42 @@ def capture_next_phase(page: Page, url: str, out: Path, look: str) -> None:
             assert box is not None
             for fx, fy in [(0.18, 0.62), (0.52, 0.6), (0.6, 0.92), (0.12, 0.95)]:
                 page.mouse.click(box["x"] + box["width"] * fx, box["y"] + box["height"] * fy)
-            panel.get_by_label("Zone name").fill("laydown_area")
+            panel.get_by_label("Zone name").fill("fence_line")
         if name == "Rules":
             panel.get_by_label("Site", exact=True).select_option(label="Construction B")
         shot(page, out, f"next-phase-{name.lower().replace(' ', '-')}", look)
     tabs.get_by_role("tab", name=re.compile("^Sites")).click()
-    card = page.get_by_test_id("mock-site").filter(has_text="Warehouse A")
+    # Care D, the first card: its scan results fit under the "not live" banner without scrolling.
+    card = page.get_by_test_id("mock-site").filter(has_text="Care D")
     card.get_by_role("button", name="Find cameras").click()
     expect(card.get_by_role("table", name="Devices found")).to_be_visible()
     card.get_by_label("Select 192.168.10.12").check()
     card.get_by_label("Select 192.168.10.13").check()
     card.get_by_label("Select 192.168.10.14").check()
-    card.get_by_label("Name for 192.168.10.12").fill("dock_door_2")
-    card.get_by_label("Name for 192.168.10.13").fill("aisle_dome_1")
+    card.get_by_label("Name for 192.168.10.12").fill("care_garden")
+    card.get_by_label("Name for 192.168.10.13").fill("care_hall")
     card.get_by_label("Camera login user").fill("viewer")
     card.get_by_label("Camera login password").fill("not-a-real-password")
     card.get_by_role("button", name="Test login").click()
     expect(card.locator(".find-status.is-failed")).to_have_text("Login failed")
-    # The card's head (site name, Find cameras) just under the status strip.
-    card.evaluate(
-        "c => window.scrollBy(0, c.getBoundingClientRect().top"
-        " - document.getElementById('status-strip').getBoundingClientRect().bottom - 16)"
-    )
+    page.evaluate("window.scrollTo(0, 0)")  # the "not live" banner stays in the picture
     shot(page, out, "next-phase-find-cameras", look)
 
 
 def capture_look(browser: Browser, out: Path, look: str) -> None:
-    with tempfile.TemporaryDirectory() as tmp, live_server(Path(tmp)) as srv:
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        live_server(Path(tmp), write_setup_sites(Path(tmp))) as srv,
+    ):
         port = urlsplit(srv.url).port
         if port in RESERVED_PORTS:
             raise RuntimeError(f"capture server landed on reserved port {port}")
         new_id = Ids()
         ingest = Ingest(srv.url, srv.clock)
-        yard, _door = seed_night(ingest, browser, new_id)
-        seed_results(srv, new_id)
+        night = seed_night(ingest, browser, new_id)
         # As the optional enricher would: the service-key description route.
         httpx.put(
-            f"{srv.url}/api/v1/incidents/{yard}/description",
+            f"{srv.url}/api/v1/incidents/{night.yard}/description",
             json={
                 "text": "One person walking along the fence line inside the equipment yard, "
                 "heading toward the parked excavator.",
@@ -561,6 +531,7 @@ def capture_look(browser: Browser, out: Path, look: str) -> None:
             headers={"X-Service-Key": ENRICHER_KEY},
         ).raise_for_status()
         frames = live_frames(browser)
+        pace = Pacer(srv, ingest)
         ctx = browser.new_context(viewport={"width": 1920, "height": 1080})
         page = ctx.new_page()
         page.goto(f"{srv.url}/login")
@@ -571,13 +542,24 @@ def capture_look(browser: Browser, out: Path, look: str) -> None:
         else:
             expect(page.locator("html")).to_have_attribute("data-look", look)
         shot(page, out, "login", look)
+        pace(40)
         login(page, srv.url)
-        capture_alerts(page, ingest, new_id, out, look)
-        capture_live(page, srv, frames, out, look)
-        for name, path in [("noise", "/noise"), ("results", "/results"), ("audit", "/audit")]:
+        capture_alerts(page, ingest, new_id, pace, out, look)
+        # Noise, Results and Audit before the live pages, so the audit trail is the same in
+        # both looks (live pictures are audited per site as they are served).
+        for name, path, gap in [("noise", "/noise", 60), ("results", "/results", 40),
+                                ("audit", "/audit", 50)]:  # fmt: skip
+            pace(gap)
             page.goto(f"{srv.url}{path}")
             page.wait_for_load_state("networkidle")
+            if name == "results":  # nothing has been scored: the page says so
+                expect(page.get_by_test_id("results-empty")).to_contain_text(
+                    "No scoring report yet"
+                )
             shot(page, out, name, look)
+        pace(35)
+        capture_live(page, srv, frames, out, look)
+        pace(40)
         capture_next_phase(page, srv.url, out, look)
         ctx.close()
         ingest.close()

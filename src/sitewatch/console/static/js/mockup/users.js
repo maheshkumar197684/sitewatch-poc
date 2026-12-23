@@ -152,7 +152,7 @@
     panel.appendChild(el("section", { class: "card" }, [el("h2", { text: "Users" }), live, el("div", { class: "table-scroll" }, [table])]));
     panel.appendChild(el("section", { class: "card" }, [
       el("h2", { text: "Add user" }),
-      el("p", { class: "muted small", text: "The password is not stored or sent anywhere." }),
+      el("p", { class: "muted small", text: "In this preview the password is not stored or sent." }),
       form,
     ]));
     fillSeed();

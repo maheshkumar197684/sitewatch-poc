@@ -313,3 +313,21 @@ def test_browser_and_server_agree_on_us_zone_labels(page: Page, console_url: str
     assert page.evaluate("window.Wardline.time.format('2026-12-24T05:00:00Z', 'America')") == (
         "5:00 AM UTC"
     )
+
+
+def test_find_cameras_lists_the_sites_own_camera_as_already_added(
+    page: Page, console_url: str
+) -> None:
+    """The example scan's first device is the camera the site already has, on every site
+    (it used to be Warehouse A's wh_dock everywhere, a new device on Care D)."""
+    from tests.e2e.test_console_ui import device_row, open_mockup, tab
+
+    open_mockup(page, console_url)
+    tab(page, "Sites").click()
+    card = page.locator("#panel-sites").get_by_test_id("mock-site").filter(has_text="Care D")
+    card.get_by_role("button", name="Find cameras").click()
+    expect(card.get_by_role("table", name="Devices found")).to_be_visible()
+    row = device_row(card, "192.168.10.11")
+    expect(row).to_contain_text("care_exit")
+    expect(row).to_contain_text("Already added")
+    expect(card.get_by_role("table", name="Devices found")).not_to_contain_text("wh_dock")

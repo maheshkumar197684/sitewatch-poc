@@ -45,7 +45,7 @@ def site_key(site: str) -> str:
     return f"{site}.e2e-secret-{site}"
 
 
-def write_settings(root: Path) -> ConsoleSettings:
+def write_settings(root: Path, setup_sites_dir: Path | None = None) -> ConsoleSettings:
     lines = ["sites:"]
     for sid, name, stype, tz in SITES:
         h = _FAST.hash(site_key(sid)) if sid in KEYED else ""
@@ -65,7 +65,7 @@ def write_settings(root: Path) -> ConsoleSettings:
         operator_user=OPERATOR_USER,
         operator_password_hash=_FAST.hash(OPERATOR_PASSWORD),
         enricher_key_hash=_FAST.hash(ENRICHER_KEY),
-        setup_sites_dir=REPO_ROOT / "config" / "sites",
+        setup_sites_dir=setup_sites_dir or REPO_ROOT / "config" / "sites",
         setup_templates_dir=REPO_ROOT / "config" / "rules" / "templates",
     )
 
@@ -84,9 +84,9 @@ class LiveServer:
 
 
 @contextmanager
-def live_server(root: Path) -> Iterator[LiveServer]:
+def live_server(root: Path, setup_sites_dir: Path | None = None) -> Iterator[LiveServer]:
     clock = FakeClock(NOW)
-    app = create_app(write_settings(root), clock)
+    app = create_app(write_settings(root, setup_sites_dir), clock)
     port = _free_port()
     config = uvicorn.Config(
         app,

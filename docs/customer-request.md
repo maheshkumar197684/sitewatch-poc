@@ -49,9 +49,9 @@ forwarding or a firewall opening, and we only ever read video.
   have it), and roughly what share are false (insects, spiders, rain, headlights, animals,
   trees, shadows).
 - If you can share it: an **export or screenshot of one busy night's alarm log**
-  (anonymised is fine), or a few short clips of typical false alarms and one real event,
+  (anonymized is fine), or a few short clips of typical false alarms and one real event,
   with permission to use them for testing only.
-- How alarms reach your operators today (monitoring software / alarm receiving centre,
+- How alarms reach your operators today (monitoring software / monitoring center,
   email, app) and how quickly you need to act on one.
 
 ## What you get back

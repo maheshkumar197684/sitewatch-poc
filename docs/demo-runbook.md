@@ -69,7 +69,7 @@ sudo chown 1000:1000 "$DATA"/ntfy   # the ntfy container runs as 1000:1000
 ### DEMO_SITE_TIME (after-hours rules during a daytime call)
 
 `.env`: `DEMO_SITE_TIME=23:00`. Every site's clock **starts** at 23:00 site-local time when the
-site agent starts, then runs normally. The console labels these incidents **Demo time** (the badge in the top strip and on the incident).
+site agent starts, then runs normally. The console labels these incidents **DEMO TIME** (the badge in the top strip and on the incident).
 
 - The monitoring windows are 18:00-06:00, so the demo clock leaves the window **7 hours after
   the agent starts**. Restart the agent shortly before the call:
@@ -135,7 +135,7 @@ ALERT; REVIEW is amber with its word, so nothing depends on color alone.
 - Right: the detail. Snapshot, clip, **why** (rule id, zone, time, score), actions:
   acknowledge, escalate with a note, false alarm with a reason. "Every verdict explains
   itself; the guard does not have to trust a black box."
-- Demo time label: explain it (see above).
+- DEMO TIME label: explain it (see above).
 - Top strip: tonight's counts (motion triggers → alerts · reviews), **Push on / Push off** and
   **Sound on**. Click the page once so the browser allows the ALERT sound.
 
