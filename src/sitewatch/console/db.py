@@ -639,6 +639,19 @@ class Repository:
             ).fetchall()
         return {r["site_id"]: r["n"] for r in rows}
 
+    def open_verdicts_by_camera(self) -> dict[tuple[str, str], tuple[str, str]]:
+        """(site_id, camera) -> (verdict, incident_id) of the open ALERT, else open REVIEW.
+
+        When several are open at the top verdict, the newest by start time wins.
+        """
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT site_id, camera, verdict, incident_id FROM incidents "
+                "WHERE status='open' AND verdict IN ('ALERT','REVIEW') "
+                "ORDER BY (verdict='ALERT'), started_at, incident_id"
+            ).fetchall()
+        return {(r["site_id"], r["camera"]): (r["verdict"], r["incident_id"]) for r in rows}
+
     def media_kinds(self, incident_ids: Collection[str]) -> dict[str, set[str]]:
         ids = list(incident_ids)
         if not ids:
