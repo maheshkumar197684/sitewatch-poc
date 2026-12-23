@@ -9,7 +9,8 @@
   const LIST_MS = 2000;
   const LIST_TIMEOUT_MS = 5000;
   const STALE_S = 10;
-  const MAX_IN_FLIGHT = 4;
+  // With the SSE stream and the list poll this stays under the browser limit of 6 per host.
+  const MAX_IN_FLIGHT = 3;
   const SLOT_TIMEOUT_MS = 6000;
   const TICK_MS = 250;
 
@@ -24,6 +25,7 @@
     large: null, // { tile, entry, opener }
     source: null,
     listBusy: false,
+    loaded: false, // the camera list has been read at least once
   };
 
   function el(tag, cls, text) {
@@ -40,10 +42,12 @@
     return tile.age + (Date.now() - state.listAt) / 1000;
   }
 
-  function describe(tile) {
+  // `failed`: the last picture request for this image did not give a picture.
+  function describe(tile, failed) {
     if (tile.status === "offline") return { text: "Camera offline", stale: true };
     const age = ageNow(tile);
     if (age === null) return { text: "No live picture yet", stale: true };
+    if (failed) return { text: "Picture unavailable", stale: true };
     if (age > STALE_S) return { text: "No recent picture", stale: true };
     return { text: "updated " + Math.max(0, Math.round(age)) + " s ago", stale: false };
   }
@@ -52,7 +56,7 @@
 
   // `entry` is {img, lastStart, busy, slotTimer}: a tile picture or the enlarged picture.
   function newEntry(img) {
-    return { img, lastStart: 0, busy: false, slotTimer: null, tile: null };
+    return { img, lastStart: 0, busy: false, slotTimer: null, tile: null, failed: false };
   }
 
   function release(entry) {
@@ -81,12 +85,21 @@
   function wireImage(entry) {
     entry.img.addEventListener("load", () => {
       release(entry);
+      entry.failed = false;
       entry.img.classList.remove("is-broken");
+      repaint(entry);
     });
     entry.img.addEventListener("error", () => {
       release(entry);
+      entry.failed = true;
       entry.img.classList.add("is-broken");
+      repaint(entry);
     });
+  }
+
+  function repaint(entry) {
+    const tile = entry.tile || (state.large && state.large.entry === entry ? state.large.tile : null);
+    if (tile) paintStatus(tile);
   }
 
   function due(entry, now) {
@@ -178,14 +191,14 @@
   }
 
   function paintStatus(tile) {
-    const d = describe(tile);
+    const d = describe(tile, tile.entry.failed);
     tile.root.classList.toggle("is-stale", d.stale);
     tile.root.classList.toggle("is-offline", tile.status === "offline");
     tile.statusEl.textContent = d.text;
     // Without any picture there is nothing to show; the status text says why.
     tile.root.classList.toggle("has-picture", tile.age !== null);
     if (state.large && state.large.tile === tile) {
-      $("live-large-status").textContent = d.text;
+      $("live-large-status").textContent = describe(tile, state.large.entry.failed).text;
     }
   }
 
@@ -198,7 +211,10 @@
     }
     const empty = $("live-empty");
     empty.hidden = shown > 0;
-    if (shown === 0 && state.tiles.size === 0) empty.textContent = "No cameras reported yet.";
+    if (shown === 0 && state.loaded) {
+      empty.textContent =
+        state.filter !== "" ? "No cameras reported for this site." : "No cameras reported yet.";
+    }
   }
 
   function render(data) {
@@ -237,6 +253,7 @@
       state.tiles.delete(k);
     }
     state.listAt = Date.now();
+    state.loaded = true;
     for (const tile of state.tiles.values()) paintStatus(tile);
     applyFilter();
     if (state.large && !state.tiles.has(key(state.large.tile.site, state.large.tile.camera))) {
@@ -263,9 +280,16 @@
         window.location.assign("/login");
         return;
       }
-      if (r.ok) render(await r.json());
+      if (!r.ok) throw new Error("camera list " + r.status);
+      render(await r.json());
     } catch (e) {
-      /* console unreachable (restarting?): keep what is shown and retry */
+      // Console unreachable (restarting?): keep what is shown and retry. Before the first
+      // answer, say so instead of leaving "Loading cameras" on screen.
+      if (!state.loaded) {
+        const empty = $("live-empty");
+        empty.textContent = "Cannot reach the console, retrying\u2026";
+        empty.hidden = false;
+      }
     } finally {
       clearTimeout(timer);
       state.listBusy = false;
@@ -302,6 +326,7 @@
     img.removeAttribute("src");
     img.classList.add("is-broken");
     state.large.entry.lastStart = 0;
+    state.large.entry.failed = false;
     box.hidden = false;
     paintStatus(tile);
     $("live-large-close").focus();

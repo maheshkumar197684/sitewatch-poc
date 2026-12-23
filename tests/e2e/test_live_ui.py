@@ -137,7 +137,7 @@ def test_live_many_cameras(page: Page, console_url: str, ingest: Ingest) -> None
     tile(page, "cam25").scroll_into_view_if_needed()
     wait_until(page, lambda: any("/cam25.jpg" in u for u in seen))
     page.wait_for_timeout(2500)
-    assert 1 <= peak[0] <= 4, peak[0]
+    assert 1 <= peak[0] <= 3, peak[0]
     assert page.evaluate(
         "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
     )
@@ -202,3 +202,42 @@ def test_live_list_poll_resumes_after_hung_response(
     # poll must pick it up (only the camera list carries the highlight).
     ingest.incident(site="construction-b", camera="yard", verdict="ALERT")
     expect(tile(page, "yard").get_by_role("link", name="ALERT")).to_be_visible(timeout=12000)
+
+
+def test_live_tile_says_picture_unavailable_when_the_image_fails(
+    page: Page, console_url: str, ingest: Ingest
+) -> None:
+    ingest.heartbeat("construction-b", {"yard": "online"})
+    put_picture(console_url, "construction-b", "yard")
+    open_live(page, console_url)
+    status = tile(page, "yard").get_by_test_id("live-status")
+    expect(status).to_have_text(re.compile(r"updated \d+ s ago"))
+    page.route(PICTURE_URL, lambda route: route.fulfill(status=500, body="boom"))
+    expect(status).to_have_text("Picture unavailable", timeout=6000)
+    page.unroute(PICTURE_URL)
+    put_picture(console_url, "construction-b", "yard")
+    expect(status).to_have_text(re.compile(r"updated \d+ s ago"), timeout=8000)
+
+
+def test_live_empty_filter_message(page: Page, console_url: str, ingest: Ingest) -> None:
+    ingest.heartbeat("warehouse-a", {"dock": "online"})
+    open_live(page, console_url)
+    expect(tile(page, "dock")).to_be_visible()
+    page.locator("#live-site").select_option("construction-b")
+    empty = page.get_by_test_id("live-empty")
+    expect(empty).to_have_text("No cameras reported for this site.")
+    page.locator("#live-site").select_option("")
+    expect(empty).to_be_hidden()
+
+
+def test_live_list_failure_before_first_answer_says_so(page: Page, console_url: str) -> None:
+    login(page, console_url)
+    page.route("**/api/v1/live/cameras", lambda route: route.abort())
+    page.goto(f"{console_url}/live")
+    expect(page.get_by_test_id("live-empty")).to_have_text(
+        "Cannot reach the console, retrying\u2026", timeout=6000
+    )
+    page.unroute("**/api/v1/live/cameras")
+    expect(page.get_by_test_id("live-empty")).not_to_have_text(
+        re.compile(r"Cannot reach"), timeout=6000
+    )
