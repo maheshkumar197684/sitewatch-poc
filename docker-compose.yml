@@ -141,6 +141,7 @@ services:
         target: /tmp/cache
         tmpfs:
           size: 1000000000
+      - ./config/frigate/healthcheck.py:/opt/sitewatch/healthcheck.py:ro
     ports:
       - "127.0.0.1:8971:8971"
     depends_on:
@@ -150,13 +151,11 @@ services:
         condition: service_healthy
         required: false
     healthcheck:
-      # Frigate answers /api/version even in "safe mode" (invalid config, no cameras), so check
-      # that the loaded config is not the safe-mode one.
-      test:
-        - CMD-SHELL
-        - >-
-          curl --fail --silent --show-error http://127.0.0.1:5000/api/config
-          | grep -q '"safe_mode":false'
+      # Frigate answers /api/version even in "safe mode" (invalid config, no cameras), so the
+      # check reads the loaded config. It also restarts the container when a camera's capture
+      # process is gone (e.g. OOM-killed at mem_limit): Frigate 0.18.4 does not restart it and
+      # keeps reporting the last fps (config/frigate/healthcheck.py).
+      test: ["CMD", "python3", "/opt/sitewatch/healthcheck.py"]
       interval: 15s
       timeout: 5s
       retries: 3

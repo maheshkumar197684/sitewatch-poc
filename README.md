@@ -78,9 +78,17 @@ Phone push for ALERTs (self-hosted ntfy, profile `notify`, phone over Tailscale)
 Frigate runs with a memory cap, `FRIGATE_MEM_LIMIT` in `.env` (default `2560m`). With the 4 demo
 cameras it holds ~1.1 GB flat. After a host suspend (24 h soak, attempt 1) its capture processes
 grew to ~1.7 GB each and starved the host. With the cap, the kernel OOM-kills inside the Frigate
-container only. Frigate's own watchdog, or Docker (`restart: unless-stopped`), brings it back.
-The result is a short detection gap with a camera-offline blip, not a dead site box. The cap
-counts Frigate's `/tmp/cache` tmpfs and `/dev/shm` as well.
+container only, and the container comes back by itself:
+
+- If the main process is killed, the container exits and Docker restarts it
+  (`restart: unless-stopped`). Measured: about 15 s to restart.
+- If only one camera's capture process is killed, Frigate 0.18.4 does not restart it. It also
+  keeps reporting that camera's last fps, so the camera would look online while blind. The
+  healthcheck (`config/frigate/healthcheck.py`) sees the dead process on two checks in a row and
+  stops the container, and Docker restarts it. Measured: about 2.5 min from kill to healthy,
+  most of it Frigate's slow shutdown. The cameras show offline meanwhile.
+
+The cap counts Frigate's `/tmp/cache` tmpfs and `/dev/shm` as well.
 
 Sizing: run all cameras for an hour, read `docker stats --no-stream sitewatch-frigate-1`, and
 set the cap to about twice the steady figure. Leave at least 1.5 GB for the OS, the agent and the
