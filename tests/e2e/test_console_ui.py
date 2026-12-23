@@ -1,5 +1,6 @@
 """Guard console UI, driven in a real browser against a live console fed by the ingest API."""
 
+import base64
 import re
 from datetime import timedelta
 
@@ -629,3 +630,131 @@ def test_mockup_focus_and_state_survive_rerenders(page: Page, console_url: str) 
     expect(users.locator("tbody tr")).to_have_count(4)
     expect(users.get_by_label("Name", exact=True)).to_be_focused()
     expect(users.get_by_label("Name", exact=True)).to_have_value("")
+
+
+# --- next-phase mockup: zones, rules, alert routing ------------------------------------------
+
+FIXED_SENTENCE = (
+    "Anything that might be a person is never silently dropped: "
+    "if a rule cannot decide, it goes to REVIEW."
+)
+
+
+TINY_JPEG = base64.b64decode(
+    "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////"
+    "////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAA"
+    "AAAAAAAAAP/aAAgBAQABPxA="
+)
+
+
+def pick_zone_camera(page: Page, site: str = "Construction B", camera: str = "con_yard") -> Locator:
+    tab(page, "Zones").click()
+    panel = page.locator("#panel-zones")
+    panel.get_by_label("Site", exact=True).select_option(label=site)
+    panel.get_by_label("Camera", exact=True).select_option(label=camera)
+    return panel
+
+
+def click_frame(page: Page, panel: Locator, fractions: list[tuple[float, float]]) -> None:
+    box = panel.locator(".zone-overlay").bounding_box()
+    assert box is not None
+    for fx, fy in fractions:
+        page.mouse.click(box["x"] + box["width"] * fx, box["y"] + box["height"] * fy)
+
+
+def test_mockup_zone_drawing(page: Page, console_url: str) -> None:
+    open_mockup(page, console_url)
+    panel = pick_zone_camera(page)
+    expect(panel.get_by_test_id("zone-frame")).to_contain_text("No snapshot yet — placeholder")
+    square = [(0.2, 0.2), (0.6, 0.2), (0.6, 0.7), (0.2, 0.7)]
+    click_frame(page, panel, square)
+    expect(panel.locator(".zone-dot")).to_have_count(4)
+    panel.get_by_role("button", name="Undo point").click()
+    expect(panel.locator(".zone-dot")).to_have_count(3)
+    click_frame(page, panel, [(0.2, 0.7)])
+    panel.get_by_label("Zone name").fill("fence")
+    panel.get_by_role("button", name="Save zone (mockup)").click()
+    expect(panel.get_by_test_id("zone-list").locator("li")).to_have_text(["fence (4 points)"])
+    polygon = panel.locator("svg polygon")
+    expect(polygon).to_have_count(1)
+    points = (polygon.get_attribute("points") or "").split()
+    assert len(points) == 4
+    first_x = float(points[0].split(",")[0]) / 1600
+    assert abs(first_x - 0.2) < 0.01
+
+
+def test_mockup_zone_snapshot(page: Page, console_url: str, ingest: Ingest) -> None:
+    iid = ingest.incident(site="construction-b", camera="con_yard", verdict="ALERT", ago_s=60)
+    ingest.media(iid, "snapshot", TINY_JPEG)
+    open_mockup(page, console_url)
+    panel = pick_zone_camera(page)
+    img = panel.get_by_test_id("zone-frame").locator("img")
+    expect(img).to_have_attribute("src", re.compile(r"/snapshot$"))
+    expect(panel.get_by_text("No snapshot yet — placeholder")).to_have_count(0)
+
+
+def test_mockup_rules_real(page: Page, console_url: str) -> None:
+    open_mockup(page, console_url)
+    tab(page, "Rules").click()
+    panel = page.locator("#panel-rules")
+    expect(panel.get_by_text(FIXED_SENTENCE)).to_be_visible()
+    panel.get_by_label("Site", exact=True).select_option(label="Construction B")
+    rows = panel.get_by_test_id("rules-table").locator("tbody tr")
+    expect(rows).to_have_count(2)
+    expect(rows.nth(0)).to_contain_text("CON-01")
+    expect(rows.nth(0)).to_contain_text("person")
+    expect(rows.nth(0)).to_contain_text("perimeter, equipment_yard")
+    expect(rows.nth(0)).to_contain_text("5 s")
+    expect(rows.nth(0)).to_contain_text("ALERT")
+    expect(rows.nth(1)).to_contain_text("CON-02")
+    form = panel.locator("#mock-rule-add")
+    form.get_by_label("Who").select_option(label="Vehicle")
+    form.get_by_label("Where").select_option("equipment_yard")
+    form.get_by_label("How long (seconds)").fill("9")
+    form.get_by_label("When").fill("20:00–05:00")
+    form.get_by_label("Result").select_option("REVIEW")
+    assert form.get_by_label("Sensitivity").get_attribute("type") == "range"
+    form.get_by_role("button", name="Add rule (mockup)").click()
+    expect(rows).to_have_count(3)
+    expect(rows.nth(2)).to_contain_text("new (mockup)")
+    expect(rows.nth(2)).to_contain_text("9 s")
+    expect(rows.nth(2)).to_contain_text("REVIEW")
+    page.locator("#mock-role").select_option("Supervisor")
+    expect(form).to_be_hidden()
+    expect(panel.get_by_label("Hours for CON-01")).to_be_editable()
+    expect(panel.get_by_label("Sensitivity for CON-01")).to_be_enabled()
+    page.locator("#mock-role").select_option("Admin")
+    expect(form).to_be_visible()
+
+
+def test_mockup_rules_scroll_inside_card(page: Page, console_url: str) -> None:
+    open_mockup(page, console_url)
+    tab(page, "Rules").click()
+    panel = page.locator("#panel-rules")
+    panel.get_by_label("Site", exact=True).select_option(label="Care D")
+    expect(panel.get_by_test_id("rules-table").locator("tbody tr").first).to_be_visible()
+    assert _no_sideways_scroll(page)
+
+
+def test_mockup_routing(page: Page, console_url: str) -> None:
+    open_mockup(page, console_url)
+    tab(page, "Alert routing").click()
+    panel = page.locator("#panel-alert-routing")
+    card = panel.get_by_test_id("mock-route").filter(has_text="Construction B")
+    alert = card.get_by_role("group", name="ALERT goes to")
+    review = card.get_by_role("group", name="REVIEW goes to")
+    for channel in ("Console", "Phone push", "Sound"):
+        expect(alert.get_by_label(channel)).to_be_checked()
+    expect(review.get_by_label("Console")).to_be_checked()
+    expect(review.get_by_label("Phone push")).not_to_be_checked()
+    expect(review.get_by_label("Sound")).not_to_be_checked()
+    esc = card.get_by_label("Escalate to supervisor if not acknowledged in")
+    expect(esc).to_have_value("5")
+    summary = card.get_by_test_id("route-summary")
+    expect(summary).to_have_text("ALERTs at Construction B go to: Gita Guard")
+    card.get_by_label("Sam Supervisor").check()
+    expect(summary).to_have_text("ALERTs at Construction B go to: Sam Supervisor, Gita Guard")
+    card.get_by_label("Gita Guard").uncheck()
+    expect(summary).to_have_text("ALERTs at Construction B go to: Sam Supervisor")
+    page.locator("#mock-role").select_option("Supervisor")
+    expect(esc).to_be_disabled()

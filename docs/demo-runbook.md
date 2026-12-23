@@ -142,6 +142,23 @@ changes and push delivery. "Who saw what, when, and what they did."
 site type, schedule and sensitivity. In the PoC, rules are YAML files the agent hot-reloads.
 Use it to ask what their site types and schedules look like.
 
+*Who does what, by role* (switch the role selector at the top of the page): **Admin** sees every
+tab and sets everything up. **Supervisor** sees Sites, Rules and Alert routing, can change hours
+and sensitivity, and cannot add users, zones or rules (Users and Zones show "Admins only").
+**Guard** only sees Login: guards work in the live console, not in setup.
+
+*The three tabs that answer the customer's two questions:*
+- **Zones** (draw a zone on a camera snapshot; a camera with no snapshot yet shows a labelled
+  placeholder) and **Rules** (who, where, how long, when, result, sensitivity) answer "what
+  counts as an alert here?". Read out the sentence on the Rules tab: anything that might be a
+  person is never silently dropped; if a rule cannot decide, it goes to REVIEW.
+- **Alert routing** answers "who gets messaged?": ALERT goes to Console, Phone push and Sound,
+  REVIEW to the Console, then escalates to a supervisor if nobody acknowledges (default 5
+  minutes). Tick different people and the summary sentence changes.
+
+Everything on these tabs is a mockup: nothing is saved and nothing is sent. The sites, cameras and
+rules shown are the real configuration, read-only.
+
 **AI descriptions (optional)** — `docs/demo-enrich.md`. A local vision model
 (`qwen3-vl:2b-instruct`) writes one sentence per ALERT/REVIEW snapshot, labelled "AI
 description - verify visually". It is slow on this laptop (~95 s per image on CPU), so it

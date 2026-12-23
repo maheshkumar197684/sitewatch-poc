@@ -7,6 +7,7 @@ CCTV snapshots with Chromium, signs in and screenshots /, /noise, /results, /aud
 /next-phase. Nothing touches data/ or .env.
 """
 
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -241,6 +242,27 @@ def login(page: Page, url: str) -> None:
     expect(page.get_by_test_id("live-indicator")).to_have_text("LIVE")
 
 
+def capture_next_phase(page: Page, url: str, out: Path) -> None:
+    """One screenshot per mockup tab (as Admin); the zones tab shows a half-drawn zone."""
+    page.goto(f"{url}/next-phase")
+    page.wait_for_load_state("networkidle")
+    tabs = ["Login", "Users", "Sites", "Zones", "Rules", "Alert routing"]
+    for name in tabs:
+        page.locator("#mock-tabs").get_by_role("tab", name=re.compile(f"^{name}")).click()
+        if name == "Zones":
+            panel = page.locator("#panel-zones")
+            panel.get_by_label("Site", exact=True).select_option(label="Construction B")
+            box = panel.locator(".zone-overlay").bounding_box()
+            if box:
+                for fx, fy in [(0.25, 0.3), (0.65, 0.3), (0.7, 0.75), (0.2, 0.7)]:
+                    page.mouse.click(box["x"] + box["width"] * fx, box["y"] + box["height"] * fy)
+        if name == "Rules":
+            page.locator("#panel-rules").get_by_label("Site", exact=True).select_option(
+                label="Care D"
+            )
+        page.screenshot(path=str(out / f"next-phase-{name.lower().replace(' ', '-')}.png"))
+
+
 def main(out: Path) -> None:
     out.mkdir(parents=True, exist_ok=True)
     with (
@@ -305,6 +327,7 @@ def main(out: Path) -> None:
             page.goto(f"{srv.url}{path}")
             page.wait_for_load_state("networkidle")
             page.screenshot(path=str(out / f"{name}.png"))
+        capture_next_phase(page, srv.url, out)
         page.goto(f"{srv.url}/noise")
         page.screenshot(path=str(out / "noise-full.png"), full_page=True)
         ingest.close()
