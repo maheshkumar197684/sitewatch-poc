@@ -235,3 +235,48 @@ def test_latest_frame_errors_return_none() -> None:
 
     assert frigate(down).latest_frame("cam") is None
     assert frigate(lambda _r: httpx.Response(404)).latest_frame("cam") is None
+
+
+def test_stop_during_a_request_logs_no_exception(caplog: pytest.LogCaptureFixture) -> None:
+    import threading
+
+    stop = threading.Event()
+
+    def closing(_r: httpx.Request) -> httpx.Response:
+        stop.set()  # shutdown begins while the request is in flight
+        raise RuntimeError("Cannot send a request, as the client has been closed.")
+
+    console = Console()
+    console.fail = closing
+    relay, _, _ = make(console, sites={"a": site("c1")}, keys={"a": "ka"})
+    with caplog.at_level(logging.DEBUG):
+        relay.run(stop)
+    assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
+    assert not any(r.exc_info for r in caplog.records)
+
+
+def test_watched_site_with_no_frames_drops_back_to_idle() -> None:
+    console = Console()
+    console.watching = {"ka": True}
+    got: list[bytes | None] = [JPEG]
+    relay, clock, _ = make(
+        console, sites={"a": site("c1")}, keys={"a": "ka"}, frames=lambda _c: got[0]
+    )
+    relay.run_once()  # a picture goes out and the reply says someone is watching
+    assert len(console.puts) == 1
+    got[0] = None  # Frigate now returns nothing
+    console.watching = {"ka": True}
+    clock.advance(2)
+    relay.run_once()  # fast pass sends nothing: the relay must ask the console instead
+    assert len(console.puts) == 1 and len(console.demand_gets) == 1
+    console.watching = {"ka": False}  # the viewer left
+    clock.advance(2)
+    relay.run_once()
+    assert len(console.demand_gets) == 2
+    got[0] = JPEG
+    clock.advance(2)
+    relay.run_once()  # idle now: no picture until the idle interval passes
+    assert len(console.puts) == 1
+    clock.advance(30)
+    relay.run_once()
+    assert len(console.puts) == 2

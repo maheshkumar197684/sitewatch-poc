@@ -120,6 +120,10 @@ def build_agent_from_env(env: Mapping[str, str], http: httpx.Client) -> tuple[Si
     return agent, Forwarder(outbox, clients, SystemClock())
 
 
+_LIVE_OFF = frozenset({"0", "false", "no", "off"})
+_LIVE_ON = frozenset({"1", "true", "yes", "on"})
+
+
 def _positive_float(env: Mapping[str, str], name: str, default: str) -> float:
     raw = (env.get(name) or default).strip()
     try:
@@ -134,12 +138,23 @@ def _positive_float(env: Mapping[str, str], name: str, default: str) -> float:
 def build_live_relay_from_env(
     env: Mapping[str, str], agent: SiteAgent, live_http: httpx.Client
 ) -> LiveRelay | None:
-    """Build the live picture relay, or None when LIVE_ENABLED=0. Uses its own http client."""
-    if (env.get("LIVE_ENABLED") or "1").strip() == "0":
-        log.info("live pictures disabled (LIVE_ENABLED=0)")
+    """Build the live picture relay, or None when live pictures are off or mis-set.
+
+    A typo in a live setting disables live only (logged as an error); it must never stop the
+    agent, which also does incident detection.
+    """
+    enabled = (env.get("LIVE_ENABLED") or "1").strip()
+    if enabled.lower() in _LIVE_OFF:
+        log.info("live pictures disabled (LIVE_ENABLED=%s)", enabled)
         return None
-    interval = _positive_float(env, "LIVE_INTERVAL_S", "2")
-    idle = _positive_float(env, "LIVE_IDLE_INTERVAL_S", "30")
+    if enabled.lower() not in _LIVE_ON:
+        log.warning("LIVE_ENABLED=%r not recognised; treating it as enabled", enabled)
+    try:
+        interval = _positive_float(env, "LIVE_INTERVAL_S", "2")
+        idle = _positive_float(env, "LIVE_IDLE_INTERVAL_S", "30")
+    except ValueError as exc:
+        log.error("live pictures disabled, the agent keeps running: %s", exc)
+        return None
     return LiveRelay(
         lambda: agent.sites,
         _parse_api_keys(env.get("SITE_API_KEYS") or "{}"),
@@ -241,8 +256,12 @@ def main() -> None:
     threading.Thread(
         target=agent.run_media_worker, args=(stop,), name="media-worker", daemon=True
     ).start()
+    relay_thread: threading.Thread | None = None
     if relay is not None:
-        threading.Thread(target=relay.run, args=(stop,), name="live-relay", daemon=True).start()
+        relay_thread = threading.Thread(
+            target=relay.run, args=(stop,), name="live-relay", daemon=True
+        )
+        relay_thread.start()
     dirs = [Path(env.get("SITES_DIR") or "config/sites")]
     dirs.append(Path(env.get("TEMPLATES_DIR") or "config/rules/templates"))
     _watch_config(agent, dirs, stop)
@@ -253,5 +272,9 @@ def main() -> None:
         client.loop_stop()
         client.disconnect()
         http.close()
+        if relay_thread is not None:
+            relay_thread.join(
+                timeout=2.0
+            )  # let a request in flight finish before its client closes
         live_http.close()
         log.info("site agent stopped")

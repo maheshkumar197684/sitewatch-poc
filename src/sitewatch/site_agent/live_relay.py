@@ -52,6 +52,7 @@ class LiveRelay:
         self._fast = timedelta(seconds=interval_s)
         self._idle = timedelta(seconds=idle_interval_s)
         self._state: dict[str, _SiteState] = {}
+        self._stop: threading.Event | None = None
 
     def _warn(self, site_id: str, st: _SiteState, now: datetime, msg: str) -> None:
         if st.last_warn is not None and now - st.last_warn < _WARN_EVERY:
@@ -68,7 +69,13 @@ class LiveRelay:
             try:
                 self._site_pass(site_id, [c.name for c in site.cameras], key, st)
             except Exception:
-                log.exception("live relay (%s): unexpected error", site_id)
+                if self._stopping():
+                    log.debug("live relay (%s): interrupted by shutdown", site_id)
+                else:
+                    log.exception("live relay (%s): unexpected error", site_id)
+
+    def _stopping(self) -> bool:
+        return self._stop is not None and self._stop.is_set()
 
     def _site_pass(self, site_id: str, cameras: list[str], key: str, st: _SiteState) -> None:
         now = self._clock.now()
@@ -76,19 +83,27 @@ class LiveRelay:
         if st.last_cycle is None or now - st.last_cycle >= pace:
             st.last_cycle = now
             st.last_demand = now
+            sent = False
             for camera in cameras:
-                if not self._send(site_id, camera, key, st, now):
+                ok, put = self._send(site_id, camera, key, st, now)
+                sent = sent or put
+                if not ok:
                     break
+            if st.watching and not sent:
+                # No reply updated `watching` (no frames at all): ask, so fast mode cannot stick.
+                self._poll_demand(site_id, key, st, now)
         elif not st.watching and (st.last_demand is None or now - st.last_demand >= self._fast):
             st.last_demand = now
             self._poll_demand(site_id, key, st, now)
 
-    def _send(self, site_id: str, camera: str, key: str, st: _SiteState, now: datetime) -> bool:
-        """Send one frame; False means stop this site's pass (console trouble)."""
+    def _send(
+        self, site_id: str, camera: str, key: str, st: _SiteState, now: datetime
+    ) -> tuple[bool, bool]:
+        """Send one frame. Returns (carry on with this site's pass, a frame was accepted)."""
         frame = self._frames(camera)
         if frame is None:
             self._warn(site_id, st, now, f"no usable frame from Frigate for camera {camera!r}")
-            return True
+            return True, False
         url = f"{self._base}/api/v1/ingest/live/{quote(camera, safe='')}"
         try:
             resp = self._http.put(
@@ -97,13 +112,13 @@ class LiveRelay:
         except httpx.HTTPError as exc:
             st.watching = False
             self._warn(site_id, st, now, f"send to {redact_url(url)} failed: {type(exc).__name__}")
-            return False
+            return False, False
         if resp.status_code != 200:
             st.watching = False
             self._warn(site_id, st, now, f"console returned {resp.status_code} for live frame")
-            return resp.status_code in (413, 415, 422)
+            return resp.status_code in (413, 415, 422), False
         st.watching = _watching(resp)
-        return True
+        return True, True
 
     def _poll_demand(self, site_id: str, key: str, st: _SiteState, now: datetime) -> None:
         url = f"{self._base}/api/v1/ingest/live/demand"
@@ -118,6 +133,7 @@ class LiveRelay:
         st.watching = _watching(resp)
 
     def run(self, stop: threading.Event) -> None:
+        self._stop = stop
         while not stop.is_set():
             try:
                 self.run_once()

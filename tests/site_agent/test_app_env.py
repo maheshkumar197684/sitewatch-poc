@@ -95,7 +95,38 @@ def test_app_live_defaults_and_invalid_numbers(tmp_path: Path, http: httpx.Clien
     assert relay is not None
     assert relay._fast.total_seconds() == 2  # pyright: ignore[reportPrivateUsage]
     assert relay._idle.total_seconds() == 30  # pyright: ignore[reportPrivateUsage]
+    assert relay is not None
+
+
+def test_app_live_invalid_numbers_disable_live_only(
+    tmp_path: Path, http: httpx.Client, caplog: pytest.LogCaptureFixture
+) -> None:
+    agent, _ = build_agent_from_env(env(tmp_path), http)
     for name in ("LIVE_INTERVAL_S", "LIVE_IDLE_INTERVAL_S"):
         for bad in ("soon", "0", "-1", "nan"):
-            with pytest.raises(ValueError, match=name):
-                build_live_relay_from_env(env(tmp_path, **{name: bad}), agent, http)
+            caplog.clear()
+            with caplog.at_level(logging.ERROR):
+                assert build_live_relay_from_env(env(tmp_path, **{name: bad}), agent, http) is None
+            assert name in caplog.text  # the error names the variable; the agent keeps running
+
+
+@pytest.mark.parametrize("off", ["0", "false", "FALSE", "No", "off", " Off "])
+def test_app_live_disabled_spellings(tmp_path: Path, http: httpx.Client, off: str) -> None:
+    agent, _ = build_agent_from_env(env(tmp_path), http)
+    assert build_live_relay_from_env(env(tmp_path, LIVE_ENABLED=off), agent, http) is None
+
+
+@pytest.mark.parametrize("on", ["1", "true", "yes", "on", ""])
+def test_app_live_enabled_spellings(tmp_path: Path, http: httpx.Client, on: str) -> None:
+    agent, _ = build_agent_from_env(env(tmp_path), http)
+    assert build_live_relay_from_env(env(tmp_path, LIVE_ENABLED=on), agent, http) is not None
+
+
+def test_app_live_unrecognised_enabled_value_warns_and_stays_on(
+    tmp_path: Path, http: httpx.Client, caplog: pytest.LogCaptureFixture
+) -> None:
+    agent, _ = build_agent_from_env(env(tmp_path), http)
+    with caplog.at_level(logging.WARNING):
+        relay = build_live_relay_from_env(env(tmp_path, LIVE_ENABLED="maybe"), agent, http)
+    assert relay is not None
+    assert "LIVE_ENABLED" in caplog.text and "maybe" in caplog.text
