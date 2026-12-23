@@ -758,3 +758,99 @@ def test_mockup_routing(page: Page, console_url: str) -> None:
     expect(summary).to_have_text("ALERTs at Construction B go to: Sam Supervisor")
     page.locator("#mock-role").select_option("Supervisor")
     expect(esc).to_be_disabled()
+
+
+# --- next-phase mockup: create, edit, delete (users, sites) ------------------------------------
+
+
+def user_row(page: Page, name: str) -> Locator:
+    return page.locator("#panel-users tbody tr").filter(has_text=name)
+
+
+def test_mockup_users_edit_delete(page: Page, console_url: str) -> None:
+    open_mockup(page, console_url)
+    tab(page, "Users").click()
+    panel = page.locator("#panel-users")
+    sam = user_row(page, "Sam Supervisor")
+    sam.get_by_role("button", name="Edit").click()
+    panel.get_by_label("Email for Sam Supervisor").fill("sam.s@example.com")
+    panel.get_by_role("button", name="Save").click()
+    expect(user_row(page, "Sam Supervisor")).to_contain_text("sam.s@example.com")
+    gita = user_row(page, "Gita Guard")
+    gita.get_by_role("button", name="Delete").click()
+    expect(gita.get_by_text("Delete?")).to_be_visible()
+    gita.get_by_role("button", name="Cancel").click()
+    expect(panel.locator("tbody tr")).to_have_count(3)
+    gita.get_by_role("button", name="Delete").click()
+    gita.get_by_role("button", name="Yes").click()
+    expect(panel.locator("tbody tr")).to_have_count(2)
+    expect(panel.get_by_text("Gita Guard", exact=True)).to_have_count(0)
+    page.reload()
+    tab(page, "Users").click()
+    expect(page.locator("#panel-users tbody tr")).to_have_count(3)
+
+
+def test_mockup_sites_crud(page: Page, console_url: str) -> None:
+    open_mockup(page, console_url)
+    tab(page, "Sites").click()
+    panel = page.locator("#panel-sites")
+    add = panel.locator("#mock-site-add")
+    add.get_by_label("Site name").fill("Depot E")
+    add.get_by_label("Type").select_option("warehouse")
+    add.get_by_label("Time zone").fill("Europe/London")
+    add.get_by_label("Hours start").fill("19:00")
+    add.get_by_label("Hours end").fill("07:00")
+    add.get_by_label("Cameras").fill("depot_gate")
+    add.get_by_role("button", name="Add site").click()
+    cards = panel.get_by_test_id("mock-site")
+    expect(cards).to_have_count(5)
+    depot = cards.filter(has_text="Depot E")
+    expect(depot).to_contain_text("Europe/London")
+    expect(depot).to_contain_text("19:00–07:00")
+    expect(depot).to_contain_text("depot_gate")
+    depot.get_by_role("button", name="Edit").click()
+    depot.get_by_label("Site name").fill("Depot East")
+    depot.get_by_role("button", name="Save").click()
+    expect(cards.filter(has_text="Depot East")).to_have_count(1)
+    expect(cards.filter(has_text="Depot E", has_not_text="Depot East")).to_have_count(0)
+    retail = cards.filter(has_text="Retail C")
+    retail.get_by_role("button", name="Delete").click()
+    expect(retail).to_contain_text("zones")
+    expect(retail).to_contain_text("rules")
+    expect(retail).to_contain_text("routes")
+    retail.get_by_role("button", name="Yes").click()
+    expect(cards.filter(has_text="Retail C")).to_have_count(0)
+    tab(page, "Rules").click()
+    sites = page.locator("#panel-rules").get_by_label("Site", exact=True).locator("option")
+    expect(sites).to_have_text(["Care D", "Construction B", "Warehouse A", "Depot East"])
+
+
+def test_mockup_crud_hidden_for_supervisor(page: Page, console_url: str) -> None:
+    open_mockup(page, console_url)
+    page.get_by_label("Viewing as").select_option("Supervisor")
+    crud = re.compile(r"^(Add|Edit|Delete)")
+    for name in ("Sites", "Rules"):
+        tab(page, name).click()
+        expect(page.get_by_role("button", name=crud)).to_have_count(0)
+    rules = page.locator("#panel-rules")
+    rules.get_by_label("Site", exact=True).select_option(label="Construction B")
+    expect(rules.get_by_label("Hours for CON-01")).to_be_editable()
+    page.get_by_label("Viewing as").select_option("Admin")
+    tab(page, "Sites").click()
+    expect(page.locator("#panel-sites").get_by_role("button", name=crud).first).to_be_visible()
+
+
+def test_mockup_delete_keyboard(page: Page, console_url: str) -> None:
+    open_mockup(page, console_url)
+    tab(page, "Users").click()
+    gita = user_row(page, "Gita Guard")
+    gita.get_by_role("button", name="Edit").focus()
+    page.keyboard.press("Tab")
+    delete = gita.get_by_role("button", name="Delete")
+    expect(delete).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(gita.get_by_role("button", name="Cancel")).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(gita.get_by_text("Delete?")).to_have_count(0)
+    expect(delete).to_be_focused()
+    expect(page.locator("#panel-users tbody tr")).to_have_count(3)

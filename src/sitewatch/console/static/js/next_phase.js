@@ -27,6 +27,10 @@
     ],
     drawings: {},
     routing: {},
+    // Editable copy of seed.sites, made when the seed arrives; every tab reads this, never
+    // the seed. routes is filled by the Alert routing tab.
+    sites: null,
+    routes: [],
   };
 
   const renderers = {};
@@ -111,6 +115,31 @@
       if (active && !built[name]) buildPanel(name, panel);
       if (active) panel.dispatchEvent(new CustomEvent("mockshow"));
     });
+    applyRole();
+  }
+
+  // Create, edit and delete controls are hidden (not just disabled) unless the role is Admin.
+  function adminOnly(node) {
+    node.classList.add("admin-only");
+    node.hidden = state.role !== "Admin";
+    return node;
+  }
+
+  function applyRole() {
+    document.querySelectorAll(".admin-only").forEach(function (n) {
+      n.hidden = state.role !== "Admin";
+    });
+  }
+
+  // Forget the built panels so they are rebuilt from state the next time they are shown.
+  // The panel node is replaced so listeners from the old build go with it.
+  function invalidate() {
+    Array.prototype.slice.call(arguments).forEach(function (name) {
+      if (!built[name]) return;
+      const old = panelEl(name);
+      old.replaceWith(old.cloneNode(false));
+      delete built[name];
+    });
   }
 
   function buildPanel(name, panel) {
@@ -126,6 +155,7 @@
   }
 
   function seedArrived() {
+    state.sites = JSON.parse(JSON.stringify((state.seed && state.seed.sites) || []));
     TABS.forEach(function (name) {
       const info = built[name];
       if (!info) return;
@@ -213,7 +243,7 @@
   }
 
   function seedSites(st) {
-    return st.seed && st.seed.sites ? st.seed.sites : [];
+    return st.sites || [];
   }
 
   function selectOf(id, options) {
@@ -273,7 +303,100 @@
     });
   }
 
+  // In-page delete confirmation: "Delete?" then Yes and Cancel, inside container. Focus goes to
+  // Cancel; Escape or Cancel closes it and returns focus to the control that opened it.
+  function confirmDelete(container, label, onYes, warning) {
+    const prior = container.querySelector(".mock-confirm");
+    if (prior) prior.remove();
+    const opener = document.activeElement;
+    const yes = el("button", { type: "button", class: "btn btn-danger btn-sm", text: "Yes" });
+    const cancel = el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "Cancel" });
+    const box = el("div", { class: "mock-confirm", role: "group", "aria-label": "Confirm delete " + label }, [
+      warning ? el("p", { class: "mock-warning", text: warning }) : null,
+      el("div", { class: "mock-confirm-row" }, [el("span", { class: "mock-confirm-q", text: "Delete?" }), yes, cancel]),
+    ]);
+    function close(restore) {
+      box.remove();
+      if (restore && opener && document.contains(opener)) opener.focus();
+    }
+    cancel.addEventListener("click", function () {
+      close(true);
+    });
+    yes.addEventListener("click", function () {
+      close(false);
+      onYes();
+    });
+    box.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        close(true);
+      }
+    });
+    container.appendChild(box);
+    cancel.focus();
+  }
+
+  // A table row of labelled inputs for editing one record in place. spec: {title, fields:
+  // [{key, label, type: text|email|number|select|checks, options, required}], values,
+  // onSave(values), onCancel()}. The first cell is the row header.
+  function editRow(spec) {
+    const getters = [];
+    const cells = spec.fields.map(function (f, i) {
+      const aria = f.label + " for " + spec.title;
+      const cur = spec.values[f.key];
+      let control;
+      if (f.type === "select") {
+        control = el("select", { "aria-label": aria }, f.options.map(function (o) {
+          return el("option", { value: o, text: o });
+        }));
+        control.value = cur;
+        getters.push(function () { return [f.key, control.value]; });
+      } else if (f.type === "checks") {
+        control = el("fieldset", { class: "mock-sites", "aria-label": aria });
+        f.options.forEach(function (o) {
+          const cb = el("input", { type: "checkbox", value: o });
+          cb.checked = cur.indexOf(o) !== -1;
+          control.appendChild(el("label", { class: "day" }, [cb, el("span", { text: o })]));
+        });
+        getters.push(function () { return [f.key, ticked(control)]; });
+      } else {
+        control = el("input", { type: f.type || "text", "aria-label": aria, autocomplete: "off" });
+        control.value = cur;
+        if (f.required) control.required = true;
+        getters.push(function () { return [f.key, control.value.trim()]; });
+      }
+      return i === 0 ? el("th", { scope: "row" }, [control]) : el("td", null, [control]);
+    });
+    const save = el("button", { type: "button", class: "btn btn-primary btn-sm", text: "Save" });
+    const cancel = el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "Cancel" });
+    const row = el("tr", { class: "mock-edit-row" }, cells.concat([el("td", null, [save, cancel])]));
+    save.addEventListener("click", function () {
+      const bad = Array.prototype.slice.call(row.querySelectorAll("input, select")).filter(function (c) {
+        return !c.checkValidity();
+      })[0];
+      if (bad) {
+        bad.reportValidity();
+        return;
+      }
+      const out = {};
+      getters.forEach(function (g) {
+        const kv = g();
+        out[kv[0]] = kv[1];
+      });
+      spec.onSave(out);
+    });
+    cancel.addEventListener("click", spec.onCancel);
+    row.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        spec.onCancel();
+      }
+    });
+    return row;
+  }
+
   window.SiteWatchMockup = {
+    confirmDelete: confirmDelete, editRow: editRow, adminOnly: adminOnly, invalidate: invalidate,
     state: state, registerTab: registerTab, ROLE_ACCESS: ROLE_ACCESS, canUse: canUse, render: render,
     el: el, field: field, seedNote: seedNote, hours: hours, svgEl: svgEl, seedSites: seedSites,
     selectOf: selectOf, waiting: waiting, siteOptions: siteOptions, sensitivityOf: sensitivityOf,

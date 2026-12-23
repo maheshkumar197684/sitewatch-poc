@@ -3,29 +3,90 @@
 
 (function () {
   const M = window.SiteWatchMockup;
-  const { el, field, seedNote, ticked, ROLES } = M;
+  const { el, field, seedNote, seedSites, ticked, ROLES, adminOnly, confirmDelete, editRow } = M;
   const registerTab = M.registerTab;
 
   registerTab("Users", function (panel, st) {
     const body = el("tbody");
+    const live = el("p", { class: "mock-status", role: "status", "aria-live": "polite", tabindex: "-1" });
+    function siteChoices(current) {
+      const names = ["All sites"].concat(seedSites(st).map(function (s) { return s.name; }));
+      current.forEach(function (n) {
+        if (names.indexOf(n) === -1) names.push(n);
+      });
+      return names;
+    }
+    function focusEdit(name) {
+      body.querySelectorAll("button[data-user]").forEach(function (b) {
+        if (b.dataset.user === name) b.focus();
+      });
+    }
     function fillRows() {
+      st.usersStale = false;
       body.replaceChildren();
       st.users.forEach(function (u) {
-      const msg = el("span", { class: "mock-status", role: "status", "aria-live": "polite" });
-      const reset = el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "Reset password" });
-      reset.setAttribute("aria-label", "Reset password for " + u.name);
-      reset.addEventListener("click", function () {
-        msg.textContent = "Temporary password sent (mockup)";
-      });
-      body.appendChild(
-        el("tr", null, [
+        const msg = el("span", { class: "mock-status", role: "status", "aria-live": "polite" });
+        const reset = el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "Reset password" });
+        reset.setAttribute("aria-label", "Reset password for " + u.name);
+        reset.addEventListener("click", function () {
+          msg.textContent = "Temporary password sent (mockup)";
+        });
+        const edit = adminOnly(el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "Edit", "aria-label": "Edit " + u.name }));
+        const del = adminOnly(el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "Delete", "aria-label": "Delete " + u.name }));
+        const actions = el("td", null, [edit, del, reset, msg]);
+        const row = el("tr", null, [
           el("th", { scope: "row", text: u.name }),
           el("td", { text: u.email }),
           el("td", { text: u.role }),
           el("td", { text: u.sites.join(", ") }),
-          el("td", null, [reset, msg]),
-        ])
-      );
+          actions,
+        ]);
+        edit.addEventListener("click", function () {
+          const editor = editRow({
+            title: u.name,
+            values: u,
+            fields: [
+              { key: "name", label: "Name", required: true },
+              { key: "email", label: "Email", type: "email", required: true },
+              { key: "role", label: "Role", type: "select", options: ROLES },
+              { key: "sites", label: "Sites", type: "checks", options: siteChoices(u.sites) },
+            ],
+            onSave: function (v) {
+              const old = u.name;
+              u.name = v.name;
+              u.email = v.email;
+              u.role = v.role;
+              u.sites = v.sites.length ? v.sites : ["No sites yet"];
+              if (old !== u.name) {
+                st.routes.forEach(function (r) {
+                  r.people = r.people.map(function (n) { return n === old ? u.name : n; });
+                });
+              }
+              fillRows();
+              live.textContent = "Saved " + u.name + " (mockup)";
+              focusEdit(u.name);
+            },
+            onCancel: function () {
+              fillRows();
+              focusEdit(u.name);
+            },
+          });
+          row.replaceWith(editor);
+          editor.querySelector("input").focus();
+        });
+        del.addEventListener("click", function () {
+          confirmDelete(actions, u.name, function () {
+            st.users.splice(st.users.indexOf(u), 1);
+            st.routes.forEach(function (r) {
+              r.people = r.people.filter(function (n) { return n !== u.name; });
+            });
+            fillRows();
+            live.textContent = "Deleted " + u.name + " and removed them from alert routes (mockup)";
+            live.focus();
+          });
+        });
+        edit.dataset.user = u.name;
+        body.appendChild(row);
       });
     }
     fillRows();
@@ -44,7 +105,7 @@
     const sitesBox = el("fieldset", { class: "mock-sites" }, [el("legend", { text: "Sites" })]);
     const noteBox = el("div");
     function fillSeed() {
-      const siteNames = st.seed && st.seed.sites ? st.seed.sites.map(function (s) { return s.name; }) : [];
+      const siteNames = seedSites(st).map(function (s) { return s.name; });
       const ticked = {};
       sitesBox.querySelectorAll("input:checked").forEach(function (i) { ticked[i.value] = true; });
       sitesBox.replaceChildren(el("legend", { text: "Sites" }));
@@ -88,13 +149,18 @@
     });
 
     panel.appendChild(noteBox);
-    panel.appendChild(el("section", { class: "card" }, [el("h2", { text: "Users" }), el("div", { class: "table-scroll" }, [table])]));
+    panel.appendChild(el("section", { class: "card" }, [el("h2", { text: "Users" }), live, el("div", { class: "table-scroll" }, [table])]));
     panel.appendChild(el("section", { class: "card" }, [
       el("h2", { text: "Add user" }),
       el("p", { class: "muted small", text: "Mockup: the password is not stored or sent anywhere." }),
       form,
     ]));
     fillSeed();
+    // Sites may have been added, renamed or deleted since this tab was last shown.
+    panel.addEventListener("mockshow", function () {
+      fillSeed();
+      if (st.usersStale) fillRows();
+    });
     return fillSeed;
   });
 })();

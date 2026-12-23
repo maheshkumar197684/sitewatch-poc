@@ -1831,3 +1831,44 @@ legend {
 .table input[type="text"] {
   min-width: 9rem;
 }
+
+/* next phase mockup: create, edit, delete */
+.mock-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+.mock-card-head h2 {
+  margin: 0;
+}
+.btn-danger {
+  background: var(--alert);
+  border-color: var(--alert);
+  color: #190605;
+}
+.mock-confirm {
+  margin-top: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--alert);
+  border-radius: 8px;
+}
+.mock-confirm-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.mock-confirm-q {
+  font-weight: 600;
+}
+.mock-warning {
+  margin: 0 0 0.5rem;
+  overflow-wrap: anywhere;
+}
+.mock-edit-row input,
+.mock-edit-row select {
+  min-width: 8rem;
+  max-width: 100%;
+}
