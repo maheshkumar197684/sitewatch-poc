@@ -58,6 +58,9 @@ services:
     restart: unless-stopped
     # Runs at ~25 MiB with four 640x360 streams (R51 safety net).
     mem_limit: 256m
+    # The image defaults to root; MediaMTX needs no privileges (ports 8554/9997, read-only
+    # config, nothing written to disk) (R49).
+    user: "1000:1000"
     volumes:
       - ./simulator/mediamtx.yml:/mediamtx.yml:ro
     healthcheck:
