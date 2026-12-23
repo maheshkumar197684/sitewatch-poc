@@ -1,6 +1,7 @@
 """FastAPI application factory and server entrypoint."""
 
 import asyncio
+import logging
 import os
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
@@ -27,6 +28,24 @@ from sitewatch.console.session import CredentialChecker, LoginRateLimiter, Sessi
 from sitewatch.console.settings import ConsoleSettings, load_sites
 from sitewatch.console.web import install_web
 from sitewatch.logging_utils import setup_logging
+
+
+_QUIET_PATHS = ("/api/v1/ingest/live/", "/api/v1/live/")
+
+
+class LiveAccessFilter(logging.Filter):
+    """Drops uvicorn access lines for the live picture endpoints (about 2 a second, all day).
+
+    Only the access logger is filtered: warnings and errors from the app's own loggers stay.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) >= 3:
+            path = args[2]
+            if isinstance(path, str) and path.startswith(_QUIET_PATHS):
+                return False
+        return True
 
 
 def create_app(
@@ -91,5 +110,6 @@ def create_app(
 
 def main() -> None:
     setup_logging(os.environ.get("LOG_LEVEL", "INFO"))
+    logging.getLogger("uvicorn.access").addFilter(LiveAccessFilter())
     app = create_app(ConsoleSettings.from_env())
     uvicorn.run(app, host=os.environ.get("SITEWATCH_BIND", "127.0.0.1"), port=8080)
