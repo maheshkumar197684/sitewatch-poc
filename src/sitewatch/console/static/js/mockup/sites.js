@@ -39,9 +39,18 @@
       return { start: start, end: end, nodes: [field(prefix + "-start", "Hours start", start), field(prefix + "-end", "Hours end", end)] };
     }
 
+    const HOURS_MSG = "Fill in both hours, or leave both empty for always monitored.";
+
+    // Both or neither. The first window keeps its days when only start and end change.
     function applySchedule(site, startV, endV) {
-      const rest = (site.schedule || []).slice(1);
-      site.schedule = startV && endV ? [{ start: startV, end: endV, days: [] }].concat(rest) : rest;
+      const old = site.schedule || [];
+      const rest = old.slice(1);
+      site.schedule = startV && endV ? [{ start: startV, end: endV, days: old[0] && old[0].days ? old[0].days : [] }].concat(rest) : rest;
+    }
+    function hoursOk(hf, msg) {
+      const bad = !hf.start.value !== !hf.end.value;
+      msg.textContent = bad ? HOURS_MSG : "";
+      return !bad;
     }
 
     function siteCard(site) {
@@ -74,15 +83,18 @@
         const tzIn = el("input", { id: p + "-tz", type: "text", required: "", value: site.timezone });
         const hf = hoursFields(p, (site.schedule || [])[0]);
         const camIn = el("input", { id: p + "-cams", type: "text", value: site.cameras.map(function (c) { return c.name; }).join(", ") });
+        const hoursMsg = el("p", { class: "mock-note", role: "alert" });
         const save = el("button", { type: "submit", class: "btn btn-primary", text: "Save" });
         const cancel = el("button", { type: "button", class: "btn btn-ghost", text: "Cancel" });
         const form = el("form", { class: "mock-form" }, [
           el("div", { class: "grid-2" }, [field(p + "-name", "Site name", nameIn), field(p + "-type", "Type", typeSel)]),
           el("div", { class: "grid-2" }, [field(p + "-tz", "Time zone", tzIn), field(p + "-cams", "Cameras (comma separated)", camIn)]),
           el("div", { class: "grid-2" }, hf.nodes),
+          hoursMsg,
           el("p", { class: "muted small", text: "Removing a camera name here removes that camera and its zones from the view." }),
           el("div", { class: "mock-actions" }, [save, cancel]),
         ]);
+        adminOnly(form);
         cancel.addEventListener("click", function () {
           fill();
           focusCard(site, "Edit");
@@ -92,6 +104,7 @@
         });
         form.addEventListener("submit", function (ev) {
           ev.preventDefault();
+          if (!hoursOk(hf, hoursMsg)) return;
           const old = site.name;
           site.name = nameIn.value.trim();
           site.site_type = typeSel.value;
@@ -157,15 +170,18 @@
       const tzIn = el("input", { id: p + "-tz", type: "text", required: "", autocomplete: "off", value: "UTC" });
       const hf = hoursFields(p, null);
       const camIn = el("input", { id: p + "-cams", type: "text", autocomplete: "off" });
+      const hoursMsg = el("p", { class: "mock-note", role: "alert" });
       const form = el("form", { class: "mock-form" }, [
         el("div", { class: "grid-2" }, [field(p + "-name", "Site name", nameIn), field(p + "-type", "Type", typeSel)]),
         el("div", { class: "grid-2" }, [field(p + "-tz", "Time zone", tzIn), field(p + "-cams", "Cameras (comma separated)", camIn)]),
         el("div", { class: "grid-2" }, hf.nodes),
+        hoursMsg,
         el("p", { class: "muted small", text: "Leave both hours empty for always monitored." }),
         el("div", { class: "mock-actions" }, [el("button", { type: "submit", class: "btn btn-primary", text: "Add site" })]),
       ]);
       form.addEventListener("submit", function (ev) {
         ev.preventDefault();
+        if (!hoursOk(hf, hoursMsg)) return;
         const name = nameIn.value.trim();
         let id = slug(name);
         while (st.sites.some(function (s) { return s.site_id === id; })) id += "-2";

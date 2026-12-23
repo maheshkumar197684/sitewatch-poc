@@ -854,3 +854,80 @@ def test_mockup_delete_keyboard(page: Page, console_url: str) -> None:
     expect(gita.get_by_text("Delete?")).to_have_count(0)
     expect(delete).to_be_focused()
     expect(page.locator("#panel-users tbody tr")).to_have_count(3)
+
+
+def test_mockup_site_edit_keeps_schedule_days(page: Page, console_url: str) -> None:
+    seed = {
+        "sites": [
+            {
+                "site_id": "weekday-d",
+                "name": "Weekday D",
+                "site_type": "retail",
+                "timezone": "Europe/London",
+                "schedule": [
+                    {"start": "18:00", "end": "06:00", "days": ["mon", "tue", "wed", "thu", "fri"]}
+                ],
+                "cameras": [],
+                "rules": [],
+            }
+        ],
+    }
+    page.route("**/api/v1/mockup/setup", lambda route: route.fulfill(json=seed))
+    open_mockup(page, console_url)
+    tab(page, "Sites").click()
+    card = page.locator("[data-testid=mock-site]")
+    expect(card).to_contain_text("18:00–06:00 (mon, tue, wed, thu, fri)")
+    card.get_by_role("button", name="Edit").click()
+    card.get_by_label("Site name").fill("Weekday E")
+    card.get_by_label("Hours end").fill("07:00")
+    card.get_by_role("button", name="Save").click()
+    expect(card).to_contain_text("Weekday E")
+    expect(card).to_contain_text("18:00–07:00 (mon, tue, wed, thu, fri)")
+
+
+def test_mockup_site_half_filled_hours_rejected(page: Page, console_url: str) -> None:
+    open_mockup(page, console_url)
+    tab(page, "Sites").click()
+    panel = page.locator("#panel-sites")
+    cards = panel.get_by_test_id("mock-site")
+    add = panel.locator("#mock-site-add")
+    add.get_by_label("Site name").fill("Half F")
+    add.get_by_label("Hours start").fill("19:00")
+    add.get_by_role("button", name="Add site").click()
+    expect(add.get_by_role("alert")).to_contain_text("both hours")
+    expect(cards).to_have_count(4)
+    card = cards.filter(has_text="Care D")
+    before = card.inner_text()
+    card.get_by_role("button", name="Edit").click()
+    card.get_by_label("Hours end").fill("")
+    card.get_by_role("button", name="Save").click()
+    expect(card.get_by_role("alert")).to_contain_text("both hours")
+    card.get_by_role("button", name="Cancel").click()
+    expect(card.get_by_role("heading", name="Care D")).to_be_visible()
+    assert card.inner_text() == before
+
+
+def test_mockup_open_editors_hidden_when_role_drops(page: Page, console_url: str) -> None:
+    open_mockup(page, console_url)
+    tab(page, "Sites").click()
+    cards = page.locator("#panel-sites").get_by_test_id("mock-site")
+    cards.filter(has_text="Care D").get_by_role("button", name="Edit").click()
+    cards.filter(has_text="Retail C").get_by_role("button", name="Delete").click()
+    page.get_by_label("Viewing as").select_option("Supervisor")
+    expect(page.get_by_role("button", name=re.compile(r"^(Save|Yes)$"))).to_have_count(0)
+    expect(page.get_by_text("Delete?")).to_be_hidden()
+    page.get_by_label("Viewing as").select_option("Admin")
+    expect(page.get_by_role("button", name="Save")).to_be_visible()
+    # Users tab: an open row editor and a delete confirm are hidden too.
+    tab(page, "Users").click()
+    row = page.locator("#panel-users tbody tr").filter(has_text="Sam Supervisor")
+    row.get_by_role("button", name="Edit").click()
+    page.locator("#panel-users tbody tr").filter(has_text="Gita Guard").get_by_role(
+        "button", name="Delete"
+    ).click()
+    page.get_by_label("Viewing as").select_option("Supervisor")
+    page.get_by_label("Viewing as").select_option("Admin")
+    tab(page, "Users").click()
+    expect(page.locator("#panel-users").get_by_role("button", name="Yes")).to_be_visible()
+    page.get_by_label("Viewing as").select_option("Supervisor")
+    expect(page.get_by_role("button", name=re.compile(r"^(Save|Yes)$"))).to_have_count(0)

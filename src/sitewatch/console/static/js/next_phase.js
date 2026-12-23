@@ -311,10 +311,10 @@
     const opener = document.activeElement;
     const yes = el("button", { type: "button", class: "btn btn-danger btn-sm", text: "Yes" });
     const cancel = el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "Cancel" });
-    const box = el("div", { class: "mock-confirm", role: "group", "aria-label": "Confirm delete " + label }, [
+    const box = adminOnly(el("div", { class: "mock-confirm", role: "group", "aria-label": "Confirm delete " + label }, [
       warning ? el("p", { class: "mock-warning", text: warning }) : null,
       el("div", { class: "mock-confirm-row" }, [el("span", { class: "mock-confirm-q", text: "Delete?" }), yes, cancel]),
-    ]);
+    ]));
     function close(restore) {
       box.remove();
       if (restore && opener && document.contains(opener)) opener.focus();
@@ -369,7 +369,7 @@
     });
     const save = el("button", { type: "button", class: "btn btn-primary btn-sm", text: "Save" });
     const cancel = el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "Cancel" });
-    const row = el("tr", { class: "mock-edit-row" }, cells.concat([el("td", null, [save, cancel])]));
+    const row = adminOnly(el("tr", { class: "mock-edit-row" }, cells.concat([el("td", null, [save, cancel])])));
     save.addEventListener("click", function () {
       const bad = Array.prototype.slice.call(row.querySelectorAll("input, select")).filter(function (c) {
         return !c.checkValidity();
