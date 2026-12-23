@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Live cameras{% endblock %}
+{% block body_class %}page-scroll{% endblock %}
+{% block head %}<script src="/static/js/live.js" defer></script>{% endblock %}
+{% block main %}
+<main class="page live-page">
+  <div class="page-head">
+    <div>
+      <h1>Live cameras</h1>
+      <p class="muted">Live pictures, refreshed about every 2 seconds. Not recorded here.</p>
+    </div>
+    <div class="live-tools">
+      <label for="live-site" class="muted small">Site</label>
+      <select id="live-site" class="live-select">
+        <option value="">All sites</option>
+      </select>
+    </div>
+  </div>
+  <p class="muted live-empty" id="live-empty" data-testid="live-empty">Loading cameras…</p>
+  <div class="live-grid" id="live-grid" data-testid="live-grid"></div>
+</main>
+<div class="live-large" id="live-large" role="dialog" aria-modal="true" aria-labelledby="live-large-title" hidden>
+  <div class="live-large-card">
+    <div class="live-large-head">
+      <h2 id="live-large-title" class="live-large-title"></h2>
+      <button type="button" class="btn btn-ghost btn-sm" id="live-large-close">Close</button>
+    </div>
+    <div class="live-frame live-frame-large">
+      <img class="live-img" id="live-large-img" alt="Live picture, enlarged">
+    </div>
+    <p class="live-status" id="live-large-status"></p>
+  </div>
+</div>
+{% endblock %}

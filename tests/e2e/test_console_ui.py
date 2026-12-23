@@ -11,7 +11,7 @@ from tests.e2e.support import OPERATOR_PASSWORD, OPERATOR_USER, Ingest, LiveServ
 
 pytestmark = pytest.mark.e2e
 
-PAGES = ["/", "/noise", "/results", "/audit", "/next-phase"]
+PAGES = ["/", "/live", "/noise", "/results", "/audit", "/next-phase"]
 
 
 def login(page: Page, console_url: str) -> None:

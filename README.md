@@ -7,6 +7,10 @@ Running a demo (start sequence, what to say on each screen, live cameras, fallba
 shutdown, pre-call checklist): **`docs/demo-runbook.md`**. What to ask the customer for a live
 test: `docs/customer-request.md`.
 
+The console has a **Live cameras** page (`/live`): pictures refreshed about every 2 seconds,
+pushed by the site agent, held in memory only and never recorded. Live pictures live in the
+console process, so run a single console process (one uvicorn worker).
+
 ## Setup
 
 Needs Windows 11 + Docker Desktop (WSL2), or Linux / Raspberry Pi 5 with Docker Engine and the

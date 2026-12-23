@@ -196,6 +196,16 @@ def console_page(request: Request) -> Response:
     )
 
 
+@router.get("/live")
+def live_page(request: Request) -> Response:
+    user = _operator(request)
+    if user is None:
+        return _redirect("/login")
+    # One audit entry per page load: who looked at live cameras is recorded.
+    _repo(request).add_audit(user, "live_view_opened")
+    return _render("live.html", **_base(request, user, "live"))
+
+
 @dataclass(frozen=True)
 class SiteNoise:
     site_id: str

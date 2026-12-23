@@ -124,6 +124,16 @@ Keep to what the system does. Avoid "never misses", "AI understands", "replaces 
   itself; the guard does not have to trust a black box."
 - DEMO TIME label: explain it (see above).
 
+**Live cameras (`/live`)** — a grid of refreshing pictures, one tile per camera, with the site
+filter at the top. Each tile shows the newest picture and "updated N s ago"; a camera with an
+open ALERT gets a red frame and an ALERT badge linking to the incident (REVIEW is amber). Click a
+tile, or Tab to it and press Enter, to see it large; Escape closes. Say it plainly: these are
+pictures, not video, refreshed about every 2 seconds (about 0.5 frames per second), and nothing
+is recorded here. Tile states: "No live picture yet", "No recent picture" (older than 10 s,
+greyed) and "Camera offline". Opening the page is written to the audit log. A site box only sends
+fast pictures while someone has the page open; otherwise one per camera every 30 s, so the first
+pictures can take a couple of seconds to speed up.
+
 **Noise vs alerts (`/noise`)** — motion triggers vs ALERT vs REVIEW vs dismissed, per site.
 "This is the point of the product: how many raw motion events a guard would otherwise see,
 and how many became alerts." Say "on our test footage" every time you quote a number.
