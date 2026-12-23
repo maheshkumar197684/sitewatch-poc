@@ -354,3 +354,330 @@ def test_navy_action_buttons(page: Page, console_url: str, ingest: Ingest) -> No
     assert ack.evaluate("e => getComputedStyle(e).backgroundColor") == "rgb(31, 95, 191)"
     assert esc.evaluate("e => getComputedStyle(e).backgroundColor") == "rgba(0, 0, 0, 0)"
     assert esc.evaluate("e => getComputedStyle(e).borderTopColor") == "rgb(198, 40, 40)"
+
+
+# ---------- R2: page bodies, US time format, contrast, casing ----------------------------------
+
+LOOKS = ["navy", "control-room"]
+BODY_PAGES = ["/", "/live", "/video", "/noise", "/audit", "/results"]
+
+
+def set_look(page: Page, url: str, look: str) -> None:
+    page.goto(f"{url}/login")
+    page.evaluate(f"localStorage.setItem('{KEY}', '{look}')")
+
+
+def seed_results(server: LiveServer) -> None:
+    from tests.console.test_results_page import make_report
+
+    d = server.app.state.settings.data_dir / "results"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "score-20261222T060000Z.json").write_text(make_report().model_dump_json(), "utf-8")
+
+
+def seed_every_state(server: LiveServer, ingest: Ingest) -> None:
+    """Seeded night plus the warn and stale states each page can show."""
+    from tests.e2e.test_live_ui import put_picture
+
+    support.seed(ingest)
+    ingest.heartbeat("warehouse-a", {"dock": "online", "door": "offline"})
+    ingest.heartbeat("retail-c", {"entrance": "online"}, skew_s=-900)
+    ingest.incident("e2e-raised", site="retail-c", camera="entrance", verdict="REVIEW")
+    ingest.incident("e2e-raised", site="retail-c", camera="entrance", verdict="ALERT")
+    put_picture(server.url, "construction-b", "yard")
+    put_picture(server.url, "construction-b", "gate")
+    seed_results(server)
+    server.clock.advance(11)  # the live pictures are now stale
+    put_picture(server.url, "construction-b", "gate")  # one fresh picture next to a stale one
+
+
+def open_page(page: Page, url: str, path: str) -> None:
+    from tests.e2e.test_video_ui import hold_video, stub_config
+
+    if path == "/video":
+        stub_config(page)
+        hold_video(page)
+    page.goto(f"{url}{path}")
+    if path == "/":
+        expect(page.get_by_test_id("queue-row").first).to_be_visible()
+        page.get_by_test_id("queue-row").first.click()
+        expect(page.get_by_role("button", name="Acknowledge")).to_be_visible()
+    elif path == "/live":
+        expect(page.locator(".live-tile.is-stale").first).to_be_visible(timeout=6000)
+    elif path == "/video":
+        expect(page.get_by_test_id("video-tile").first).to_be_visible(timeout=6000)
+    page.evaluate("document.fonts.ready.then(() => true)")
+
+
+def test_control_room_colors_are_restricted_on_every_page(
+    page: Page, server: LiveServer, ingest: Ingest
+) -> None:
+    seed_every_state(server, ingest)
+    login(page, server.url)
+    page.evaluate("window.Wardline.look.set('control-room')")
+    for path in BODY_PAGES:
+        open_page(page, server.url, path)
+        assert look_attr(page) == "control-room", path
+        assert page.evaluate(SCAN_COLORS) == [], path
+
+
+# WCAG AA, computed: every visible text run against its composited background. 4.5:1 for normal
+# text, 3:1 for large text (24 px, or 18.66 px bold). Inactive (disabled) controls are exempt.
+SCAN_CONTRAST = """
+() => {
+  const parse = c => { const v = (c.match(/[\\d.]+/g) || []).map(Number);
+    return v.length === 3 ? [...v, 1] : v; };
+  const over = (t, u) => [0, 1, 2].map(i => t[i] * t[3] + u[i] * (1 - t[3])).concat(1);
+  const lin = x => { x /= 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; };
+  const lum = c => 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+  const ratio = (a, b) => { const x = lum(a), y = lum(b);
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  const bgOf = e => {
+    const layers = [];
+    for (let n = e; n; n = n.parentElement) {
+      const c = parse(getComputedStyle(n).backgroundColor);
+      if (c[3] > 0) { layers.push(c); if (c[3] >= 1) break; }
+    }
+    let base = [255, 255, 255, 1];
+    for (let i = layers.length - 1; i >= 0; i--) base = over(layers[i], base);
+    return base;
+  };
+  const name = e => e.tagName.toLowerCase() + (e.id ? "#" + e.id : "") +
+    (typeof e.className === "string" && e.className.trim()
+      ? "." + e.className.trim().split(/\\s+/).join(".") : "");
+  const bad = [], seen = { text: 0, muted: 0, badge: 0 };
+  for (const e of document.querySelectorAll("body *")) {
+    if (e.closest("svg, option, script, [hidden], [disabled], [aria-disabled='true']")) continue;
+    const own = [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
+    if (!own) continue;
+    const r = e.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    const s = getComputedStyle(e);
+    if (s.visibility === "hidden") continue;
+    let op = 1;
+    for (let n = e; n; n = n.parentElement) op *= parseFloat(getComputedStyle(n).opacity);
+    if (op < 1) continue;
+    const bg = bgOf(e);
+    const fg = over(parse(s.color), bg);
+    const size = parseFloat(s.fontSize), weight = parseInt(s.fontWeight, 10);
+    const need = size >= 24 || (size >= 18.66 && weight >= 700) ? 3 : 4.5;
+    const got = ratio(fg, bg);
+    seen.text++;
+    if (e.closest(".muted")) seen.muted++;
+    if (e.closest(".badge, .vchip, .result-chip, .status, .live")) seen.badge++;
+    if (got + 0.005 < need)
+      bad.push(name(e) + " " + JSON.stringify(e.textContent.trim().slice(0, 30)) + " " +
+        got.toFixed(2) + " < " + need);
+  }
+  return { bad, seen };
+}
+"""
+
+
+@pytest.mark.parametrize("look", LOOKS)
+def test_every_page_meets_contrast(
+    page: Page, server: LiveServer, ingest: Ingest, look: str
+) -> None:
+    seed_every_state(server, ingest)
+    set_look(page, server.url, look)
+    page.reload()
+    page.evaluate("document.fonts.ready.then(() => true)")
+    res = page.evaluate(SCAN_CONTRAST)
+    assert res["bad"] == [], "/login"
+    login(page, server.url)
+    for path in BODY_PAGES:
+        open_page(page, server.url, path)
+        res = page.evaluate(SCAN_CONTRAST)
+        assert res["bad"] == [], (path, look)
+        assert res["seen"]["text"] >= 10 and res["seen"]["badge"] >= 1, (path, res["seen"])
+        if path != "/video":
+            assert res["seen"]["muted"] >= 1, (path, res["seen"])
+
+
+@pytest.mark.parametrize("look", LOOKS)
+def test_alert_row_visible_without_scrolling_at_1080p(
+    page: Page, server: LiveServer, ingest: Ingest, look: str
+) -> None:
+    # 20 queued incidents; the two ALERTs are the oldest, so only the ordering keeps them on top.
+    for i in range(2):
+        ingest.incident(verdict="ALERT", camera=f"alert{i}", ago_s=3000 + i)
+    for i in range(18):
+        ingest.incident(verdict="REVIEW", site="retail-c", camera=f"cam{i}", ago_s=60 + i * 30)
+    set_look(page, server.url, look)
+    login(page, server.url)
+    expect(page.get_by_test_id("queue-row")).to_have_count(20)
+    assert page.viewport_size == {"width": 1920, "height": 1080}
+    m = page.evaluate(
+        """() => { const q = document.getElementById('queue').getBoundingClientRect();
+        const a = document.querySelector('.qrow-alert').getBoundingClientRect();
+        return { top: a.top, bottom: a.bottom, qTop: q.top, qBottom: q.bottom,
+          scroll: document.scrollingElement.scrollTop,
+          qScroll: document.getElementById('queue').scrollTop }; }"""
+    )
+    assert m["scroll"] == 0 and m["qScroll"] == 0, m
+    assert m["top"] >= m["qTop"] - 1 and m["bottom"] <= min(m["qBottom"], 1080) + 1, m
+
+
+US_CLOCK = r"\d{1,2}:\d{2}(?::\d{2})? (?:AM|PM) [A-Z]{2,5}"
+
+
+def test_times_are_us_12_hour(page: Page, server: LiveServer, ingest: Ingest) -> None:
+    seed_results(server)
+    # NOW is 05:40 UTC on 12/22/2026; Construction B is in Denver (MST, UTC-7).
+    ingest.incident(verdict="ALERT", site="construction-b", camera="yard", ago_s=120)
+    ingest.incident(
+        verdict="DISMISSED", site="construction-b", camera="gate", ago_s=1500, reasons=["Bird"]
+    )
+    login(page, server.url)
+    row = page.get_by_test_id("queue-row").first
+    expect(row.locator(".qrow-time")).to_have_text("10:38 PM MST")
+    row.click()
+    expect(page.locator(".detail-meta")).to_contain_text("Started 10:38:00 PM MST")
+    page.goto(f"{server.url}/audit")
+    first = page.get_by_test_id("audit-row").last
+    expect(first.locator("td").first).to_have_text("12/22/2026 5:40:00 AM UTC")
+    page.goto(f"{server.url}/results")
+    expect(page.get_by_test_id("results-sample")).to_contain_text(
+        "Scored 12/22/2026 6:00:00 AM UTC."
+    )
+    page.goto(f"{server.url}/noise")
+    expect(page.get_by_test_id("dismissed-card").first).to_contain_text("10:15 PM MST")
+    expect(page.locator("main")).to_contain_text("5:40 PM – 5:40 AM UTC")
+    for path in BODY_PAGES:
+        if path == "/video":
+            continue
+        page.goto(f"{server.url}{path}")
+        page.wait_for_timeout(300)
+        text = page.locator("main").inner_text()
+        assert not re.search(
+            r"\b(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)? (?:[A-Z]{3}|UTC)\b", text
+        ), path
+        assert not re.search(r"\b20\d\d-\d\d-\d\d\b", text), path
+
+
+def test_js_time_helpers(page: Page, console_url: str) -> None:
+    login(page, console_url)
+    f = page.evaluate(
+        """() => { const T = window.Wardline.time; return [
+          T.format("2026-12-24T05:00:00Z", "America/Chicago"),
+          T.format("2026-12-24T06:00:00Z", "America/Chicago"),
+          T.format("2026-12-24T18:00:00Z", "America/Chicago"),
+          T.format("2026-12-24T05:00:05Z", "America/Chicago", true),
+          T.format("2026-12-24T05:00:00Z", null),
+          T.format("2026-12-24T05:00:00Z", "Not/AZone"),
+          T.format("2026-07-01T03:30:00Z", "America/Chicago"),
+          T.format("2026-12-24T15:02:00Z", "America/Chicago"),
+          T.date("2026-12-24T05:00:00Z", "America/Chicago"),
+          T.date("2026-01-05T12:00:00Z", null),
+          T.format("", "UTC"),
+        ]; }"""
+    )
+    assert f == [
+        "11:00 PM CST",
+        "12:00 AM CST",
+        "12:00 PM CST",
+        "11:00:05 PM CST",
+        "5:00 AM UTC",
+        "5:00 AM UTC",
+        "10:30 PM CDT",
+        "9:02 AM CST",
+        "12/23/2026",
+        "01/05/2026",
+        "–",
+    ]
+
+
+def test_one_page_title_in_the_strip(page: Page, server: LiveServer, ingest: Ingest) -> None:
+    support.seed(ingest)
+    login(page, server.url)
+    titles = {
+        "/": "Alerts",
+        "/live": "Live cameras",
+        "/video": "Live video",
+        "/noise": "Noise vs alerts",
+        "/audit": "Audit trail",
+        "/results": "Demo results",
+    }
+    for path, title in titles.items():
+        page.goto(f"{server.url}{path}")
+        h1 = page.locator("h1")
+        expect(h1).to_have_count(1)
+        expect(page.locator("#status-strip h1")).to_have_text(title)
+        assert page.locator(".page-head h1, main h1").count() == 0, path
+
+
+def test_queue_has_one_live_indicator(page: Page, console_url: str) -> None:
+    login(page, console_url)
+    assert page.locator(".live-tag").count() == 0
+    expect(page.locator("#queue-title")).to_contain_text("Incident queue")
+    expect(page.get_by_test_id("live-indicator")).to_have_count(1)
+
+
+# Words that are uppercase by meaning (verdicts, zone abbreviations), not by styling.
+UPPER_OK = {"ALERT", "REVIEW", "DISMISSED", "UTC", "CST", "MST", "EST", "PST", "NVR"}
+SCAN_UPPER = """
+() => {
+  const out = [];
+  for (const e of document.querySelectorAll("body *")) {
+    if (e.closest(".mono, code, option, select, svg, [hidden]")) continue;
+    const own = [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
+    if (!own) continue;
+    const r = e.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    const s = getComputedStyle(e);
+    const track = s.letterSpacing === "normal" ? 0 : parseFloat(s.letterSpacing);
+    out.push({ text: e.innerText, transform: s.textTransform, track,
+      vchip: !!e.closest(".vchip"),
+      cls: e.tagName.toLowerCase() + "." + String(e.className).trim().replace(/\\s+/g, ".") });
+  }
+  return out;
+}
+"""
+
+
+def test_navy_frame_uses_sentence_case(page: Page, server: LiveServer, ingest: Ingest) -> None:
+    seed_every_state(server, ingest)
+    ingest.incident(verdict="ALERT", camera="yard", demo_time=True)
+    login(page, server.url)
+    for path in BODY_PAGES:
+        open_page(page, server.url, path)
+        for item in page.evaluate(SCAN_UPPER):
+            if item["vchip"]:
+                continue
+            words = set(re.findall(r"\b[A-Z]{4,}\b", item["text"]))
+            assert words <= UPPER_OK, (path, item)
+            assert item["transform"] != "uppercase", (path, item)
+            assert item["track"] <= 0.3, (path, item)
+    page.goto(server.url)
+    offline = page.locator(".site-status .offline").first
+    expect(offline).to_have_text("OFFLINE")  # DOM text unchanged
+    assert offline.inner_text() == "Offline"
+    assert page.get_by_test_id("demo-time").inner_text() == "Demo time"
+    assert page.get_by_test_id("live-indicator").inner_text() == "Live"
+    page.evaluate("window.Wardline.look.set('control-room')")
+    assert offline.inner_text() == "OFFLINE"  # Control room keeps small uppercase labels
+
+
+@pytest.mark.parametrize("look", LOOKS)
+def test_login_is_balanced_and_matches_the_shell(page: Page, console_url: str, look: str) -> None:
+    set_look(page, console_url, look)
+    page.reload()
+    m = page.evaluate(
+        """() => { const r = s => document.querySelector(s).getBoundingClientRect();
+        const side = r('.login-side'), card = r('.login-card'), mark = r('.login-side .wordmark');
+        return { side: side.width, sideH: side.height, cardL: card.left - side.right,
+          cardR: innerWidth - card.right, cardT: card.top, cardB: innerHeight - card.bottom,
+          markL: mark.left, markT: mark.top, text: document.querySelector('.login-side').innerText,
+          doc: document.documentElement.scrollHeight, vh: innerHeight }; }"""
+    )
+    assert m["side"] == 224, m  # the console's side menu width
+    assert m["sideH"] == m["vh"] and m["doc"] <= m["vh"], m
+    assert abs(m["cardL"] - m["cardR"]) <= 2, m  # centered in the work area
+    assert abs(m["cardT"] - m["cardB"]) <= 80, m
+    assert "Monitoring console" in m["text"] and "Support" in m["text"], m
+    login(page, console_url)
+    shell = page.evaluate(
+        """() => { const r = document.querySelector('.side .wordmark').getBoundingClientRect();
+        return { markL: r.left, markT: r.top }; }"""
+    )
+    assert shell == {"markL": m["markL"], "markT": m["markT"]}, (shell, m)

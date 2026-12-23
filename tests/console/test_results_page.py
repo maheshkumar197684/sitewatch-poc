@@ -101,6 +101,15 @@ def test_report_is_rendered_and_escaped(authed: TestClient, results_dir: Path) -
     assert "No scoring report yet" not in r.text
 
 
+def test_scored_time_is_us_format(authed: TestClient, results_dir: Path) -> None:
+    (results_dir / "score-20261222T060000Z.json").write_text(
+        make_report().model_dump_json(), encoding="utf-8"
+    )
+    text = authed.get("/results").text
+    assert "Scored 12/22/2026 6:00:00 AM UTC." in text
+    assert "2026-12-22 06:00:00" not in text
+
+
 def test_newest_report_wins(authed: TestClient, results_dir: Path) -> None:
     old = make_report(sample_statement="OLD report statement")
     new = make_report(sample_statement="NEW report statement")

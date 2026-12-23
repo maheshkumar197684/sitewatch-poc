@@ -164,6 +164,24 @@ def test_audit_filters(authed: TestClient, seeded: None) -> None:
     assert authed.get("/audit", params={"action": "nope"}).status_code == 200
 
 
+US_TIME = r"\d{1,2}:\d{2}:\d{2} (?:AM|PM)"
+
+
+def test_audit_times_are_us_format(authed: TestClient, seeded: None) -> None:
+    text = authed.get("/audit").text
+    # Console clock: 2026-12-21 23:00 UTC. Audit rows are shown in UTC, labelled as such.
+    assert re.search(r"12/21/2026</span> 11:00:00 PM <span class=\"tz\">UTC</span>", text)
+    assert not re.search(r"\b2026-12-21\b|\b23:00:00\b", text)
+    assert re.findall(US_TIME, text)
+
+
+def test_noise_window_is_us_format(authed: TestClient) -> None:
+    text = authed.get("/noise").text
+    # 12-hour window ending at the console clock, 2026-12-21 23:00 UTC.
+    assert "11:00 AM – 11:00 PM UTC" in text
+    assert "11:00–23:00" not in text
+
+
 def test_false_alarm_reasons_come_from_the_api_list(authed: TestClient) -> None:
     text = authed.get("/").text
     for reason in ("insect/spider", "authorised person", "other"):
@@ -198,12 +216,15 @@ def test_templates_have_no_inline_script_style_or_handlers() -> None:
 
 def test_local_time_falls_back_to_utc_on_overflow() -> None:
     far = datetime(9999, 12, 31, 23, 30, tzinfo=UTC)
-    assert local_time(far, "Asia/Tokyo") == ("23:30", "UTC")
+    assert local_time(far, "Asia/Tokyo") == ("11:30 PM", "UTC")
     assert local_time(datetime(2026, 12, 22, 5, 40, tzinfo=UTC), "America/Chicago") == (
-        "23:40",
+        "11:40 PM",
         "CST",
     )
-    assert local_time(datetime(2026, 12, 22, 5, 40, tzinfo=UTC), "Not/AZone") == ("05:40", "UTC")
+    assert local_time(datetime(2026, 12, 22, 5, 40, tzinfo=UTC), "Not/AZone") == (
+        "5:40 AM",
+        "UTC",
+    )
 
 
 def test_noise_page_renders_extreme_timestamp(authed: TestClient, repo, clock: FakeClock) -> None:
@@ -219,7 +240,7 @@ def test_noise_page_renders_extreme_timestamp(authed: TestClient, repo, clock: F
     repo.upsert_incident(IncidentUpsert(**body))
     noise = authed.get("/noise")
     assert noise.status_code == 200
-    assert '23:30 <span class="tz">UTC</span>' in noise.text
+    assert '11:30 PM <span class="tz">UTC</span>' in noise.text
     assert authed.get("/audit").status_code == 200
 
 

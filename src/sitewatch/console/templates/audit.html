@@ -1,13 +1,11 @@
 {% extends "base.html" %}
 {% block title %}Audit trail{% endblock %}
+{% block strip_title %}<h1 class="strip-title">Audit trail</h1>{% endblock %}
 {% block body_class %}page-scroll{% endblock %}
 {% block main %}
 <main class="page">
-  <div class="page-head">
-    <div>
-      <h1>Audit trail</h1>
-      <p class="muted">Every incident and every guard action, newest first · times in UTC</p>
-    </div>
+  <div class="page-bar">
+    <p class="page-lead muted">Every incident and every guard action, newest first. Times are in UTC.</p>
   </div>
 
   <form class="filters card" method="get" action="/audit" role="search" aria-label="Filter audit trail">
@@ -39,12 +37,12 @@
     {% if rows %}
     <table class="table audit">
       <thead>
-        <tr><th scope="col">Time (UTC)</th><th scope="col">Actor</th><th scope="col">Action</th><th scope="col">Incident</th><th scope="col">Details</th></tr>
+        <tr><th scope="col">Time</th><th scope="col">Actor</th><th scope="col">Action</th><th scope="col">Incident</th><th scope="col">Details</th></tr>
       </thead>
       <tbody>
         {% for r in rows %}
         <tr data-testid="audit-row">
-          <td class="nowrap"><span class="muted small">{{ r.date }}</span> {{ r.time }}</td>
+          <td class="nowrap audit-when"><span class="muted">{{ r.date }}</span> {{ r.time }} <span class="tz">{{ r.tz }}</span></td>
           <td><span class="actor {{ 'actor-guard' if r.is_guard else 'actor-system' }}">{{ r.actor }}</span></td>
           <td><span class="action-name action-{{ r.kind }}">{{ r.action | replace("_", " ") }}</span></td>
           <td class="mono">{% if r.incident_id %}<a href="/audit?incident={{ r.incident_id | urlencode }}">{{ r.incident_id }}</a>{% else %}<span class="muted">—</span>{% endif %}</td>

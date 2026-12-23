@@ -1,14 +1,12 @@
 {% extends "base.html" %}
 {% block title %}Live video{% endblock %}
+{% block strip_title %}<h1 class="strip-title">Live video</h1>{% endblock %}
 {% block body_class %}page-scroll{% endblock %}
 {% block head %}<script src="/static/js/video.js" defer></script>{% endblock %}
 {% block main %}
 <main class="page live-page">
-  <div class="page-head">
-    <div>
-      <h1>Live video</h1>
-      <p class="muted">Live video from the site's cameras, about 1–2 seconds behind. Not recorded here.</p>
-    </div>
+  <div class="page-bar">
+    <p class="page-lead muted">Live video from the site's cameras, about 1–2 seconds behind. Not recorded here.</p>
     <div class="live-tools" id="video-tools">
       <label for="video-site" class="muted small">Site</label>
       <select id="video-site" class="live-select"></select>

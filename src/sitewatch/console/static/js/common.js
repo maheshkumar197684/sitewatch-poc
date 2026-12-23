@@ -2,6 +2,66 @@
 "use strict";
 
 (function () {
+  var W = (window.Wardline = window.Wardline || {});
+
+  // US display format for every time and date the console shows (twin of timefmt.py):
+  // "11:02 PM CST", with seconds "11:02:05 PM CST", dates "12/23/2026". Converted to the
+  // site's zone; no zone or an unknown one shows UTC labelled "UTC". Display only.
+  var fmtCache = {};
+  function formatter(tz, seconds) {
+    var key = tz + "|" + (seconds ? "s" : "m");
+    if (!Object.prototype.hasOwnProperty.call(fmtCache, key)) {
+      var f = null;
+      try {
+        f = new Intl.DateTimeFormat("en-US", {
+          timeZone: tz,
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+          hour: "numeric",
+          minute: "2-digit",
+          second: seconds ? "2-digit" : undefined,
+          hourCycle: "h12",
+          timeZoneName: "short",
+        });
+      } catch (e) {
+        f = null; // unknown zone name
+      }
+      fmtCache[key] = f;
+    }
+    return fmtCache[key];
+  }
+
+  function parts(iso, tz, seconds) {
+    if (!iso) return null;
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return null;
+    var f = formatter(tz || "UTC", !!seconds) || formatter("UTC", !!seconds);
+    var p = {};
+    f.formatToParts(d).forEach(function (x) {
+      p[x.type] = x.value;
+    });
+    var clock = p.hour + ":" + p.minute + (seconds ? ":" + p.second : "");
+    return {
+      time: clock + " " + String(p.dayPeriod || "").toUpperCase(),
+      zone: p.timeZoneName || "UTC",
+      date: p.month + "/" + p.day + "/" + p.year,
+    };
+  }
+
+  W.time = {
+    // {time: "11:02 PM", zone: "CST", date: "12/23/2026"} or null for a missing/bad value
+    parts: parts,
+    format: function (iso, tz, seconds) {
+      var t = parts(iso, tz, seconds);
+      return t ? t.time + " " + t.zone : "–";
+    },
+    date: function (iso, tz) {
+      var t = parts(iso, tz, false);
+      return t ? t.date : "–";
+    },
+  };
+
   // Replace a broken image (e.g. a snapshot that failed to decode) with a text placeholder.
   function fallback(img) {
     if (!img.dataset || !img.dataset.fallback || img.dataset.failed) return;

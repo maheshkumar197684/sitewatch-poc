@@ -1,13 +1,11 @@
 {% extends "base.html" %}
 {% block title %}Noise vs alerts{% endblock %}
+{% block strip_title %}<h1 class="strip-title">Noise vs alerts</h1>{% endblock %}
 {% block body_class %}page-scroll{% endblock %}
 {% block main %}
 <main class="page">
-  <div class="page-head">
-    <div>
-      <h1>Noise vs alerts</h1>
-      <p class="muted">Last 12 hours · {{ since }}–{{ until }} UTC · all sites</p>
-    </div>
+  <div class="page-bar">
+    <p class="page-lead muted">Last 12 hours, {{ since }} – {{ until }} UTC, all sites.</p>
   </div>
 
   <section class="funnel" aria-label="Totals">

@@ -276,7 +276,7 @@ def test_body_shows_demo_time_and_site_local_time(repo: Repository) -> None:
     msg = alert_message(inc, "Construction B", "America/Chicago", "")
     assert msg.title == "Wardline · ALERT · Construction B · front"
     assert "DEMO TIME" in msg.body
-    assert "17:00 CST" in msg.body  # 23:00 UTC in the site's zone
+    assert "5:00 PM CST" in msg.body  # 23:00 UTC in the site's zone
     assert msg.click is None
     plain = alert_message(replace(inc, demo_time=False), "B", "UTC", "")
     assert "DEMO TIME" not in plain.body

@@ -95,39 +95,12 @@
 
   // ---------- time ----------------------------------------------------------------------
 
-  const fmtCache = new Map();
-  function formatter(tz, seconds) {
-    const key = tz + "|" + seconds;
-    if (!fmtCache.has(key)) {
-      let f;
-      try {
-        f = new Intl.DateTimeFormat("en-US", {
-          timeZone: tz,
-          hour: "2-digit",
-          minute: "2-digit",
-          second: seconds ? "2-digit" : undefined,
-          hourCycle: "h23",
-          timeZoneName: "short",
-        });
-      } catch (e) {
-        f = null;
-      }
-      fmtCache.set(key, f);
-    }
-    return fmtCache.get(key);
-  }
-
-  // Site-local time when the site has a zone, otherwise UTC labelled as such.
+  // Site-local time (US format, Wardline.time in common.js) when the site has a zone,
+  // otherwise UTC labelled as such.
   function siteTime(iso, siteId, seconds) {
-    if (!iso) return { time: "–", zone: "" };
-    const d = new Date(iso);
     const site = state.sites.get(siteId);
-    const tz = (site && site.timezone) || "UTC";
-    const f = formatter(tz, seconds) || formatter("UTC", seconds);
-    const parts = {};
-    for (const p of f.formatToParts(d)) parts[p.type] = p.value;
-    const time = parts.hour + ":" + parts.minute + (seconds ? ":" + parts.second : "");
-    return { time: time, zone: parts.timeZoneName || "UTC" };
+    const t = window.Wardline.time.parts(iso, site && site.timezone, seconds);
+    return t || { time: "–", zone: "" };
   }
 
   function timeNode(iso, siteId, seconds, cls) {
@@ -322,7 +295,6 @@
     if (!state.queue.length) {
       box.replaceChildren(
         el("div", { cls: "queue-empty" }, [
-          el("span", { cls: "queue-empty-mark", attrs: { "aria-hidden": "true" }, text: "✓" }),
           el("p", { text: "All clear — no open incidents." }),
           el("p", { cls: "muted small", text: "New ALERTs appear here with a tone." }),
         ])

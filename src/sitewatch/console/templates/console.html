@@ -21,7 +21,7 @@
   </aside>
 
   <section class="panel queue-panel" aria-labelledby="queue-title">
-    <h2 class="panel-title" id="queue-title">Incident queue <span class="live-tag">live</span><span class="count-chip" id="queue-count" aria-label="open incidents">0</span></h2>
+    <h2 class="panel-title" id="queue-title">Incident queue <span class="count-chip" id="queue-count" aria-label="open incidents">0</span></h2>
     <p class="queue-legend muted"><span class="vchip vchip-alert vchip-sm">ALERT</span> first, then <span class="vchip vchip-review vchip-sm">REVIEW</span> · newest first</p>
     <div class="queue" id="queue" aria-live="polite">
       <p class="placeholder muted">Loading queue…</p>
@@ -37,7 +37,6 @@
   <section class="panel detail-panel" aria-labelledby="detail-title" id="detail" data-testid="detail">
     <h2 class="panel-title" id="detail-title">Incident detail</h2>
     <div id="detail-empty" class="empty-state">
-      <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="10" width="36" height="26" rx="3" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M18 40h12" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>
       <p>Select an incident from the queue.</p>
     </div>
     <div id="detail-body" hidden></div>

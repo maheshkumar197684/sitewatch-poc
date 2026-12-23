@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import HTMLResponse, Response
@@ -22,6 +21,7 @@ from sitewatch.console.db import NoiseMetrics, Repository, StoredIncident
 from sitewatch.console.operator_api import FALSE_ALARM_REASONS, NOISE_DEFAULT_WINDOW
 from sitewatch.console.results import load_latest_report
 from sitewatch.console.session import COOKIE_NAME, SessionManager
+from sitewatch.console.timefmt import us_date, us_time, us_time_parts
 from sitewatch.contracts import Verdict
 
 _HERE = Path(__file__).parent
@@ -56,6 +56,10 @@ _env = Environment(
     trim_blocks=True,
     lstrip_blocks=True,
 )
+# Every displayed time and date goes through these (US format); see timefmt.py.
+_filters: dict[str, Any] = _env.filters  # jinja2's stubs type the values as its own filters
+_filters["us_time"] = us_time
+_filters["us_date"] = us_date
 
 router = APIRouter(include_in_schema=False)
 
@@ -106,22 +110,9 @@ def _render(name: str, **context: Any) -> HTMLResponse:
     return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
 
-def _zone(name: str | None) -> ZoneInfo:
-    try:
-        return ZoneInfo(name or "UTC")
-    except (ZoneInfoNotFoundError, ValueError):
-        return ZoneInfo("UTC")
-
-
 def local_time(value: datetime, tz: str | None) -> tuple[str, str]:
-    """('23:42', 'CST') in the site's zone, or the UTC time labelled UTC."""
-    try:
-        local = value.astimezone(_zone(tz))
-        return local.strftime("%H:%M"), local.tzname() or "UTC"
-    except (OverflowError, ValueError):
-        # Extreme timestamps (e.g. year 9999 shifted east) cannot be converted: show UTC.
-        utc = value.astimezone(UTC)
-        return utc.strftime("%H:%M"), "UTC"
+    """('11:42 PM', 'CST') in the site's zone, or the UTC time labelled UTC."""
+    return us_time_parts(value, tz)
 
 
 def plural(n: int, word: str) -> str:
@@ -296,8 +287,8 @@ def noise_page(request: Request) -> Response:
         dismissed=_dismissed_views(repo, dismissed, sites),
         reduction=reduction,
         definition=MOTION_TRIGGER_DEFINITION,
-        since=since.astimezone(UTC).strftime("%H:%M"),
-        until=until.astimezone(UTC).strftime("%H:%M"),
+        since=us_time_parts(since, None)[0],
+        until=us_time_parts(until, None)[0],
     )
 
 
@@ -329,6 +320,7 @@ class AuditView:
     id: int
     date: str
     time: str
+    tz: str
     actor: str
     is_guard: bool
     action: str
@@ -373,12 +365,15 @@ def audit_page(request: Request, action: str = "", actor: str = "", incident: st
     actions = sorted(set(repo.audit_actions()) | set(GUARD_ACTIONS))
     rows: list[AuditView] = []
     for e in entries:
+        # Audit rows span sites, so they are shown in UTC (labelled), in the US format.
         at: datetime = e["at"].astimezone(UTC)
+        clock, zone = us_time_parts(at, None, seconds=True)
         rows.append(
             AuditView(
                 id=int(e["id"]),
-                date=at.strftime("%Y-%m-%d"),
-                time=at.strftime("%H:%M:%S"),
+                date=us_date(at),
+                time=clock,
+                tz=zone,
                 actor=str(e["actor"]),
                 is_guard=not str(e["actor"]).startswith("system:"),
                 action=str(e["action"]),
