@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from sitewatch.console.live import LIVE_PICTURE_MAX, LiveFull, LiveStore
+from sitewatch.console.operator_api import ONLINE_WINDOW
 from sitewatch.contracts import Heartbeat
 from tests.conftest import FakeClock, valid_incident_kwargs
 from tests.console.test_operator_api import login
@@ -280,3 +281,30 @@ def test_picture_not_served_when_audit_write_fails(
     r = authed.get("/api/v1/live/warehouse-a/cam1.jpg")
     assert r.status_code == 200 and r.content == JPEG
     assert len(_live_view_entries(repo)) == 1
+
+
+def test_stale_heartbeat_reports_cameras_offline(
+    client: TestClient, hdr: Any, authed: TestClient, clock: FakeClock
+) -> None:
+    hb = Heartbeat(
+        site_id="warehouse-a",
+        sent_at=clock.now(),
+        cameras={"cam1": "online", "cam2": "offline"},
+        config_version="v1",
+        config_error=None,
+    )
+    r = client.post(
+        "/api/v1/ingest/heartbeats", json=hb.model_dump(mode="json"), headers=hdr("warehouse-a")
+    )
+    assert r.status_code == 200
+
+    def statuses() -> dict[str, dict[str, str]]:
+        sites = authed.get("/api/v1/live/cameras").json()["sites"]
+        return {s["site_id"]: {c["camera"]: c["status"] for c in s["cameras"]} for s in sites}
+
+    clock.advance(ONLINE_WINDOW.total_seconds())
+    assert statuses()["warehouse-a"] == {"cam1": "online", "cam2": "offline"}
+    clock.advance(1)  # the site box has gone quiet: same threshold as the Sites panel
+    assert statuses()["warehouse-a"] == {"cam1": "offline", "cam2": "offline"}
+    # a site that never sent a heartbeat has no cameras to list
+    assert statuses()["construction-b"] == {}

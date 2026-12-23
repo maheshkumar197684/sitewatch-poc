@@ -12,6 +12,7 @@ from sitewatch.clock import Clock
 from sitewatch.console.auth import require_site
 from sitewatch.console.db import Repository
 from sitewatch.console.media import is_jpeg, read_capped
+from sitewatch.console.operator_api import ONLINE_WINDOW
 from sitewatch.console.session import require_operator
 
 _log = logging.getLogger(__name__)
@@ -140,10 +141,15 @@ def live_cameras(request: Request) -> dict[str, Any]:
     repo: Repository = request.app.state.repo
     store = _store(request)
     verdicts = repo.open_verdicts_by_camera()
+    now = request.app.state.clock.now()
     sites: list[dict[str, Any]] = []
     for s in repo.list_sites():
+        # A site box that has gone quiet (same limit as the Sites panel) reports no live state:
+        # its last heartbeat is old news, so every camera of it counts as offline.
+        beat: datetime | None = s["last_heartbeat_at"]
+        quiet = beat is None or now - beat > ONLINE_WINDOW
         status: dict[str, str] = {
-            str(c): (str(v) if v in ("online", "offline") else "unknown")
+            str(c): "offline" if quiet else (str(v) if v in ("online", "offline") else "unknown")
             for c, v in s["cameras"].items()
         }
         ages = store.ages(s["site_id"])
