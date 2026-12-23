@@ -39,6 +39,7 @@ PLACEHOLDERS = ("[Company legal name]", "[Website]", "[Email]", "[Phone]", "[Add
 # Shapes that are not slide body text (word and bullet limits skip them).
 NOT_BODY = {"Title", "Caption", "Sources", "Small print", "Footer", "Slide number", "Product"}
 MAX_WORDS, MAX_BULLETS, MAX_CARD_WORDS, MAX_DIAGRAM_WORDS = 45, 5, 40, 55
+MAX_TABLE_WORDS = 55
 MAX_PX_PER_INCH = 140  # screenshot pixels per displayed inch: readable at projector size
 EMU_PER_INCH = 914400
 A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
@@ -335,8 +336,11 @@ def test_slides_stay_short(built: tuple[list[str], Path], edition: str) -> None:
         if index == 1:
             continue  # title slide: title and subtitle only
         body = _body_shapes(slide)
-        words = sum(_words(_frame_text(s)) + _words(_table_text(s)) for s in body)
+        words = sum(_words(_frame_text(s)) for s in body)
+        table = sum(_words(_table_text(s)) for s in body)
         assert words <= MAX_WORDS, f"slide {index}: {words} words"
+        # a reference table (technical deck) reads row by row: a little more room
+        assert words + table <= (MAX_TABLE_WORDS if table else MAX_WORDS), f"slide {index}"
         assert sum(_bullets(s) for s in body) <= MAX_BULLETS, f"slide {index}: bullets"
         cards: dict[str, int] = {}
         for s in _shapes(slide):
@@ -564,12 +568,9 @@ def test_pptx_fit_flags_an_overflowing_table(ws: Workspace) -> None:
     assert problems and "table" in problems[0]
 
 
-def test_slide_crop_is_applied_and_checked(ws: Workspace) -> None:
+def test_slide_crop_is_checked(ws: Workspace) -> None:
     from sitewatch.docs.model import BuildError
 
-    out = _write(ws, _deck(screenshot="alerts-navy.png", caption="Alerts", crop=[0, 0, 96, 54]))
-    pics = [s for s in Presentation(str(out)).slides[1].shapes if isinstance(s, Picture)]
-    assert len(pics) == 1 and pics[0].crop_right == pytest.approx(0.5)
     with pytest.raises(BuildError, match="crop"):
         _write(ws, _deck(screenshot="alerts-navy.png", caption="Alerts", crop=[150, 0, 96, 54]))
 
@@ -598,6 +599,267 @@ def test_title_slide_has_notes(ws: Workspace) -> None:
 
 def test_closing_layout_is_navy(ws: Workspace) -> None:
     out = _write(ws, _deck(layout="closing", statement="{{pricing}}."))
-    background = [s for s in Presentation(str(out)).slides[1].shapes if s.name == "Background"]
-    assert background and background[0].fill.fore_color.rgb == (0x0F, 0x22, 0x38)
+    slide = Presentation(str(out)).slides[1]
+    assert slide.background.fill.fore_color.rgb == (0x0F, 0x22, 0x38)
+    assert cast(Any, slide).element.get("showMasterSp") == "0", "no layout rules on navy"
     assert "Contact us for pricing." in pptx_text(out)
+
+
+# --- fix round 1 ------------------------------------------------------------------------------
+
+PERSON_RULE = (
+    "During monitored hours a detected person is never dismissed unless a rule allows people at"
+    " that time"
+)
+R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+SLIDE_CX, SLIDE_CY = 12192000, 6858000
+
+
+def _textbox_deck(tmp: Path, paras: list[str], size: float, width_in: float, height_pt: float):
+    """A one-frame deck: ``paras`` at ``size`` points in a frame with no insets."""
+    from pptx.enum.text import MSO_AUTO_SIZE
+    from pptx.util import Emu, Inches, Pt
+
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    box = slide.shapes.add_textbox(Inches(1), Inches(1), Inches(width_in), Emu(int(Pt(height_pt))))
+    tf = box.text_frame
+    tf.word_wrap = True
+    tf.auto_size = MSO_AUTO_SIZE.NONE
+    tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = 0
+    for i, text in enumerate(paras):
+        para = tf.add_paragraph() if i else tf.paragraphs[0]
+        run = para.add_run()
+        run.text = text
+        run.font.size = Pt(size)
+        run.font.name = "IBM Plex Sans"
+    out = tmp / "frame.pptx"
+    prs.save(str(out))
+    return out
+
+
+def test_line_height_comes_from_the_plex_font() -> None:
+    from sitewatch.docs.metrics import line_height
+
+    assert line_height() == pytest.approx(1.30, abs=0.005)
+
+
+def test_fit_check_uses_plex_line_spacing(tmp_path: Path) -> None:
+    """Three 20 pt lines need 78 pt at 1.30 em: a 75 pt frame fits at 1.2 but not at 1.3."""
+    out = _textbox_deck(tmp_path, ["Site box", "Console", "Phone"], 20, 6, 75)
+    assert check_pptx_fit(out), "a frame that fits only at 1.2 line spacing must fail"
+    out = _textbox_deck(tmp_path, ["Site box", "Console", "Phone"], 20, 6, 80)
+    assert check_pptx_fit(out) == []
+
+
+def test_fit_check_keeps_a_margin_on_one_line_frames(tmp_path: Path) -> None:
+    """A line that fills 97% of its frame may wrap in PowerPoint: it must not pass."""
+    from sitewatch.docs.metrics import text_width
+
+    text = "Wardline console"
+    width_in = text_width(text, 30, False) / 0.97 / 72
+    out = _textbox_deck(tmp_path, [text], 30, width_in, 30 * 1.35)
+    assert check_pptx_fit(out), "a one-line frame filled to 97% must fail"
+    out = _textbox_deck(tmp_path, [text], 30, width_in * 1.1, 30 * 1.35)
+    assert check_pptx_fit(out) == []
+
+
+@pytest.mark.parametrize("edition", ["business", "technical"])
+def test_slide_size_is_16_by_9_in_emu(built: tuple[list[str], Path], edition: str) -> None:
+    with zipfile.ZipFile(_pptx(built, edition)) as z:
+        root = etree.fromstring(z.read("ppt/presentation.xml"))
+    size = root.find(f"{P}sldSz")
+    assert size is not None
+    assert (size.get("cx"), size.get("cy")) == (str(SLIDE_CX), str(SLIDE_CY))
+    assert size.get("type") is None, "no screen4x3 type on a 16:9 deck"
+
+
+@pytest.mark.parametrize("edition", ["business", "technical"])
+def test_master_has_two_branded_16_by_9_layouts(
+    built: tuple[list[str], Path], edition: str
+) -> None:
+    prs = _open(built, edition)
+    assert [layout.name for layout in prs.slide_layouts] == ["Title Only", "Blank"]
+    width = prs.slide_width or 0
+    for owner in [prs.slide_master, *prs.slide_layouts]:
+        for ph in owner.placeholders:
+            right = (ph.left or 0) + (ph.width or 0)
+            assert right <= width, f"{owner.name} {ph.name}: past the slide edge"
+    with zipfile.ZipFile(_pptx(built, edition)) as z:
+        parts = [n for n in z.namelist() if re.search(r"slide(Master|Layout)\d+\.xml$", n)]
+        assert len([n for n in parts if "Layout" in n]) == 2
+        for name in parts:
+            xml = z.read(name).decode("utf-8")
+            assert "Arial" not in xml, f"{name}: Arial bullet font"
+            faces = set(re.findall(r'<a:latin typeface="([^"]*)"', xml))
+            assert faces <= {"IBM Plex Sans", "+mj-lt", "+mn-lt"}, f"{name}: {faces}"
+    title_only = prs.slide_layouts[0]
+    names = [s.name for s in title_only.shapes]
+    assert "Accent rule" in names and "Footer rule" in names
+
+
+@pytest.mark.parametrize("edition", ["business", "technical"])
+def test_notes_master_theme_is_plex(built: tuple[list[str], Path], edition: str) -> None:
+    with zipfile.ZipFile(_pptx(built, edition)) as z:
+        rels = etree.fromstring(z.read("ppt/notesMasters/_rels/notesMaster1.xml.rels"))
+        target = next(r.get("Target") for r in rels if r.get("Type", "").endswith("/theme"))
+        theme = etree.fromstring(z.read("ppt/theme/" + target.rsplit("/", 1)[-1]))
+    for tag in ("majorFont", "minorFont"):
+        latin = next(theme.iter(f"{A}{tag}")).find(f"{A}latin")
+        assert latin is not None and latin.get("typeface") == "IBM Plex Sans"
+
+
+@pytest.mark.parametrize("edition", ["business", "technical"])
+def test_pictures_are_cropped_before_insertion(
+    built: tuple[list[str], Path], decks: dict[str, Prepared], edition: str
+) -> None:
+    """No full screenshot hides behind a PowerPoint crop: the embedded image is the crop."""
+    for name, xml in _slide_xml(_pptx(built, edition)):
+        assert b"srcRect" not in xml, f"{name}: picture cropped in PowerPoint"
+    crops = [s.figure.crop for s in decks[edition].slides if s.figure is not None]
+    sizes: list[tuple[int, int]] = []
+    for slide in _open(built, edition).slides:
+        for shape in _shapes(slide):
+            if isinstance(shape, Picture):
+                with Image.open(io.BytesIO(shape.image.blob)) as img:
+                    sizes.append(img.size)
+    assert sizes == [(c[2], c[3]) for c in crops if c is not None]
+
+
+@pytest.mark.parametrize("edition", ["business", "technical"])
+def test_footer_slide_number_is_a_field(built: tuple[list[str], Path], edition: str) -> None:
+    for index, (name, xml) in enumerate(_slide_xml(_pptx(built, edition)), 1):
+        if index == 1:
+            continue  # the title slide has no number
+        root = etree.fromstring(xml)
+        fields = [f for f in root.iter(f"{A}fld") if f.get("type") == "slidenum"]
+        assert len(fields) == 1, name
+        text = fields[0].find(f"{A}t")
+        assert text is not None and text.text == str(index), name
+
+
+@pytest.mark.parametrize("edition", ["business", "technical"])
+def test_content_titles_are_title_placeholders(built: tuple[list[str], Path], edition: str) -> None:
+    from pptx.enum.shapes import PP_PLACEHOLDER
+
+    for index, slide in enumerate(_open(built, edition).slides, 1):
+        title = slide.shapes.title
+        assert title is not None and title.name == "Title", f"slide {index}"
+        assert cast(Any, title).placeholder_format.type == PP_PLACEHOLDER.TITLE
+
+
+@pytest.mark.parametrize("edition", ["business", "technical"])
+def test_runs_are_us_english(built: tuple[list[str], Path], edition: str) -> None:
+    for name, xml in _slide_xml(_pptx(built, edition)):
+        root = etree.fromstring(xml)
+        for run in root.iter(f"{A}r", f"{A}fld"):
+            rpr = run.find(f"{A}rPr")
+            assert rpr is not None and rpr.get("lang") == "en-US", name
+
+
+@pytest.mark.parametrize("edition", ["business", "technical"])
+def test_person_rule_has_its_qualifier(decks: dict[str, Prepared], edition: str) -> None:
+    p = decks[edition]
+    on_slides = _norm(" ".join(_slide_text(p, s) for s in p.slides))
+    assert PERSON_RULE in on_slides
+    unqualified = re.findall(r"never dismissed(?! unless)[^.]*\.", on_slides)
+    assert unqualified == [], unqualified
+
+
+def test_business_notes_claim_no_more_than_the_catalogue(decks: dict[str, Prepared]) -> None:
+    p = decks["business"]
+    notes = _norm(" ".join([p.title_notes, *(s.notes for s in p.slides)]))
+    assert "Everything I show you is in the product today, except screens marked Coming soon." in (
+        notes
+    )
+    assert "Everything I show you today is in the product now" not in notes
+    assert "nobody has to work out why" not in notes
+    assert "Nothing just disappears" not in notes
+    assert "Each one is kept with its reason." in notes
+
+
+def test_technical_network_and_push_wording(decks: dict[str, Prepared]) -> None:
+    p = decks["technical"]
+    on_slides = _norm(" ".join(_slide_text(p, s) for s in p.slides))
+    assert "Outbound only; HTTPS required on separate hosts, set up at installation" in on_slides
+    assert "HTTP 8080, loopback only in the reference stack" in on_slides
+    assert "A push that fails before reaching the push server is retried twice" in on_slides
+    assert "in the test nothing was dropped" in on_slides
+    assert "A failed push is retried" not in on_slides
+    assert any(s.title == "What crosses your network" for s in p.slides)
+    for s in p.slides:  # small print never repeats the slide title
+        if s.small_print:
+            assert s.title.casefold() not in plain(s.small_print).casefold(), s.title
+    privacy = next(s for s in p.slides if s.title == "Privacy by design")
+    text = _norm(_slide_text(p, privacy))
+    assert (
+        "The console keeps only the incident snapshot and a short clip; any recorded video stays"
+        " on the site box" in text
+    )
+
+
+def test_architecture_link_label_stays_between_the_panels(ws: Workspace) -> None:
+    prs = Presentation(str(_write(ws, _deck(diagram="architecture"))))
+    shapes = {s.name: s for s in prs.slides[1].shapes}
+    label = shapes["Diagram Outbound only"]
+    central = shapes["Diagram central service and phones panel"]
+    assert (label.left or 0) + (label.width or 0) <= (central.left or 0)
+
+
+def test_slide_crop_embeds_only_the_crop(ws: Workspace) -> None:
+    out = _write(ws, _deck(screenshot="alerts-navy.png", caption="Alerts", crop=[0, 0, 96, 54]))
+    pics = [s for s in Presentation(str(out)).slides[1].shapes if isinstance(s, Picture)]
+    assert len(pics) == 1
+    with Image.open(io.BytesIO(pics[0].image.blob)) as img:
+        assert img.size == (96, 54)
+    assert pics[0].crop_right == 0
+
+
+def test_statement_layout_makes_the_statement_the_hero(ws: Workspace) -> None:
+    out = _write(ws, _deck(layout="statement", statement="Alarms on motion get ignored."))
+    shapes = {s.name: s for s in Presentation(str(out)).slides[1].shapes}
+
+    def size(name: str) -> float:
+        run = cast(Any, shapes[name]).text_frame.paragraphs[0].runs[0]
+        return run.font.size.pt
+
+    assert size("Statement") > size("Title") * 1.3
+
+
+def test_slide_panels_render_side_by_side(ws: Workspace) -> None:
+    panels = [
+        {"heading": "You provide", "bullets": ["Cameras", "An account"]},
+        {"heading": "You get", "bullets": ["A written summary"]},
+    ]
+    out = _write(ws, _deck(panels=panels))
+    shapes = {s.name: s for s in Presentation(str(out)).slides[1].shapes}
+    first, second = shapes["Panel 1"], shapes["Panel 2"]
+    assert (first.left or 0) + (first.width or 0) < (second.left or 0)
+    assert first.top == second.top
+    text = pptx_text(out)
+    assert "You provide" in text and "A written summary" in text
+    assert check_pptx_fit(out) == []
+
+
+def test_package_price_sits_under_the_list(ws: Workspace) -> None:
+    from sitewatch.docs.checks import text_need
+
+    out = _write(ws, _deck(block="packages"))
+    shapes = {s.name: s for s in Presentation(str(out)).slides[1].shapes}
+    text, price = shapes["Card 1 text"], shapes["Card 1 price"]
+    panel = shapes["Card 1 panel"]
+    tf = cast(Any, text).text_frame
+    need = text_need(tf, (text.width or 0) / 12700) * 12700  # points to EMU
+    gap = (price.top or 0) - (text.top or 0) - need
+    assert 0 <= gap <= 914400 * 0.4, "the price follows the list"
+    bottom_gap = (panel.top or 0) + (panel.height or 0) - (price.top or 0) - (price.height or 0)
+    assert bottom_gap <= 914400 * 0.4, "the card ends under the price"
+
+
+def test_short_body_is_balanced_vertically(ws: Workspace) -> None:
+    out = _write(ws, _deck(bullets=["One short point", "Another short point"]))
+    shapes = {s.name: s for s in Presentation(str(out)).slides[1].shapes}
+    title, body = shapes["Title"], shapes["Body"]
+    space_above = (body.top or 0) - (title.top or 0) - (title.height or 0)
+    assert space_above > 914400 * 0.6, "a short list does not hug the title"
+    assert (body.height or 0) < 914400 * 2, "the body frame is sized to its text"

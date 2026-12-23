@@ -39,7 +39,7 @@ def site_flow(deck: Deck, slide: Slide, left: int, top: int, width: int, height:
             fill=c.navy if key else c.white,
             line=c.navy,
         )
-        deck.box_text(head, [(plain_runs(name, bold=True), 20, c.white if key else c.navy)])
+        deck.box_text(head, [(plain_runs(name, bold=True), 18, c.white if key else c.navy)])
         body = deck.rect(
             slide, x, box_top + head_h, box_w, body_h, f"Diagram {name} detail", fill=c.panel
         )
@@ -136,8 +136,8 @@ def architecture(deck: Deck, slide: Slide, left: int, top: int, width: int, heig
     y = console_y + row_h // 2
     deck.arrow(slide, sb_x + sb_w + Inches(0.06), y, cx - Inches(0.06), y, "Diagram arrow outbound")
     tf = deck.frame(
-        slide, sb_x + sb_w + Inches(0.1), y + Inches(0.12), cx - sb_x - sb_w - Inches(0.2),
-        Inches(1.2), "Diagram Outbound only",
+        slide, sb_x + sb_w + Inches(0.1), y + Inches(0.12),
+        central_x - sb_x - sb_w - Inches(0.2), Inches(1.2), "Diagram Outbound only",
     )  # fmt: skip
     deck.text(tf, [plain_runs("Outbound only")], 13, c.navy, bold=True, align=PP_ALIGN.CENTER)
     deck.text(

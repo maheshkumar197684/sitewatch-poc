@@ -78,6 +78,7 @@ class PSlide:
     table: PTable | None = None
     diagram: str | None = None
     features: list[Runs] = field(default_factory=list[Runs])  # (name, label) per tile
+    panels: list[tuple[str, list[Runs]]] = field(default_factory=list[tuple[str, list[Runs]]])
     columns: int = 1
     layout: str = "content"
 
@@ -219,6 +220,11 @@ def _slide(doc: DocContent, s: Slide, i: int, brand: Brand, screens_dir: Path) -
     statement = parse_inline(s.statement, brand, notes, where) if s.statement else None
     bullets = [parse_inline(b, brand, notes, where) for b in s.bullets]
     table = _table(s.table, brand, notes, where) if s.table is not None else None
+    panels = [
+        (resolve_tokens(panel.heading, brand, where),
+         [parse_inline(b, brand, notes, where) for b in panel.bullets])
+        for panel in s.panels
+    ]  # fmt: skip
     small_print = parse_inline(s.small_print, brand, notes, where) if s.small_print else None
     cards: Cards | None = None
     if s.block == "packages":
@@ -253,6 +259,7 @@ def _slide(doc: DocContent, s: Slide, i: int, brand: Brand, screens_dir: Path) -
         table=table,
         diagram=s.diagram,
         features=features,
+        panels=panels,
         columns=s.columns,
         layout=s.layout,
     )

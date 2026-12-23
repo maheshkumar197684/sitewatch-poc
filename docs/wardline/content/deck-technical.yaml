@@ -39,8 +39,9 @@ slides:
     bullets:
       - Frigate detects people and vehicles at 640 x 360 and 5 frames per second[^frigate]
       - "The site agent gives each detection one verdict: ALERT, REVIEW or DISMISSED[^spec_poc]"
-      - DISMISSED is kept with its reason and counted
-      - During monitored hours a detected person is never dismissed[^spec_poc]
+      - >-
+        During monitored hours a detected person is never dismissed unless a rule allows people
+        at that time[^spec_poc]
     screenshot: alerts-control-room.png
     crop: [578, 74, 630, 400]
     caption: >-
@@ -61,11 +62,13 @@ slides:
       agent reloads them when they change, and each change is recorded in the audit trail.
 
   - title: Privacy by design
+    layout: statement
     block: privacy
     bullets:
       - Face and license-plate recognition and semantic search are off in every profile[^frigate]
-      - Audio detection and transcription are off; recordings have no audio[^frigate]
-      - No cloud AI; optional AI descriptions use a local model[^enrich]
+      - >-
+        The console keeps only the incident snapshot and a short clip; any recorded video stays
+        on the site box
     notes: >-
       Here's how the configuration enforces the privacy position. Frigate has face recognition,
       license-plate recognition and semantic search switched off by name in every configuration
@@ -97,13 +100,13 @@ slides:
       phone alerts. AI descriptions are an optional add-on with a local vision model beside the
       console, and they never delay an alert.
 
-  - title: The site box only makes outbound connections
+  - title: What crosses your network
     table:
       columns: [Connection, Protocol and port]
       rows:
         - [Cameras to site box, "RTSP, commonly port 554[^runbook_live]"]
-        - [Site box to console, "Outbound only; HTTPS on separate hosts"]
-        - [Operators to console, "HTTP 8080, loopback only[^compose]"]
+        - [Site box to console, "Outbound only; HTTPS required on separate hosts, set up at installation"]
+        - [Operators to console, "HTTP 8080, loopback only in the reference stack[^compose]"]
         - [Phones to push server, "HTTP 2586 inside Tailscale[^push]"]
         - [Remote access, "Tailscale subnet router, camera subnet only[^customer]"]
     small_print: >-
@@ -112,7 +115,7 @@ slides:
       protected with HTTPS, which is configured during installation; this reference stack does
       not include it.
     notes: >-
-      This is the slide most network teams care about. The site box only makes outbound
+      This slide lists what crosses your network. The site box only makes outbound
       connections. In the reference installation the site box and console run on the same host.
       When they run on separate hosts, the link must be protected with HTTPS, which is
       configured during installation; this reference stack does not include it. Cameras are
@@ -186,9 +189,10 @@ slides:
   - title: Resilience and health
     bullets:
       - The outbox keeps verdicts, snapshots and heartbeats until the link returns
-      - "Tested with synthetic events: console down for 10 minutes, nothing dropped[^runbook_stack]"
-      - A heartbeat for the site and each camera every 30 seconds[^spec_poc]
-      - A failed push is retried twice, within 10 minutes of the alert[^push]
+      - "Tested with synthetic events: console down for 10 minutes, in the test nothing was dropped[^runbook_stack]"
+      - >-
+        A push that fails before reaching the push server is retried twice, within 10 minutes of
+        the alert[^push]
     small_print: >-
       The outage test does not cover events that happen while the site box itself is down or
       restarting.

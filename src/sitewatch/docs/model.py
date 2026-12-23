@@ -13,7 +13,7 @@ Format = Literal["pdf", "pptx", "docx"]
 BrandBlock = Literal["packages", "privacy"]
 # Vector diagrams: docs/wardline/templates/diagrams/<name>.svg in PDFs, python-pptx shapes in decks.
 Diagram = Literal["site-flow", "architecture"]
-SlideLayout = Literal["content", "closing"]
+SlideLayout = Literal["content", "statement", "closing"]
 
 
 class BuildError(Exception):
@@ -135,10 +135,19 @@ class Section(_Model):
         return self
 
 
+class SlidePanel(_Model):
+    """One headed column of a slide (``panels``): a heading over bullets, or over one line."""
+
+    heading: str
+    bullets: list[str] = Field(min_length=1)
+
+
 class Slide(_Model):
     """One deck slide. Body parts stack under the title: statement, then one of cards (packages),
-    diagram, table or feature tiles, or bullets; a screenshot sits right of the bullets, or below
-    them when it is wide. ``layout: closing`` is the navy contact slide (bullets as plain lines).
+    diagram, table, panels (headed columns side by side) or feature tiles, or bullets; a
+    screenshot sits right of the bullets, or below them when it is wide. ``layout: statement``
+    makes the statement the largest text with a smaller title above it; ``layout: closing`` is
+    the navy contact slide (bullets as plain lines).
     """
 
     title: str
@@ -151,6 +160,7 @@ class Slide(_Model):
     crop: list[int] | None = Field(default=None, min_length=4, max_length=4)
     diagram: Diagram | None = None
     table: Table | None = None
+    panels: list[SlidePanel] = Field(default_factory=list[SlidePanel], max_length=4)
     features: list[str] = Field(default_factory=list[str])  # tiles: name + Coming soon label
     small_print: str = ""  # a short line above the sources, e.g. a caveat
     notes: str = ""

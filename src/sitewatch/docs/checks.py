@@ -1,6 +1,5 @@
 """Post-render checks on built documents, and text extraction used by the checks and tests."""
 
-import math
 import re
 from collections.abc import Iterable
 from pathlib import Path
@@ -9,23 +8,23 @@ from typing import Any, cast
 from docx import Document as open_docx
 from pptx import Presentation as open_pptx
 from pptx.enum.text import MSO_AUTO_SIZE
+from pptx.oxml.ns import qn
 from pptx.shapes.base import BaseShape
 from pptx.shapes.graphfrm import GraphicFrame
 from pptx.shapes.group import GroupShape
 from pptx.slide import Slide
-from pptx.text.text import TextFrame, _Run  # pyright: ignore[reportPrivateUsage]
-from pptx.util import Emu, Length, Pt
+from pptx.text.text import TextFrame, _Paragraph  # pyright: ignore[reportPrivateUsage]
+from pptx.util import Emu, Pt
 from pypdf import PdfReader
 from pypdf.generic import ArrayObject, DictionaryObject, IndirectObject
 
+from sitewatch.docs.metrics import Segment, count_lines, line_height
 from sitewatch.docs.model import Brand
 from sitewatch.docs.text import placeholders_in_text as placeholders_in_text  # re-export
 from sitewatch.docs.text import unresolved_placeholders as unresolved_placeholders  # re-export
 
 LABEL_WINDOW = 30  # max characters between a coming-soon mention and its label
 PLEX_PREFIX = "IBMPlex"
-AVG_CHAR_EM = 0.55  # average glyph advance of IBM Plex Sans, in em, a little generous
-LINE_SPACING = 1.2
 DEFAULT_PPTX_PT = 18.0
 
 
@@ -219,20 +218,38 @@ def pptx_text(path: Path) -> str:
     return "\n".join(out)
 
 
-def _font_pt(run: _Run) -> float | None:
-    size: Length | None = cast(Any, run).font.size
-    return None if size is None else size.pt
+def _segments(para: _Paragraph) -> list[Segment]:
+    """(text, size, bold) for each run and field (a slide number) of a paragraph."""
+    default = (para.font.size or Pt(DEFAULT_PPTX_PT)).pt
+    segments: list[Segment] = []
+    for child in cast(Any, para)._p:
+        if child.tag not in (qn("a:r"), qn("a:fld")):
+            continue
+        rpr = child.find(qn("a:rPr"))
+        text = child.find(qn("a:t"))
+        size = int(rpr.get("sz")) / 100 if rpr is not None and rpr.get("sz") else default
+        bold = rpr is not None and rpr.get("b") in ("1", "true")
+        segments.append((text.text or "" if text is not None else "", size, bold))
+    return segments
 
 
-def _text_need(tf: TextFrame, width: float) -> float:
-    """Estimated text height in points for a frame (or table cell) ``width`` points wide."""
+def text_need(tf: TextFrame, width: float) -> float:
+    """Text height in points for a frame (or table cell) ``width`` points wide.
+
+    Each paragraph wraps word by word with IBM Plex Sans advances at metrics.FILL of the width
+    left of its indent (marL), and stacks lines at the font's line height (1.30 em), plus
+    paragraph spacing.
+    """
     need = 0.0
+    lh = line_height()
     for para in tf.paragraphs:
-        sizes = [pt for pt in (_font_pt(r) for r in para.runs) if pt is not None]
+        segments = _segments(para)
+        sizes = [size for _, size, _ in segments]
         size = max(sizes) if sizes else (para.font.size or Pt(DEFAULT_PPTX_PT)).pt
-        per_line = max(1, int(width / (size * AVG_CHAR_EM)))
-        lines = max(1, math.ceil(len(para.text) / per_line))
-        need += lines * size * LINE_SPACING
+        ppr = cast(Any, para)._p.pPr
+        indent = Emu(int(ppr.get("marL", "0"))).pt if ppr is not None else 0.0
+        lines = count_lines(segments, width - indent) if segments else 1
+        need += lines * size * lh
         for spacing in (para.space_before, para.space_after):
             if spacing is not None:
                 need += spacing.pt
@@ -249,7 +266,7 @@ def _table_problems(path: Path, index: int, shape: GraphicFrame) -> list[str]:
         for i, cell in enumerate(row.cells):
             width = Emu(widths[i] - cell.margin_left - cell.margin_right).pt
             pad = Emu(cell.margin_top + cell.margin_bottom).pt
-            need = max(need, _text_need(cell.text_frame, width) + pad)
+            need = max(need, text_need(cell.text_frame, width) + pad)
         total += max(Emu(int(row.height)).pt, need)
     height = Emu(int(shape.height or 0)).pt
     if total <= height + 0.5:  # rounding: row heights are whole EMUs
@@ -263,9 +280,8 @@ def _table_problems(path: Path, index: int, shape: GraphicFrame) -> list[str]:
 def check_pptx_fit(path: Path) -> list[str]:
     """Problems for text frames, and tables, whose estimated text height exceeds the frame.
 
-    Frames with auto-size (shrink text or grow shape) are skipped. The estimate wraps each
-    paragraph at frame width / (font size x AVG_CHAR_EM) characters and stacks lines at
-    font size x LINE_SPACING plus paragraph spacing. Table rows are sized the same way.
+    Frames with auto-size (shrink text or grow shape) are skipped. ``text_need`` measures the
+    text with the real IBM Plex Sans metrics; table rows are sized the same way.
     """
     problems: list[str] = []
     for index, slide in enumerate(open_pptx(str(path)).slides, 1):
@@ -279,7 +295,7 @@ def check_pptx_fit(path: Path) -> list[str]:
                 continue
             width = Emu(int(shape.width or 0) - tf.margin_left - tf.margin_right).pt
             height = Emu(int(shape.height or 0) - tf.margin_top - tf.margin_bottom).pt
-            need = _text_need(tf, width)
+            need = text_need(tf, width)
             if need > height:
                 problems.append(
                     f"{path.name}: slide {index}: text in {shape.name!r} needs about"

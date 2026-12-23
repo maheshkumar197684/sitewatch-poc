@@ -15,11 +15,11 @@ target_pages: 12
 title_notes: >-
   Thanks for making the time today. I'd like to show you three things: how Wardline works on
   the cameras you already have, what it does and doesn't do with your video, and what a short
-  pilot on one of your own sites looks like. Everything I show you today is in the product now.
-  Anything that isn't built yet is marked Coming soon on the slide, so you always know which is
-  which. Feel free to stop me at any point.
+  pilot on one of your own sites looks like. Everything I show you is in the product today,
+  except screens marked Coming soon. Feel free to stop me at any point.
 slides:
   - title: Motion alarms teach people to ignore them
+    layout: statement
     statement: Most camera systems raise an alarm whenever something moves.
     bullets:
       - Rain, headlights, insects on the lens and passing animals all count as motion
@@ -66,6 +66,7 @@ slides:
       port forwarding on your router.
 
   - title: Privacy is built in
+    layout: statement
     block: privacy
     notes: >-
       Privacy comes up in almost every conversation, so I want to be direct about it. Wardline
@@ -79,10 +80,18 @@ slides:
       not legal advice.
 
   - title: Rules written for your kind of site
-    bullets:
-      - Starting rules for construction sites, warehouses, retail stores and care homes
-      - Our team draws the zones on each camera view and sets the hours you want watched
-      - During monitored hours, a detected person is never dismissed
+    statement: >-
+      During monitored hours a detected person is never dismissed unless a rule allows people at
+      that time.
+    panels:
+      - heading: Construction
+        bullets: ["Perimeter and equipment yard after hours"]
+      - heading: Warehouse
+        bullets: ["On site after hours, loading dock, doors"]
+      - heading: Retail
+        bullets: ["Inside after closing, the entrance"]
+      - heading: Care home
+        bullets: [The exit door overnight]
     notes: >-
       Wardline starts from a set of rules for each type of site. On a construction site, the
       starting rules look for a person in the perimeter or the equipment yard after hours, and
@@ -91,9 +100,9 @@ slides:
       the store after closing, or lingering at the entrance. In a care home, a person at the
       exit door overnight. During installation our team draws the zones on each camera view,
       like a fence line or a loading dock, and sets the hours you want watched. We change them
-      for you as you learn what matters at each site. One thing never changes: during monitored
-      hours, a detected person is never dismissed. If no rule matches, the event goes to review,
-      unless a rule allows people at that time, such as a staffed shift.
+      for you as you learn what matters at each site. During monitored hours a detected person
+      is never dismissed unless a rule allows people at that time, such as a staffed shift. If
+      no rule matches, the event goes to review.
 
   - title: Every alert explains itself
     bullets:
@@ -103,10 +112,9 @@ slides:
     screenshot: alerts-escalated-navy.png
     crop: [1226, 128, 678, 655]
     caption: >-
-      An alert with its snapshot and the rule that raised it. Sample data from test footage.
+      An alert and the rule that raised it. Sample data from test footage.
     notes: >-
-      When an alert comes in, nobody has to work out why. Each alert opens with its snapshot, a
-      short clip and the reason it was raised: the rule that matched and the zone where it
+      Each alert opens with its snapshot, a short clip and the reason it was raised: the rule that matched and the zone where it
       happened. The person on duty then records what they did. They acknowledge the alert, or
       escalate it with a note. If it was nothing, they mark it as a false alarm and give the
       reason. The console comes in two looks. Navy frame, shown here, is a light look for an
@@ -114,8 +122,8 @@ slides:
 
   - title: See what was filtered, and why
     bullets:
-      - Noise vs alerts shows how many motion triggers became alerts or reviews
       - Each event set aside is listed with its reason, such as a cat walking past
+      - The same page counts how many motion triggers became alerts or reviews
       - Results on your own cameras are available after your pilot
     screenshot: noise-navy.png
     crop: [258, 676, 1302, 330]
@@ -126,8 +134,8 @@ slides:
       A plain motion alarm fires every time something moves. The Noise vs alerts page shows how
       often that happened, and how many of those events became alerts or items to review. Each
       event that was set aside is listed with its reason. Here you can see a bird, a car parked
-      outside a monitored zone, a cat, and a person allowed during a staffed shift. Nothing just
-      disappears. These examples come from our own test footage. How much noise Wardline removes
+      outside a monitored zone, a cat, and a person allowed during a staffed shift. Each one is
+      kept with its reason. These examples come from our own test footage. How much noise Wardline removes
       at your sites depends on your cameras and what they see, so we measure it on your cameras.
       Results are available after your pilot.
 
@@ -143,8 +151,8 @@ slides:
     notes: >-
       Every incident and every action goes into the audit trail with its time and the signed-in
       account. When the person on duty escalates an alert, the note they wrote is saved with it.
-      So when you need to look back at what happened on a given night, it's all in one place,
-      in order. The audit trail is part of Wardline Pro and Wardline Guarded.
+      When you look back at a given night, the incidents and actions are listed with their
+      times. The audit trail is part of Wardline Pro and Wardline Guarded.
 
   - title: Choose how your sites are watched
     block: packages
@@ -156,18 +164,22 @@ slides:
       trail and multiple sites, and {{feature:live_video}} joins Pro when it ships. Wardline
       Guarded adds our monitoring center. Our operators watch your sites around the clock and
       call you or the police, following a call list we agree with you before monitoring starts.
-      We don't publish prices, so contact us for pricing and we'll quote for your sites.
+      We don't publish prices, so contact us for pricing.
 
   - title: Start with a pilot on your own cameras
-    bullets:
-      - One or two cameras at one site
-      - A read-only camera account, created for the pilot
-      - A small always-on computer on your camera network
-      - Your monitoring hours, and what counts as an alarm
-      - Results are available after your pilot, as a written summary
+    panels:
+      - heading: You provide
+        bullets:
+          - One or two cameras at one site
+          - A read-only camera account
+          - A small always-on computer on your camera network
+          - Your monitoring hours and what counts as an alarm
+      - heading: You get
+        bullets:
+          - A written summary of what Wardline caught and filtered on your cameras
     notes: >-
-      The best way to judge Wardline is on your own cameras, before you choose a package. A
-      pilot takes little from your side. We need one or two cameras at one site, and an outdoor
+      A pilot shows what Wardline does on your own cameras, before you choose a package. It
+      takes little from your side. We need one or two cameras at one site, and an outdoor
       camera that sees motion at night from lights or animals is ideal. We need a read-only
       camera account created for the pilot, which you can delete afterwards. We never ask for an
       administrator account. We need a small always-on computer on your camera network for
@@ -178,11 +190,9 @@ slides:
 
   - title: What comes next
     bullets:
-      - Today our team sets up your sites and cameras, and changes zones and rules when you ask
       - "{{feature:self_service_zones_rules}}: draw zones and change rules yourself"
-      - These screens are designed and shown as a preview; they are not available yet
     screenshot: next-phase-zones-navy.png
-    crop: [262, 386, 860, 530]
+    crop: [262, 386, 1328, 526]
     caption: >-
       Next phase (design preview): drawing a zone on a camera view. Coming soon.
     notes: >-
@@ -202,7 +212,6 @@ slides:
       - "{{address}}"
       - "Email {{email}} · Phone {{phone}} · {{website}}"
     notes: >-
-      Thank you for your time. We don't publish prices, because every quote depends on your
-      sites and the package you choose, so contact us for pricing. The simplest next step is a
-      pilot on one or two of your cameras. I'll follow up with a short summary of what we
-      covered today, along with this deck and the product catalogue.
+      Thank you for your time. We don't publish prices, so contact us for pricing. The simplest
+      next step is a pilot on one or two of your cameras. I'll follow up with a short summary of
+      what we covered today, along with this deck and the product catalogue.
