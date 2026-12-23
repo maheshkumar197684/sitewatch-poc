@@ -268,3 +268,89 @@ def test_long_names_do_not_break_shell_at_1366(
         assert m["sideOver"] <= 0 and m["stripOver"] <= 0, (path, m)
         assert m["stripRight"] <= m["vw"] and m["strip"] <= 64, (path, m)
         assert 200 <= m["side"] <= 260, (path, m)
+
+
+# Every rendered element's computed colors, classified. Amber is the Control room accent and may
+# only mark the active nav item and REVIEW; saturated green/red fills are only the ALERT chip and
+# the danger button (plus the online status dot: green is the "online" color).
+SCAN_COLORS = """
+() => {
+  const AMBER = "rgb(232, 163, 60)";
+  const REVIEW = ".vchip-review, .qrow-review, .t-review, .n-review, .stat-review, .is-review";
+  const FILL_OK = ".vchip-alert, .btn-danger, .dot-on";
+  const parse = c => (c.match(/[\\d.]+/g) || []).map(Number);
+  const hue = ([r, g, b]) => {
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+    if (!d) return [0, 0];
+    let h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    h = (h * 60 + 360) % 360;
+    return [h, d];
+  };
+  const bad = [];
+  const name = e => e.tagName.toLowerCase() + (e.id ? "#" + e.id : "") +
+    (typeof e.className === "string" && e.className.trim()
+      ? "." + e.className.trim().split(/\\s+/).join(".") : "");
+  for (const e of document.querySelectorAll("body *")) {
+    const r = e.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    const s = getComputedStyle(e);
+    if (s.visibility === "hidden") continue;
+    const review = e.closest(REVIEW);
+    const navMarker = e.matches('.nav a[aria-current="page"]');
+    const props = ["color", "background-color", "border-top-color", "border-right-color",
+      "border-bottom-color", "border-left-color"];
+    for (const p of props) {
+      if (s.getPropertyValue(p) !== AMBER) continue;
+      const width = p.startsWith("border") ? s.getPropertyValue(p.replace("color", "width")) : "1";
+      if (parseFloat(width) === 0) continue;
+      if (review || (navMarker && p === "border-left-color")) continue;
+      bad.push("amber " + p + " on " + name(e));
+    }
+    const bg = parse(s.backgroundColor);
+    if (bg.length === 4 && bg[3] === 0) continue;
+    const [h, chroma] = hue(bg);
+    if (chroma < 60) continue;
+    const red = h < 20 || h > 340, green = h > 80 && h < 170;
+    if ((red || green) && !e.matches(FILL_OK))
+      bad.push((red ? "red" : "green") + " fill on " + name(e));
+  }
+  return bad;
+}
+"""
+
+
+def test_control_room_amber_and_fills_are_restricted(
+    page: Page, console_url: str, ingest: Ingest, server: LiveServer
+) -> None:
+    from datetime import timedelta
+
+    ingest.incident(verdict="ALERT", camera="yard")
+    ingest.incident(verdict="REVIEW", site="retail-c", camera="entrance")
+    far = server.clock.now() + timedelta(days=400)
+    ingest.incident(verdict="ALERT", camera="skewcam", started_at=far, updated_at=far)
+    ingest.heartbeat("retail-c", {"entrance": "online"}, skew_s=-900)
+    ingest.heartbeat("warehouse-a", {"dock": "online", "door": "offline"})
+    login(page, console_url)
+    page.evaluate("window.Wardline.look.set('control-room')")
+    page.get_by_test_id("queue-row").first.click()
+    expect(page.get_by_role("button", name="Acknowledge")).to_be_visible()
+    expect(page.get_by_test_id("clock-skew").first).to_be_visible()
+    assert page.evaluate(SCAN_COLORS) == []
+    # Acknowledge is the primary action; Escalate is an outline in the alert color.
+    ack = page.get_by_role("button", name="Acknowledge")
+    esc = page.get_by_role("button", name="Escalate")
+    assert ack.evaluate("e => getComputedStyle(e).backgroundColor") == "rgb(230, 233, 236)"
+    assert esc.evaluate("e => getComputedStyle(e).backgroundColor") == "rgba(0, 0, 0, 0)"
+    assert esc.evaluate("e => getComputedStyle(e).color") == "rgb(255, 125, 114)"
+    assert esc.evaluate("e => getComputedStyle(e).borderTopColor") == "rgb(200, 55, 45)"
+
+
+def test_navy_action_buttons(page: Page, console_url: str, ingest: Ingest) -> None:
+    ingest.incident(verdict="ALERT", camera="yard")
+    login(page, console_url)
+    page.get_by_test_id("queue-row").first.click()
+    ack = page.get_by_role("button", name="Acknowledge")
+    esc = page.get_by_role("button", name="Escalate")
+    assert ack.evaluate("e => getComputedStyle(e).backgroundColor") == "rgb(31, 95, 191)"
+    assert esc.evaluate("e => getComputedStyle(e).backgroundColor") == "rgba(0, 0, 0, 0)"
+    assert esc.evaluate("e => getComputedStyle(e).borderTopColor") == "rgb(198, 40, 40)"

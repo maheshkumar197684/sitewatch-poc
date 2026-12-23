@@ -98,7 +98,8 @@ def test_alert_reaches_the_phone_user(stack: Stack, ntfy_url: str) -> None:
                 if found is None:
                     time.sleep(2)
         assert found is not None, f"no push for {iid} within {PUSH_TIMEOUT_S}s"
-        assert found["title"].startswith("ALERT · ") and found["title"].endswith(" · con_yard")
+        assert found["title"].startswith("Wardline · ALERT · ")
+        assert found["title"].endswith(" · con_yard")
         assert found["priority"] == 4  # high
         assert found["tags"] == ["rotating_light"]
         assert "CON-01" in found["message"] and "DEMO TIME" in found["message"]

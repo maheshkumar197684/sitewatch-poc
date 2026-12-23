@@ -77,6 +77,8 @@
   --review-line: #e2b45c;
   --ok-bg: #e9f3ea;
   --ok-line: #8fc293;
+  --warn: #344052;
+  --warn-line: #7d8896;
   --off: #344052;
   --demo: #344052;
   --field-bg: #ffffff;
@@ -139,6 +141,8 @@
   --review-line: #7a5a26;
   --ok-bg: #16231a;
   --ok-line: #2f5a33;
+  --warn: #c4cad0;
+  --warn-line: #5a636d;
   --off: #c4cad0;
   --demo: #c4cad0;
   --field-bg: #0e1114;
@@ -371,14 +375,16 @@ label {
 }
 .badge-skew {
   margin-right: 8px;
-  color: var(--review-ink);
-  border-color: var(--review-line);
-  background: var(--review-bg);
+  color: var(--warn);
+  border-color: var(--warn-line);
+  border-style: dashed;
+  background: transparent;
 }
 .badge-mockup {
-  color: var(--review-ink);
-  border-color: var(--review);
-  background: var(--review-bg);
+  color: var(--warn);
+  border-color: var(--warn-line);
+  border-style: dashed;
+  background: transparent;
   font-size: 0.875rem;
   min-height: 28px;
   padding: 0 12px;
@@ -669,7 +675,7 @@ a.wordmark:hover {
   color: var(--muted);
 }
 .sound.is-pending {
-  color: var(--review-ink);
+  color: var(--warn);
 }
 
 /* ---------- console layout ---------- */
@@ -759,7 +765,7 @@ a.wordmark:hover {
   background: var(--ok);
 }
 .dot-warn {
-  background: var(--review);
+  background: var(--warn);
 }
 .dot-off {
   border: 2px solid var(--off);
@@ -790,7 +796,7 @@ a.wordmark:hover {
   letter-spacing: 0.08em;
 }
 .site-status .warn {
-  color: var(--review-ink);
+  color: var(--warn);
 }
 .site.is-offline .site-name {
   color: var(--text-2);
@@ -1195,18 +1201,23 @@ a.wordmark:hover {
   gap: 0.6rem;
 }
 .btn-ack {
-  background: var(--ok-bg);
-  border-color: var(--ok-line);
+  background: var(--accent-2);
+  border-color: var(--accent-2);
+  color: var(--on-accent);
+  font-weight: 600;
 }
 .btn-ack:hover {
-  background: var(--panel-3);
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 .btn-escalate {
-  background: var(--alert-bg);
-  border-color: var(--alert-line);
+  background: transparent;
+  border-color: var(--alert);
+  color: var(--alert-strong);
+  font-weight: 600;
 }
 .btn-escalate:hover {
-  background: var(--alert-flash);
+  background: var(--alert-bg);
 }
 .btn-false[aria-expanded="true"],
 .btn-escalate[aria-expanded="true"] {
@@ -1495,7 +1506,7 @@ a.wordmark:hover {
 }
 .action-reopened,
 .action-raised {
-  color: var(--review-ink);
+  color: var(--warn);
 }
 .action-created,
 .action-config,
@@ -1527,10 +1538,10 @@ a.wordmark:hover {
   align-items: center;
   gap: 1.2rem;
   padding: 0.9rem 1.2rem;
-  border: 1px solid var(--review-line);
-  border-left: 3px solid var(--review);
+  border: 1px dashed var(--warn-line);
+  border-left: 3px solid var(--warn);
   border-radius: var(--radius);
-  background: var(--review-bg);
+  background: var(--panel);
   color: var(--text-2);
 }
 .setup {
@@ -1904,9 +1915,10 @@ legend {
   background: var(--alert-bg);
 }
 .result-insufficient_sample {
-  color: var(--review-ink);
-  border-color: var(--review-line);
-  background: var(--review-bg);
+  color: var(--warn);
+  border-color: var(--warn-line);
+  border-style: dashed;
+  background: transparent;
 }
 
 /* next phase mockup: tabs and tables */
@@ -1980,9 +1992,9 @@ legend {
 .mock-note {
   margin: 0;
   padding: 0.8rem 1rem;
-  border: 1px solid var(--review-line);
+  border: 1px dashed var(--warn-line);
   border-radius: var(--radius-sm);
-  background: var(--review-bg);
+  background: var(--panel-2);
   color: var(--text-2);
 }
 .table-scroll {
@@ -2304,7 +2316,7 @@ legend {
   font-size: 0.88rem;
 }
 .live-tile.is-stale .live-status {
-  color: var(--review-ink);
+  color: var(--warn);
 }
 .live-large {
   position: fixed;
