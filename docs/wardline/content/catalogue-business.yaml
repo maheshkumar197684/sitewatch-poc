@@ -78,7 +78,7 @@ sections:
       Every incident and every action goes into the audit trail with its time and the
       signed-in account. The audit trail is part of Wardline Pro and Wardline Guarded.
     screenshot: audit-navy.png
-    crop: [268, 270, 1000, 330]
+    crop: [268, 270, 990, 310]
     caption: >-
       The audit trail: each entry with its time, the account or site that acted, the action and
       the incident. Sample data from test footage.
@@ -99,6 +99,12 @@ sections:
     caption: >-
       Noise vs alerts: motion triggers compared with alerts, reviews and dismissed events, for
       all sites. Sample data from test footage.
+    figures:
+      - screenshot: noise-navy.png
+        crop: [258, 664, 980, 345]
+        caption: >-
+          Dismissed events on the same page, each with the reason it was set aside. They are
+          kept for inspection, not shown to the person on watch. Sample data from test footage.
 
   - heading: Every alert explains itself
     new_page: true

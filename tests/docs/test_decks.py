@@ -863,3 +863,47 @@ def test_short_body_is_balanced_vertically(ws: Workspace) -> None:
     space_above = (body.top or 0) - (title.top or 0) - (title.height or 0)
     assert space_above > 914400 * 0.6, "a short list does not hug the title"
     assert (body.height or 0) < 914400 * 2, "the body frame is sized to its text"
+
+
+# --- D5 polish ------------------------------------------------------------------------------
+
+
+def test_fit_check_and_frame_sizing_count_the_bullet_indent(tmp_path: Path) -> None:
+    """A bullet's text wraps in the width right of its indent (marL): a line that fits the
+    frame only without the indent needs two lines."""
+    from pptx.util import Emu, Pt
+
+    from sitewatch.docs.metrics import text_width
+    from sitewatch.docs.pptx_kit import bullet_indent, lines_height
+
+    text = "Wardline console"
+    size = 20.0
+    width_in = text_width(text, size) / 0.90 / 72  # fits on one line without an indent
+    out = _textbox_deck(tmp_path, [text], size, width_in, size * 1.35)
+    assert check_pptx_fit(out) == []
+    prs = Presentation(str(out))
+    para = cast(Any, prs.slides[0].shapes[0]).text_frame.paragraphs[0]
+    para._p.get_or_add_pPr().set("marL", str(bullet_indent(size) * 3))
+    prs.save(str(out))
+    assert check_pptx_fit(out), "the indent leaves too little width for one line"
+    width = int(width_in * 914400)
+    flat = lines_height([(text, size, 0)], width)
+    indented = lines_height([(text, size, 0)], width, indent=bullet_indent(size) * 3)
+    assert indented == pytest.approx(2 * flat, abs=int(Pt(0.5)))
+    assert Emu(flat).pt == pytest.approx(size * 1.30, abs=0.2)
+
+
+def test_text_metrics_do_not_pull_in_the_pdf_renderer() -> None:
+    """metrics, fonts and the DOCX renderer share the font path without importing Playwright."""
+    import subprocess
+    import sys
+
+    code = (
+        "import sys; import sitewatch.docs.metrics, sitewatch.docs.fonts,"
+        " sitewatch.docs.render_docx, sitewatch.docs.render_pptx;"
+        " bad = [m for m in sys.modules"
+        " if m.startswith(('playwright', 'sitewatch.docs.render_pdf'))];"
+        " print(bad); sys.exit(1 if bad else 0)"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout + done.stderr

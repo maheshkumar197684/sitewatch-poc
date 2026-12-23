@@ -6,7 +6,7 @@ from typing import Any
 
 from fontTools.ttLib import TTFont  # pyright: ignore[reportMissingTypeStubs]
 
-from sitewatch.docs.render_pdf import FONTS_DIR
+from sitewatch.docs.assets import FONTS_DIR
 
 README = (
     "IBM Plex Sans and IBM Plex Mono (SIL Open Font License 1.1, see OFL.txt): install these TTF"

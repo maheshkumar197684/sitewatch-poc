@@ -85,11 +85,11 @@ slides:
       that time.
     panels:
       - heading: Construction
-        bullets: ["Perimeter and equipment yard after hours"]
+        bullets: [Person or vehicle in the yard]
       - heading: Warehouse
-        bullets: ["On site after hours, loading dock, doors"]
+        bullets: ["Person on site, lingering at a door"]
       - heading: Retail
-        bullets: ["Inside after closing, the entrance"]
+        bullets: ["Person inside, lingering at the entrance"]
       - heading: Care home
         bullets: [The exit door overnight]
     notes: >-
@@ -170,13 +170,13 @@ slides:
     panels:
       - heading: You provide
         bullets:
-          - One or two cameras at one site
-          - A read-only camera account
-          - A small always-on computer on your camera network
+          - A read-only account on one or two cameras
+          - An always-on computer on your camera network
           - Your monitoring hours and what counts as an alarm
       - heading: You get
         bullets:
-          - A written summary of what Wardline caught and filtered on your cameras
+          - A written summary of what Wardline caught and filtered
+          - Marked as a short test on your cameras
     notes: >-
       A pilot shows what Wardline does on your own cameras, before you choose a package. It
       takes little from your side. We need one or two cameras at one site, and an outdoor

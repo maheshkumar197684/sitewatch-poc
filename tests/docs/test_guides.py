@@ -10,6 +10,7 @@ DOCX tables and pre-cropped pictures, contents with page numbers) are unit-teste
 import io
 import re
 import shutil
+import unicodedata
 import zipfile
 from pathlib import Path
 
@@ -558,7 +559,7 @@ def test_extra_figures_are_validated(ws: Workspace) -> None:
 def test_figure_display_width_rule(tmp_path: Path) -> None:
     Image.new("RGB", (1920, 1080)).save(tmp_path / "s.png")
     full = Figure(tmp_path / "s.png", "c")
-    assert full.display_width_in() == pytest.approx(7.0)
+    assert full.display_width_in() == pytest.approx(3.8 * 1920 / 1080)  # height cap
     narrow = Figure(tmp_path / "s.png", "c", (0, 0, 400, 300), (1920, 1080))
     assert narrow.display_width_in() == pytest.approx(400 / 125)  # 125 px per inch
     tall = Figure(tmp_path / "s.png", "c", (0, 0, 600, 1000), (1920, 1080))
@@ -623,19 +624,71 @@ def test_docx_is_a_twin_of_the_pdf(
     assert _pdf_image_count(pdf) == len(figures)
 
 
-@pytest.mark.parametrize("stem", ["user-guide", "admin-install-guide"])
-def test_pdf_contents_match_the_outline(built: tuple[list[str], Path], stem: str) -> None:
+def _contents_entries(p: Prepared) -> list[str]:
+    """The titles the contents page lists: headings of level 1 and 2, then Sources."""
+    return [s.heading for s in p.sections if s.level <= 2] + (["Sources"] if p.footnotes else [])
+
+
+def _contents_problems(pdf: Path, titles: list[str]) -> list[str]:
+    """Each of ``titles`` must be on the contents pages (up to the page where the first
+    section starts, since the contents may end part way down it) with the page its bookmark
+    points to."""
+    reader = PdfReader(str(pdf))
+    outline = outline_pages(pdf)[1:]  # the first bookmark is the cover title
+    pages = dict(reversed(outline))
+    first = next(page for title, page in outline if title != "Contents")
+    contents = " ".join(page.extract_text() or "" for page in reader.pages[:first])
+    # NFKC undoes the ligatures Chromium sets (the "fi" in "filtered" is one glyph)
+    contents = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", contents))
+    problems: list[str] = []
+    for title in titles:
+        title = " ".join(title.split())
+        if title not in pages:
+            problems.append(f"{title!r} has no bookmark")
+        elif not re.search(re.escape(title) + r"[ .]*" + str(pages[title]) + r"\b", contents):
+            problems.append(f"{title!r} is not on the contents page with page {pages[title]}")
+    return problems
+
+
+@pytest.mark.parametrize(
+    ("which", "stem"), [("user", "user-guide"), ("admin", "admin-install-guide")]
+)
+def test_pdf_contents_match_the_outline(
+    built: tuple[list[str], Path], guides: dict[str, Prepared], which: str, stem: str
+) -> None:
     _, out = built
     pdf = out / f"{stem}.pdf"
-    reader = PdfReader(str(pdf))
-    contents = " ".join(
-        p.extract_text() for p in reader.pages[:3] if "Contents" in (p.extract_text() or "")
+    titles = _contents_entries(guides[which])
+    assert len(titles) > 5
+    assert _contents_problems(pdf, titles) == []
+    # a title the contents page does not list must be reported, not skipped
+    missing = _contents_problems(pdf, [*titles[:2], "A chapter that is not there"])
+    assert missing == ["'A chapter that is not there' has no bookmark"]
+
+
+def test_contents_check_reports_a_title_left_off_the_contents_page(
+    ws: Workspace, chromium: None
+) -> None:
+    """The heading has a bookmark and a page, but the contents page does not list it."""
+    from sitewatch.docs.render_pdf import write_pdf
+
+    doc = DocContent.model_validate(
+        tiny_content(
+            formats=["pdf"],
+            contents=True,
+            sections=[
+                {"heading": "First chapter", "body": "Text."},
+                {"heading": "Deep detail", "level": 3, "body": "Text."},
+            ],
+        )
     )
-    contents = re.sub(r"\s+", " ", contents)
-    for title, page in outline_pages(pdf)[1:]:  # the first bookmark is the cover title
-        if title == "Contents" or title not in contents:
-            continue
-        assert re.search(re.escape(title) + r"[ .]*" + str(page) + r"\b", contents), title
+    out = ws.out / "fixture.pdf"
+    write_pdf(doc, load_brand(ws.brand), ws.screens, out)
+    assert _contents_problems(out, ["First chapter"]) == []
+    page = dict(outline_pages(out))["Deep detail"]
+    assert _contents_problems(out, ["First chapter", "Deep detail"]) == [
+        f"'Deep detail' is not on the contents page with page {page}"
+    ]
 
 
 @pytest.mark.parametrize("stem", ["user-guide", "admin-install-guide"])
@@ -686,3 +739,29 @@ def test_admin_push_accounts_get_their_own_random_passwords(guides: dict[str, Pr
     assert table is not None
     topic = [r for r in table.rows if "".join(x.text for x in r[0]) == "NTFY_TOPIC"]
     assert topic and "Secret" in "".join(x.text for x in topic[0][1])
+
+
+# --- D5 polish ------------------------------------------------------------------------------
+
+
+def test_uncropped_figure_is_sized_by_its_aspect(tmp_path: Path) -> None:
+    """A tall screenshot shown whole is no taller than a cropped one may be."""
+    Image.new("RGB", (600, 1000)).save(tmp_path / "tall.png")
+    tall = Figure(tmp_path / "tall.png", "c")
+    assert tall.display_width_in() == pytest.approx(3.8 * 0.6)
+    Image.new("RGB", (400, 100)).save(tmp_path / "small.png")
+    small = Figure(tmp_path / "small.png", "c")
+    assert small.display_width_in() == pytest.approx(400 / 125)
+
+
+def test_docx_footer_page_number_sits_at_a_right_tab(ws: Workspace) -> None:
+    from docx.enum.text import WD_TAB_ALIGNMENT
+
+    from sitewatch.docs.render_docx import CONTENT_W
+
+    out = _write_fixture_docx(ws, [{"heading": "One", "body": "x"}])
+    footer = Document(str(out)).sections[0].footer.paragraphs[0]
+    stops = list(footer.paragraph_format.tab_stops)
+    assert [(s.alignment, s.position) for s in stops] == [(WD_TAB_ALIGNMENT.RIGHT, CONTENT_W)]
+    assert footer.text.count("\t") == 1
+    assert footer.text.split("\t")[1].startswith("Page ")

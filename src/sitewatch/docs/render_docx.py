@@ -14,16 +14,16 @@ import docx.oxml as _oxml
 from docx import Document
 from docx.document import Document as DocxDocument
 from docx.enum.style import WD_STYLE_TYPE
-from docx.enum.text import WD_BREAK
+from docx.enum.text import WD_BREAK, WD_TAB_ALIGNMENT
 from docx.oxml.ns import qn
 from docx.shared import Inches, Pt, RGBColor
 from docx.styles.style import ParagraphStyle
 from docx.table import Table as DocxTable
 from docx.text.paragraph import Paragraph
 
+from sitewatch.docs.assets import MONO_FAMILY
 from sitewatch.docs.model import Brand, DocContent
 from sitewatch.docs.prepare import Figure, Prepared, PTable, prepare
-from sitewatch.docs.render_pdf import MONO_FAMILY
 from sitewatch.docs.text import Block, Bullets, Code, Note, Para, Run, Runs, Steps
 
 
@@ -350,7 +350,10 @@ def write_docx(doc: DocContent, brand: Brand, screens_dir: Path, out: Path) -> N
     footer.style = _style(word, "Caption")
     guide = doc.kind == "guide"
     if guide:
-        footer.add_run("\t\tPage ")
+        # "Page N" at a right tab on the margin (Caption has no Footer tab stops of its own)
+        tabs: Any = footer.paragraph_format.tab_stops  # python-docx leaves position untyped
+        tabs.add_tab_stop(CONTENT_W, WD_TAB_ALIGNMENT.RIGHT)
+        footer.add_run("\tPage ")
         _field(footer, "PAGE", "1")
 
     word.add_paragraph(brand.product.upper(), style="Subtitle")

@@ -127,7 +127,7 @@ sections:
         - [Retail, RET-01, Person inside the store after close, whole view, none]
         - [Retail, RET-02, Person lingering at the entrance, entrance, "120 s"]
         - [Care home, CARE-01, Person at the exit door overnight, exit_door, none]
-      source: "Source: the rule templates, one file per site type.[^tpl_construction][^tpl_warehouse][^tpl_retail][^tpl_care]"
+      source: "Source: the rule templates, one file per site type.[^tpl_care][^tpl_construction][^tpl_warehouse][^tpl_retail]"
 
   - heading: Network requirements
     new_page: true
@@ -265,7 +265,6 @@ sections:
         the console accepts on four routes only. Operator routes refuse it.[^enrich]
 
   - heading: Packages
-    new_page: true
     body: |
       Wardline Alert and Wardline Pro are self-monitored: alerts go to the customer's own
       staff. Wardline Guarded is fully monitored. Operators at our monitoring center watch the
@@ -292,7 +291,6 @@ sections:
       one or two cameras.
 
   - heading: Coming soon
-    new_page: true
     body: |
       The features below are designed and shown as a clickable mockup on the console's Next
       phase page, which is labeled "not live". Nothing on that page is saved or sent. Until
@@ -305,7 +303,7 @@ sections:
       - alert_routing_editor
       - self_service_zones_rules
     screenshot: next-phase-rules-navy.png
-    crop: [248, 72, 1648, 575]
+    crop: [248, 72, 1648, 480]
     caption: >-
       Next phase (design preview): the rules for a site, with who, where, how long and when.
       Coming soon.

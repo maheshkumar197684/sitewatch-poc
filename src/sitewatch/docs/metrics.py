@@ -15,7 +15,7 @@ from typing import Any
 
 from fontTools.ttLib import TTFont  # pyright: ignore[reportMissingTypeStubs]
 
-from sitewatch.docs.render_pdf import FONTS_DIR
+from sitewatch.docs.assets import FONTS_DIR
 
 FILL = 0.95  # a line may use at most this share of the frame width
 

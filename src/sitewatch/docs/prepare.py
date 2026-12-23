@@ -49,10 +49,9 @@ class Figure:
 
     def display_width_in(self) -> float:
         """Printed width in inches: the text column, no taller than FIGURE_MAX_H_IN and no
-        larger than FIGURE_PX_PER_IN source pixels per inch. Guides use it in PDF and DOCX."""
+        larger than FIGURE_PX_PER_IN source pixels per inch, cropped or whole (so a tall
+        screenshot cannot run off the page). Guides use it in PDF and DOCX."""
         w, h = self.pixel_size()
-        if self.crop is None:
-            return CONTENT_W_IN
         return min(CONTENT_W_IN, FIGURE_MAX_H_IN * w / h, w / FIGURE_PX_PER_IN)
 
     def png_bytes(self) -> bytes:

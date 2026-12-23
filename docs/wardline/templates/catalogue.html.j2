@@ -88,8 +88,10 @@ body.catalogue { --crop-max-h: 5.2in; }
 .crop { overflow: hidden; border: 1px solid var(--line); }
 .crop img { display: block; max-width: none; border: 0; }
 .table-source { font-size: 8.5pt; color: var(--muted); margin: -0.1in 0 0.18in; }
-.catalogue .sources { break-before: page; }
-.sources ol { padding-left: 0.25in; }
+/* The sources follow the last section in two columns instead of taking a page of their own. */
+.catalogue .sources { font-size: 8pt; line-height: 1.35; }
+.catalogue .sources ol { padding-left: 0.25in; column-count: 2; column-gap: 0.35in; }
+.catalogue .sources li { break-inside: avoid; margin-bottom: 0.02in; }
 </style>
 </head>
 <body class="catalogue {{ p.doc.edition }}">
@@ -107,7 +109,7 @@ body.catalogue { --crop-max-h: 5.2in; }
   {% endif %}
   {% for b in s.blocks %}{{ block(b) }}{% endfor %}
   {% if s.table %}{{ table(s.table) }}{% endif %}
-  {% if s.figure %}{{ figure(s.figure) }}{% endif %}
+  {% for f in s.all_figures %}{{ figure(f) }}{% endfor %}
 </section>
 {% endfor %}
 {% if p.footnotes %}

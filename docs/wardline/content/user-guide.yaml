@@ -120,12 +120,15 @@ sections:
       carries the word ALERT. REVIEW is amber and carries its word, so nothing depends on color
       alone.
     screenshot: alerts-navy.png
-    crop: [0, 0, 880, 300]
-    caption: The Navy frame look. Sample data from test footage.
+    crop: [0, 928, 224, 56]
+    caption: The look switch at the foot of the side menu. Sample data from test footage.
     figures:
+      - screenshot: alerts-navy.png
+        crop: [240, 0, 970, 480]
+        caption: Sites and the Incident queue in the Navy frame look. Sample data from test footage.
       - screenshot: alerts-control-room.png
-        crop: [0, 0, 880, 300]
-        caption: The same screen in the Control room look. Sample data from test footage.
+        crop: [240, 0, 970, 480]
+        caption: The same panels in the Control room look. Sample data from test footage.
 
   - heading: Work the alert queue
     body: |
@@ -254,7 +257,9 @@ sections:
   - heading: Follow up an escalated incident
     level: 2
     body: |
-      An escalated incident stays under **Escalated / in progress** on the Alerts page.
+      **Escalated / in progress** on the Alerts page lists the escalated incidents changed in
+      the last 12 hours, at most 50. An incident escalated earlier drops off the list. Its
+      escalation and your note stay on the Audit page.
 
       1. Under **Escalated / in progress**, click the incident.
       2. Read its detail. The note you wrote is on the Audit page.
@@ -268,7 +273,7 @@ sections:
     table:
       columns: [Message, What it means, What to do]
       rows:
-        - ["Verdict changed — review again.", "The incident was raised, for example from REVIEW to ALERT, while you were looking at it. Nothing was saved.", "Look at the incident again, then choose the action."]
+        - ["Verdict changed to ALERT — review again.", "The incident was raised, here from REVIEW to ALERT, while you were looking at it. The message names the new verdict. Nothing was saved.", "Look at the incident again, then choose the action."]
         - ["This incident was auto-closed by the site and cannot be actioned.", The site closed the incident itself., Nothing to do.]
         - ["The selected incident changed — review it and try again.", "You selected another incident while a form was open.", "Select the incident again and repeat the action."]
         - ["Add a note: who you called or what you saw.", The Note box was empty., "Write the note, then click **Confirm**."]

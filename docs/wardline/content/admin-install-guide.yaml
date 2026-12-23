@@ -217,17 +217,19 @@ sections:
       Each site box sends its incidents with its own key. The console keeps only a hash of
       each key, in `config/console/sites.yaml`.
 
-      1. Make sure the site is listed in `config/console/sites.example.yaml` (see "The
-         console's site list").
+      1. Make sure the site is listed in the console's site list (see "The console's site
+         list"). For the first key, that is `config/console/sites.example.yaml`. Once
+         `config/console/sites.yaml` exists, the command reads only `sites.yaml`, so add a
+         site that comes later to `sites.yaml`.[^cli]
       2. Create the key:
 
       ```
       uv run sitewatch new-site-key <site_id>
       ```
 
-      3. Copy the printed key. It is shown once. The command also creates
-         `config/console/sites.yaml` from the example file if it does not exist yet, and
-         writes the key's hash into it.
+      3. Copy the printed key. It is shown once. If `config/console/sites.yaml` does not
+         exist yet, the command first copies it from the example file. It then writes the
+         key's hash into `sites.yaml`.
       4. Put the key in `SITE_API_KEYS` in `.env`, a JSON object of site id to key, in single
          quotes: `SITE_API_KEYS='{"<site_id>": "<site-key>"}'`.
       5. Repeat for every site.
@@ -445,7 +447,8 @@ sections:
       The console knows each site from `config/console/sites.yaml`, made from
       `config/console/sites.example.yaml`: `site_id`, `name`, `site_type`, `timezone` and
       `key_hash`. The `key_hash` is written by `sitewatch new-site-key`. A site with an empty
-      `key_hash` cannot send anything.[^console_sites]
+      `key_hash` cannot send anything.[^console_sites] After the first key, edit `sites.yaml`
+      itself: the example file is copied only while `sites.yaml` does not exist.[^cli]
 
   - heading: How changes take effect
     level: 2
@@ -784,7 +787,6 @@ sections:
         - ["Audit shows \"push failed\"", "All retries failed, the error was a client error, or the console restarted mid-send.", "The incident is in the console as usual. Check the push server and its settings."]
 
   - heading: Command reference
-    new_page: true
     body: |
       All commands run from the installation folder.[^cli]
     table:

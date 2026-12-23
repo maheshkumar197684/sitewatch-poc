@@ -8,16 +8,13 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoes
 from markupsafe import Markup
 from playwright.sync_api import sync_playwright
 
+from sitewatch.docs.assets import FONTS_DIR, MONO_FAMILY
 from sitewatch.docs.model import Brand, DocContent
 from sitewatch.docs.prepare import Prepared, prepare
 
 REPO = Path(__file__).resolve().parents[3]
 TEMPLATES_DIR = REPO / "docs" / "wardline" / "templates"
-FONTS_DIR = Path(__file__).resolve().parents[1] / "console" / "static" / "fonts"
 PLEX_WEIGHTS = {400: "Regular", 500: "Medium", 600: "SemiBold", 700: "Bold"}
-
-
-MONO_FAMILY = "IBM Plex Mono"
 
 
 def font_face_css(family: str = "IBM Plex Sans") -> str:
