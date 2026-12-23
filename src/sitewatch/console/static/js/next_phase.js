@@ -30,13 +30,21 @@
   };
 
   const renderers = {};
+  // Panels are built once and kept, so focus, typed input and status messages survive tab
+  // switches, role changes and the seed arriving. A renderer may return a function that
+  // refreshes only its seed-dependent part.
+  const built = {};
+  const seedTabs = {};
 
   function canUse(role, tab) {
     return (ROLE_ACCESS[role] || []).indexOf(tab) !== -1;
   }
 
-  function registerTab(name, render) {
+  // usesSeed: true asks for a rebuild when the seed arrives after the panel was built; a
+  // renderer may instead return a function that refreshes only its seed-dependent part.
+  function registerTab(name, render, opts) {
     renderers[name] = render;
+    seedTabs[name] = !!(opts && opts.usesSeed);
   }
 
   function el(tag, props, children) {
@@ -100,14 +108,32 @@
       const panel = panelEl(name);
       const active = name === state.tab;
       panel.hidden = !active;
-      if (active) {
+      if (active && !built[name]) buildPanel(name, panel);
+    });
+  }
+
+  function buildPanel(name, panel) {
+    const fn = renderers[name];
+    const info = { seeded: state.seed !== null, refresh: null };
+    built[name] = info;
+    if (fn) {
+      const r = fn(panel, state);
+      if (typeof r === "function") info.refresh = r;
+    } else {
+      panel.appendChild(el("section", { class: "card" }, [el("p", { class: "muted", text: "This screen is not built yet." })]));
+    }
+  }
+
+  function seedArrived() {
+    TABS.forEach(function (name) {
+      const info = built[name];
+      if (!info) return;
+      if (info.refresh) {
+        info.refresh();
+      } else if (seedTabs[name] && !info.seeded) {
+        const panel = panelEl(name);
         panel.replaceChildren();
-        const fn = renderers[name];
-        if (fn) {
-          fn(panel, state);
-        } else {
-          panel.appendChild(el("section", { class: "card" }, [el("p", { class: "muted", text: "This screen is not built yet." })]));
-        }
+        buildPanel(name, panel);
       }
     });
   }
@@ -190,11 +216,10 @@
   // --- Users ------------------------------------------------------------------------------
 
   registerTab("Users", function (panel, st) {
-    const siteNames = st.seed && st.seed.sites ? st.seed.sites.map(function (s) { return s.name; }) : [];
-    const note = seedNote(st.seed);
-
     const body = el("tbody");
-    st.users.forEach(function (u) {
+    function fillRows() {
+      body.replaceChildren();
+      st.users.forEach(function (u) {
       const msg = el("span", { class: "mock-status", role: "status", "aria-live": "polite" });
       const reset = el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "Reset password" });
       reset.setAttribute("aria-label", "Reset password for " + u.name);
@@ -210,7 +235,9 @@
           el("td", null, [reset, msg]),
         ])
       );
-    });
+      });
+    }
+    fillRows();
     const table = el("table", { class: "table" }, [
       el("thead", null, [
         el("tr", null, ["Name", "Email", "Role", "Sites", "Actions"].map(function (h) {
@@ -224,15 +251,25 @@
       return el("option", { text: r });
     }));
     const sitesBox = el("fieldset", { class: "mock-sites" }, [el("legend", { text: "Sites" })]);
-    if (siteNames.length) {
-      siteNames.forEach(function (n, i) {
-        const id = "mock-user-site-" + i;
-        sitesBox.appendChild(
-          el("label", { class: "day", for: id }, [el("input", { type: "checkbox", id: id, value: n }), el("span", { text: n })])
-        );
-      });
-    } else {
-      sitesBox.appendChild(el("p", { class: "muted", text: "No sites to choose from." }));
+    const noteBox = el("div");
+    function fillSeed() {
+      const siteNames = st.seed && st.seed.sites ? st.seed.sites.map(function (s) { return s.name; }) : [];
+      const ticked = {};
+      sitesBox.querySelectorAll("input:checked").forEach(function (i) { ticked[i.value] = true; });
+      sitesBox.replaceChildren(el("legend", { text: "Sites" }));
+      noteBox.replaceChildren();
+      const note = seedNote(st.seed);
+      if (note) noteBox.appendChild(note);
+      if (siteNames.length) {
+        siteNames.forEach(function (n, i) {
+          const id = "mock-user-site-" + i;
+          const box = el("input", { type: "checkbox", id: id, value: n });
+          box.checked = !!ticked[n];
+          sitesBox.appendChild(el("label", { class: "day", for: id }, [box, el("span", { text: n })]));
+        });
+      } else {
+        sitesBox.appendChild(el("p", { class: "muted", text: st.seed ? "No sites to choose from." : "Loading sites…" }));
+      }
     }
     const nameIn = el("input", { id: "mock-user-name", type: "text", required: "" });
     const emailIn = el("input", { id: "mock-user-email", type: "email", required: "" });
@@ -254,16 +291,20 @@
         role: roleSel.value,
         sites: picked.length ? picked : ["No sites yet"],
       });
-      render();
+      fillRows();
+      form.reset();
+      nameIn.focus();
     });
 
-    if (note) panel.appendChild(note);
+    panel.appendChild(noteBox);
     panel.appendChild(el("section", { class: "card" }, [el("h2", { text: "Users" }), el("div", { class: "table-scroll" }, [table])]));
     panel.appendChild(el("section", { class: "card" }, [
       el("h2", { text: "Add user" }),
       el("p", { class: "muted small", text: "Mockup: the password is not stored or sent anywhere." }),
       form,
     ]));
+    fillSeed();
+    return fillSeed;
   });
 
   // --- Sites ------------------------------------------------------------------------------
@@ -282,6 +323,8 @@
   }
 
   registerTab("Sites", function (panel, st) {
+    function fill() {
+    panel.replaceChildren();
     if (!st.seed) {
       panel.appendChild(el("p", { class: "muted", text: "Loading sites…" }));
       return;
@@ -312,6 +355,9 @@
       ]);
       panel.appendChild(card);
     });
+    }
+    fill();
+    return fill;
   });
 
   // --- start ------------------------------------------------------------------------------
@@ -342,7 +388,7 @@
       })
       .then(function (seed) {
         state.seed = seed;
-        render();
+        seedArrived();
       });
   });
 })();

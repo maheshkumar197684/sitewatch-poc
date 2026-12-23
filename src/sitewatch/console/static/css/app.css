@@ -1734,3 +1734,14 @@ legend {
 .card h2 {
   overflow-wrap: anywhere;
 }
+.mock-sites {
+  min-width: 0;
+}
+.mock-sites .day {
+  max-width: 100%;
+  min-width: 0;
+}
+.mock-sites .day span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

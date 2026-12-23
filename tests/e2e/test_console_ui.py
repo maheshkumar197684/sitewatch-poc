@@ -486,7 +486,7 @@ def test_mockup_users_add(page: Page, console_url: str) -> None:
         expect(panel.get_by_text(name, exact=True)).to_be_visible()
     rows = panel.locator("tbody tr")
     expect(rows).to_have_count(3)
-    panel.get_by_label("Name").fill("Dana Dispatcher")
+    panel.get_by_label("Name", exact=True).fill("Dana Dispatcher")
     panel.get_by_label("Email").fill("dana@example.com")
     panel.get_by_label("Role").select_option("Supervisor")
     panel.get_by_label("Warehouse A").check()
@@ -547,3 +547,85 @@ def test_mockup_seed_error_shows_note_not_breakage(page: Page, console_url: str)
             page.get_by_role("note").filter(has_text="Site configuration not available")
         ).to_be_visible()
     expect(page.locator("#panel-users tbody tr")).to_have_count(3)
+
+
+def _no_sideways_scroll(page: Page) -> bool:
+    return bool(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
+
+
+def test_mockup_long_content_scrolls_inside_cards(page: Page, console_url: str) -> None:
+    long_site = "Very long site name " * 10 + "X" * 200
+    long_cam = "cam_" + "y" * 200
+    seed = {
+        "error": None,
+        "sites": [
+            {
+                "site_id": "long-1",
+                "name": long_site,
+                "site_type": "warehouse",
+                "timezone": "America/Chicago",
+                "schedule": [{"days": [], "start": "18:00", "end": "06:00"}],
+                "cameras": [
+                    {
+                        "name": f"{long_cam}{i}",
+                        "zones": ["z" * 120, "door"],
+                        "snapshot_incident_id": None,
+                    }
+                    for i in range(25)
+                ],
+                "rules": [],
+            }
+        ],
+    }
+    page.route("**/api/v1/mockup/setup", lambda route: route.fulfill(json=seed))
+    open_mockup(page, console_url)
+    tab(page, "Sites").click()
+    expect(page.locator("[data-testid=mock-site]")).to_have_count(1)
+    assert _no_sideways_scroll(page)
+    assert page.evaluate(
+        "(() => { const t = document.querySelector('#panel-sites .table-scroll');"
+        " return t.scrollWidth > t.clientWidth; })()"
+    )
+    tab(page, "Users").click()
+    panel = page.locator("#panel-users")
+    panel.get_by_label("Name", exact=True).fill("N" * 220)
+    panel.get_by_label("Email").fill("e" * 200 + "@example.com")
+    panel.get_by_role("button", name="Add user").click()
+    expect(panel.locator("tbody tr")).to_have_count(4)
+    assert _no_sideways_scroll(page)
+    assert page.evaluate(
+        "(() => { const t = document.querySelector('#panel-users .table-scroll');"
+        " return t.scrollWidth > t.clientWidth; })()"
+    )
+
+
+def test_mockup_focus_and_state_survive_rerenders(page: Page, console_url: str) -> None:
+    held: list[Route] = []
+    page.route("**/api/v1/mockup/setup", lambda route: held.append(route))
+    open_mockup(page, console_url)
+    login_panel = page.locator("#panel-login")
+    login_panel.get_by_label("User").fill("half-typed")
+    login_panel.get_by_role("button", name="Sign in").click()
+    expect(login_panel.get_by_text("Signed in as Admin (mockup)")).to_be_visible()
+    tab(page, "Users").click()
+    users = page.locator("#panel-users")
+    users.locator("tbody tr").first.get_by_role("button", name="Reset password").click()
+    users.get_by_label("Name", exact=True).fill("Half Typed")
+    page.get_by_label("Viewing as").select_option("Supervisor")
+    page.get_by_label("Viewing as").select_option("Admin")
+    tab(page, "Users").click()
+    # The seed arrives only now; nothing the user did may be wiped.
+    assert len(held) == 1
+    held[0].continue_()
+    expect(users.get_by_label("Warehouse A")).to_be_visible()
+    expect(users.locator("tbody tr").first).to_contain_text("Temporary password sent (mockup)")
+    expect(users.get_by_label("Name", exact=True)).to_have_value("Half Typed")
+    tab(page, "Login").click()
+    expect(login_panel.get_by_text("Signed in as Admin (mockup)")).to_be_visible()
+    expect(login_panel.get_by_label("User")).to_have_value("half-typed")
+    tab(page, "Users").click()
+    users.get_by_label("Email").fill("half@example.com")
+    users.get_by_role("button", name="Add user").click()
+    expect(users.locator("tbody tr")).to_have_count(4)
+    expect(users.get_by_label("Name", exact=True)).to_be_focused()
+    expect(users.get_by_label("Name", exact=True)).to_have_value("")
