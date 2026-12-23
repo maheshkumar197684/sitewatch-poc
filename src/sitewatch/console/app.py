@@ -29,7 +29,6 @@ from sitewatch.console.settings import ConsoleSettings, load_sites
 from sitewatch.console.web import install_web
 from sitewatch.logging_utils import setup_logging
 
-
 _QUIET_PATHS = ("/api/v1/ingest/live/", "/api/v1/live/")
 
 
