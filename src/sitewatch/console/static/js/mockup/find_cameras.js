@@ -154,7 +154,7 @@
       });
 
       panel.appendChild(el("p", { class: "mock-note", text: "Mockup: no network scan happens." }));
-      panel.appendChild(el("p", { class: "mock-status", role: "status", "aria-live": "polite", text: "Found " + DEVICES.length + " devices (mockup)" }));
+      panel.appendChild(el("p", { class: "mock-status", role: "status", "aria-live": "polite", text: "Found " + M.plural(DEVICES.length, "device") + " (mockup)" }));
       panel.appendChild(el("div", { class: "table-scroll find-scroll" }, [table]));
       panel.appendChild(
         el("p", { class: "muted small", text: "Some cameras do not answer a scan (older models, or the standard switched off). Add those by hand in the camera list." })

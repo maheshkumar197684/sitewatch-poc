@@ -942,3 +942,107 @@ def test_mockup_layout_is_dense_and_aligned(page: Page, console_url: str, look: 
     assert frame and tools and tools["x"] > frame["x"] + frame["width"], (frame, tools)
     assert frame["y"] + frame["height"] <= 1080, frame
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+# ---------- R3 fix round 1: customer copy and counts ------------------------------------------
+
+POC = re.compile(r"proof of concept|\bPoC\b", re.IGNORECASE)
+
+
+def test_mockup_has_no_proof_of_concept_wording(page: Page, console_url: str) -> None:
+    open_mockup_in(page, console_url, "navy")
+    banner = page.locator(".mockup-banner")
+    expect(banner.locator(".badge-mockup")).to_have_text("Next phase — not live")
+    expect(banner.locator("p")).to_have_text(
+        "Mockup: nothing is saved, and a reload resets it. "
+        "Sites, cameras and rules come from your current setup."
+    )
+    for state in mockup_states(page):
+        text = page.locator("html").evaluate(
+            """root => root.innerText + " " + [...root.querySelectorAll("*")].flatMap(e =>
+              ["aria-label", "title", "alt", "placeholder"].map(a => e.getAttribute(a) || ""))
+              .join(" ")"""
+        )
+        assert not POC.search(text), (state, POC.findall(text))
+
+
+def _rule(rid: str, cameras: list[str]) -> dict[str, object]:
+    return {
+        "id": rid, "description": "", "kind": "alert", "objects": ["person"], "zones": [],
+        "cameras": cameras, "min_duration_s": 5, "min_score": 0.5,
+        "verdict_on_match": "ALERT", "priority": "high", "schedule": None,
+    }  # fmt: skip
+
+
+COUNT_SEED = {
+    "error": None,
+    "sites": [
+        {
+            "site_id": "one", "name": "One Camera", "site_type": "retail",
+            "timezone": "America/Chicago", "schedule": [],
+            "cameras": [{"name": "solo", "zones": ["door"], "snapshot_incident_id": None}],
+            "rules": [_rule("ONE-01", [])],
+        },
+        {
+            "site_id": "three", "name": "Three Cameras", "site_type": "warehouse",
+            "timezone": "America/Chicago", "schedule": [],
+            "cameras": [
+                {"name": n, "zones": ["a", "b"], "snapshot_incident_id": None}
+                for n in ("dock_1", "dock_2", "yard")
+            ],
+            "rules": [_rule("THR-01", []), _rule("THR-02", [])],
+        },
+        {
+            "site_id": "none", "name": "No Cameras", "site_type": "care",
+            "timezone": "America/Chicago", "schedule": [], "cameras": [], "rules": [],
+        },
+    ],
+}  # fmt: skip
+
+
+def test_mockup_counts_are_pluralized(page: Page, console_url: str) -> None:
+    page.route("**/api/v1/mockup/setup", lambda route: route.fulfill(json=COUNT_SEED))
+    open_mockup_in(page, console_url, "navy")
+    plural = page.evaluate(
+        """() => { const p = window.SiteWatchMockup.plural;
+          return [p(0, "camera"), p(1, "camera"), p(2, "camera"), p(1, "alert route")]; }"""
+    )
+    assert plural == ["0 cameras", "1 camera", "2 cameras", "1 alert route"]
+    mock_tab(page, "Sites").click()
+    cards = page.get_by_test_id("mock-site")
+    one, three, none = (
+        cards.filter(has=page.get_by_role("heading", name=n, exact=True))
+        for n in ("One Camera", "Three Cameras", "No Cameras")
+    )
+    expect(one.locator(".mock-search p")).to_have_text("Showing 1 of 1 camera")
+    expect(three.locator(".mock-search p")).to_have_text("Showing 3 of 3 cameras")
+    expect(none.locator(".mock-search p")).to_have_text("0 cameras")
+    three.get_by_label("Search cameras").fill("dock")
+    expect(three.locator(".mock-search p")).to_have_text("Showing 2 of 3 cameras")
+    three.get_by_label("Search cameras").fill("yard")
+    expect(three.locator(".mock-search p")).to_have_text("Showing 1 of 3 cameras")
+    one.get_by_label("Search cameras").fill("nothing")
+    expect(one.locator(".mock-search p")).to_have_text("Showing 0 of 1 camera")
+    # Delete warnings count zones, rules and routes the same way.
+    one.get_by_role("button", name="Delete One Camera").click()
+    expect(one.locator(".mock-warning")).to_have_text(
+        "Deleting One Camera also removes its 1 zone, 1 rule and 0 alert routes from this view."
+    )
+    one.get_by_role("button", name="Cancel").click()
+    three.get_by_role("button", name="Delete Three Cameras").click()
+    expect(three.locator(".mock-warning")).to_contain_text("its 6 zones, 2 rules and 0 alert")
+    three.get_by_role("button", name="Cancel").click()
+    # The camera list in the site editor.
+    none.get_by_role("button", name="Edit No Cameras").click()
+    editor = none.locator(".cam-editor")
+    expect(editor.locator(".mock-search p")).to_have_text("0 cameras")
+    editor.get_by_label("Add camera", exact=True).fill("first_cam")
+    editor.get_by_role("button", name="Add camera").click()
+    expect(editor.locator(".mock-search p")).to_have_text("Showing 1 of 1 camera")
+    none.get_by_role("button", name="Cancel", exact=True).click()
+    one.get_by_role("button", name="Edit One Camera").click()
+    editor = one.locator(".cam-editor")
+    editor.get_by_role("button", name="Remove camera solo").click()
+    expect(editor.locator(".mock-warning")).to_have_text(
+        "Removing solo also removes its 1 zone from this view."
+    )

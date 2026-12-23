@@ -219,6 +219,16 @@
 
   // --- shared helpers used by the per-tab files ---------------------------------------------
 
+  // "1 camera", "0 cameras", "3 cameras". Only regular plurals are used in the mockup.
+  function plural(n, word) {
+    return n + " " + (n === 1 ? word : word + "s");
+  }
+
+  // "Showing 2 of 3 cameras" while filtering, "0 cameras" when there are none.
+  function showing(shown, total, word) {
+    return total ? "Showing " + shown + " of " + plural(total, word) : plural(0, word);
+  }
+
   const ALL_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 
   // Schedules arrive as "18:00" wall-clock times (site local); shown US style, "6:00 PM – 6:00 AM".
@@ -410,7 +420,7 @@
     el: el, field: field, seedNote: seedNote, hours: hours, svgEl: svgEl, seedSites: seedSites,
     selectOf: selectOf, waiting: waiting, siteOptions: siteOptions, sensitivityOf: sensitivityOf,
     whereOf: whereOf, rangeField: rangeField, ticked: ticked, ROLES: ROLES, CHANNELS: CHANNELS,
-    FIXED_SENTENCE: FIXED_SENTENCE, FRAME_W: FRAME_W, FRAME_H: FRAME_H,
+    FIXED_SENTENCE: FIXED_SENTENCE, FRAME_W: FRAME_W, FRAME_H: FRAME_H, plural: plural, showing: showing,
   };
 
   document.addEventListener("DOMContentLoaded", function () {

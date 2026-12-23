@@ -61,12 +61,12 @@
         r.li.hidden = !ok;
         if (ok) shown += 1;
       });
-      count.textContent = "Showing " + shown + " of " + rows.length + " cameras";
+      count.textContent = M.showing(shown, rows.length, "camera");
     }
     function removeWarning(row) {
       const gone = removed.map(function (r) { return r.cam.name; }).concat(row.cam ? [row.cam.name] : []);
       const zones = row.cam ? row.cam.zones.length : 0;
-      let text = "Removing " + (row.input.value.trim() || "this camera") + " also removes its " + zones + " zones from this view.";
+      let text = "Removing " + (row.input.value.trim() || "this camera") + " also removes its " + M.plural(zones, "zone") + " from this view.";
       const orphans = ((site && site.rules) || []).filter(function (r) {
         return r.cameras && r.cameras.length > 0 && r.cameras.every(function (n) { return gone.indexOf(n) !== -1; });
       }).map(function (r) { return r.rule_id; });
@@ -241,7 +241,7 @@
           tr.hidden = !ok;
           if (ok) shown += 1;
         });
-        camCount.textContent = "Showing " + shown + " of " + site.cameras.length + " cameras";
+        camCount.textContent = M.showing(shown, site.cameras.length, "camera");
       }
       camSearch.addEventListener("input", filterCams);
       const camTable = el("table", { class: "table" }, [
@@ -268,7 +268,7 @@
 
       find.addEventListener("click", function () {
         M.findCameras(site, st, card, function (n) {
-          live.textContent = n + (n === 1 ? " camera" : " cameras") + " added (mockup)";
+          live.textContent = M.plural(n, "camera") + " added (mockup)";
           st.usersStale = true;
           invalidate("Zones", "Rules", "Alert routing");
           fill();
@@ -330,8 +330,8 @@
       del.addEventListener("click", function () {
         const routes = st.routes.filter(function (r) { return r.sites !== "all" && r.sites.indexOf(site.site_id) !== -1; }).length;
         const warning =
-          "Deleting " + site.name + " also removes its " + zoneCount(site) + " zones, " + site.rules.length +
-          " rules and " + routes + " alert routes from this view.";
+          "Deleting " + site.name + " also removes its " + M.plural(zoneCount(site), "zone") + ", " +
+          M.plural(site.rules.length, "rule") + " and " + M.plural(routes, "alert route") + " from this view.";
         confirmDelete(card, site.name, function () {
           st.sites.splice(st.sites.indexOf(site), 1);
           // A route for all sites stays; a route that only named this site goes with it.

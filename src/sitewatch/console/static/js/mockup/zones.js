@@ -74,7 +74,7 @@
       }
       fillList();
       const placed = b.draft.length
-        ? b.draft.length + (b.draft.length === 1 ? " point" : " points") + " placed"
+        ? M.plural(b.draft.length, "point") + " placed"
         : "Click the frame to place points.";
       count.textContent = b.redraw ? "Redrawing " + b.redraw + ". " + placed : placed;
     }
@@ -105,7 +105,7 @@
       if (!cam) return;
       cam.zones.slice().forEach(function (name) {
         const shape = shapeOf(name);
-        const detail = shape ? shape.points.length + " points" : "existing configuration";
+        const detail = shape ? M.plural(shape.points.length, "point") : "existing configuration";
         const label = el("span", { class: "zone-name", text: name + " (" + detail + ")" });
         const rename = adminOnly(el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "Rename", "aria-label": "Rename " + name }));
         const redraw = adminOnly(el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "Redraw", "aria-label": "Redraw " + name }));
