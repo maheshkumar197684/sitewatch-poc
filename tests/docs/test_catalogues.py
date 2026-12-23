@@ -4,6 +4,7 @@ Builds the real content files against the real brand.yaml and screenshots, then 
 structure the plan asks for, the footnote rule for numbers, and the writing rules.
 """
 
+import html
 import re
 import shutil
 from pathlib import Path
@@ -85,8 +86,14 @@ def _units(s: PSection) -> list[tuple[str, Runs]]:
 
     walk(s.blocks)
     if s.table is not None:
+        # A table's source line (one per table) covers every row of that table.
+        source: Runs = s.table.source or ()
         units.append(("table header", tuple(r for cell in s.table.columns for r in cell)))
-        units.extend(("table row", tuple(r for cell in row for r in cell)) for row in s.table.rows)
+        units.extend(
+            ("table row", (*(r for cell in row for r in cell), *source)) for row in s.table.rows
+        )
+        if source:
+            units.append(("table source", source))
     if s.figure is not None:
         units.append(("caption", (Run(s.figure.caption),)))
     return units
@@ -275,7 +282,7 @@ def test_technical_footnotes_name_existing_repo_files(docs: dict[str, Prepared])
 def test_technical_rule_waits_match_the_templates(docs: dict[str, Prepared]) -> None:
     s = _section(docs["technical"], "rules")
     assert s.table is not None
-    rows = {plain(row[1]): plain(row[-1]) for row in s.table.rows}
+    rows = {plain(row[1]): _norm(plain(row[-1])) for row in s.table.rows}
     for tpl in sorted((REPO / "config" / "rules" / "templates").glob("*.yaml")):
         for rule in yaml.safe_load(tpl.read_text(encoding="utf-8"))["rules"]:
             assert rule["id"] in rows, rule["id"]
@@ -393,3 +400,188 @@ def test_other_kinds_keep_the_base_template(ws: Workspace) -> None:
     doc = DocContent.model_validate(tiny_content())
     html = build_html(prepare(doc, load_brand(ws.brand), ws.screens))
     assert 'class="cover"' in html and "cat-cover" not in html
+
+
+# --- fix round 1 ------------------------------------------------------------------------------
+
+RECORDED = "Recorded video stays on site; only each incident's short clip goes to the console."
+OUTBOUND = (
+    "The site box only makes outbound connections. In the reference installation the site box"
+    " and console run on the same host. When they run on separate hosts, the link must be"
+    " protected with HTTPS, which is configured during installation; this reference stack does"
+    " not include it."
+)
+PUSH_EXCEPTION = (
+    "The one exception is the push server, which phones must reach: it listens only on loopback"
+    " or a Tailscale address, never on all interfaces, and requires a login."
+)
+ONE_SIGN_IN = (
+    "Today each console has one operator sign-in; separate accounts come with User management"
+    " (Coming soon)."
+)
+OUTAGE = (
+    "In a test with synthetic events on our reference stack, an alert raised while the console"
+    " was down for 10 minutes arrived after the console restarted; the outbox emptied and nothing"
+    " was dropped. It does not cover events that happen while the site box itself is down or"
+    " restarting."
+)
+NO_EXPIRY = (
+    "No automatic expiry in this release: incident snapshots, clips and audit entries stay on"
+    " the console until removed."
+)
+PACKAGE_RULES = (
+    "Wardline Alert uses the starting rules for your site type, set up by our team. Wardline Pro"
+    " and Guarded add custom zones and rules, also configured by our team."
+)
+
+
+def _text(docs: dict[str, Prepared], edition: str) -> str:
+    return _norm(_all_text(docs[edition]))
+
+
+def test_no_continuous_recordings_claim(built: tuple[list[str], Path]) -> None:
+    assert "continuous recordings" not in REAL_BRAND.read_text(encoding="utf-8").casefold()
+    _, out = built
+    for pdf in sorted(out.glob("*.pdf")):
+        assert "continuous recordings" not in _norm(pdf_text(pdf)).casefold(), pdf.name
+    assert "Any recorded video stays on the site box." in _norm(
+        pdf_text(out / "catalogue-business.pdf")
+    )
+
+
+def test_recorded_video_statement(docs: dict[str, Prepared]) -> None:
+    assert RECORDED in _text(docs, "business")
+    assert RECORDED in _text(docs, "technical")
+    svg = (TEMPLATES_DIR / "diagrams" / "site-flow.svg").read_text(encoding="utf-8")
+    labels = html.unescape(" ".join(re.findall(r"<text[^>]*>([^<]*)</text>", svg)))
+    assert RECORDED in labels
+    assert "Video stays on site." not in labels
+
+
+def test_outbound_link_wording(docs: dict[str, Prepared]) -> None:
+    text = _text(docs, "technical")
+    assert OUTBOUND in text
+    assert "outbound https" not in text.casefold()
+    svg = (TEMPLATES_DIR / "diagrams" / "architecture.svg").read_text(encoding="utf-8")
+    assert "Outbound HTTPS" not in svg and ">Outbound only<" in svg
+
+
+def test_push_server_is_the_published_exception(docs: dict[str, Prepared]) -> None:
+    text = _text(docs, "technical")
+    assert text.count(PUSH_EXCEPTION) >= 2  # network requirements and security
+    assert "served without a login" in text and "deleted within 1 hour" in text
+
+
+def test_audit_names_the_signed_in_account_not_a_person(docs: dict[str, Prepared]) -> None:
+    business, technical = _text(docs, "business"), _text(docs, "technical")
+    assert "with its time and the signed-in account" in business
+    assert "part of Wardline Pro and Wardline Guarded" in business
+    assert ONE_SIGN_IN in technical
+    for text in (business, technical):
+        assert "name of the user" not in text and "who handled" not in text
+
+
+def test_outage_test_wording(docs: dict[str, Prepared]) -> None:
+    assert OUTAGE in _text(docs, "technical")
+
+
+def test_sizing_guidance_rows(docs: dict[str, Prepared]) -> None:
+    s = _section(docs["technical"], "Hardware sizing")
+    assert s.table is not None
+    rows = [_norm(" ".join(plain(c) for c in row)) for row in s.table.rows]
+    pi4 = next(r for r in rows if "4 GB" in r and "Pi 5" not in r)
+    assert "Guidance only, not yet tested: at most 2 to 3 sub-streams" in pi4
+    assert "Guidance:" in next(r for r in rows if "20 or more cameras" in r)
+
+
+def test_console_retention_has_no_expiry(docs: dict[str, Prepared]) -> None:
+    assert NO_EXPIRY in _text(docs, "technical")
+
+
+@pytest.mark.parametrize("edition", ["business", "technical"])
+def test_package_rules_wording(docs: dict[str, Prepared], edition: str) -> None:
+    text = _text(docs, edition)
+    assert PACKAGE_RULES in text
+    assert "a detected person is never dismissed" in text
+    assert "never simply dismissed" not in text
+
+
+def test_technical_minor_wording(docs: dict[str, Prepared]) -> None:
+    text = _text(docs, "technical")
+    assert "or a recorded test result" in text
+    assert "Live video (Coming soon) will be relayed" in text
+    raw = TECHNICAL.read_text(encoding="utf-8")
+    assert "6:00\u00a0PM" in raw and "6:00 PM" not in raw
+    assert "640\u00a0x\u00a0360" in raw and "640 x 360" not in raw
+    assert "Hailo\u20118L" in raw and "Hailo-8L" not in raw
+    svg = (TEMPLATES_DIR / "diagrams" / "architecture.svg").read_text(encoding="utf-8")
+    assert "CENTRAL SERVICE AND PHONES" in svg
+
+
+def test_business_minor_wording(docs: dict[str, Prepared]) -> None:
+    text = _text(docs, "business")
+    assert "Nobody has to guess" not in text
+    assert "Here is what we need from you." in text
+    assert "These screens are designed and shown as a preview; they are not available yet." in text
+
+
+def test_security_bullets_cite_their_sources() -> None:
+    raw = TECHNICAL.read_text(encoding="utf-8")
+    site_keys = re.search(r"\*\*Site keys\.\*\*.*?(?=\n      - )", raw, re.S)
+    audit = re.search(r"\*\*Audit trail\.\*\*.*?(?=\n      - )", raw, re.S)
+    assert site_keys and "[^spec_poc]" in site_keys.group(0)
+    assert audit and "[^enrich]" in audit.group(0)
+
+
+def test_tables_with_one_source_use_a_source_line(docs: dict[str, Prepared]) -> None:
+    for word in ("Detection and rules", "Software components"):
+        t = _section(docs["technical"], word).table
+        assert t is not None and t.source, word
+        assert not any(r.sup for row in t.rows for cell in row for r in cell), word
+
+
+# --- figure crops -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("edition", ["business", "technical"])
+def test_each_edition_keeps_one_full_ui_shot(docs: dict[str, Prepared], edition: str) -> None:
+    figures = [s.figure for s in docs[edition].sections if s.figure is not None]
+    assert any(f.crop is None for f in figures)
+
+
+def test_business_screenshots_are_cropped_to_their_captions(docs: dict[str, Prepared]) -> None:
+    crops = {
+        s.figure.path.name: s.figure.crop for s in docs["business"].sections if s.figure is not None
+    }
+    for name in ("alerts-new-alert-navy.png", "noise-navy.png", "alerts-escalated-navy.png"):
+        assert crops.get(name) is not None, name
+
+
+def test_crop_renders_a_clip_box(ws: Workspace) -> None:
+    doc = DocContent.model_validate(
+        _catalogue(screenshot="alerts-navy.png", caption="Alerts", crop=[10, 20, 100, 50])
+    )
+    html = build_html(prepare(doc, load_brand(ws.brand), ws.screens))
+    assert 'class="crop"' in html and "aspect-ratio: 100 / 50" in html
+
+
+def test_crop_outside_the_image_is_an_error(ws: Workspace) -> None:
+    doc = DocContent.model_validate(
+        _catalogue(screenshot="alerts-navy.png", caption="Alerts", crop=[100, 0, 200, 50])
+    )
+    with pytest.raises(BuildError, match="crop"):
+        prepare(doc, load_brand(ws.brand), ws.screens)
+
+
+def test_crop_needs_a_screenshot_and_is_pdf_only(ws: Workspace) -> None:
+    with pytest.raises(BuildError):
+        load_content(ws.write_content(_catalogue(crop=[0, 0, 10, 10])))
+    doc = _catalogue(screenshot="alerts-navy.png", caption="Alerts", crop=[0, 0, 10, 10])
+    doc["formats"] = ["pdf", "docx"]
+    with pytest.raises(BuildError, match="PDF only"):
+        load_content(ws.write_content(doc))
+
+
+def test_non_breaking_spaces_survive_parsing(docs: dict[str, Prepared]) -> None:
+    text = _all_text(docs["technical"])  # not normalized: U+00A0 and U+2011 must be kept
+    assert "6:00\u00a0PM" in text and "640\u00a0x\u00a0360" in text and "Hailo\u20118L" in text

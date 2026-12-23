@@ -40,10 +40,11 @@ sections:
       their network. It explains how the parts fit together and what crosses your network. It
       also states where data is kept and lists what is not built yet.
 
-      Each number in this document is a configuration value or a documented setting, with a
-      note naming the file in the Wardline repository that it comes from. We do not quote
-      detection rates or timing figures here. Those depend on your cameras and your sites, so
-      we measure them on your own cameras. Results are available after your pilot.
+      Each number in this document is a configuration value, a documented setting or a
+      recorded test result, with a note naming the file in the Wardline repository that it
+      comes from. We do not quote detection rates or timing figures here. Those depend on your
+      cameras and your sites, so we measure them on your own cameras. Results are available
+      after your pilot.
     screenshot: alerts-control-room.png
     caption: >-
       The Alerts page in the Control room look, for a wall screen in a monitoring room. Sample
@@ -67,9 +68,10 @@ sections:
         description is therefore labeled "AI description — verify visually" and is never used
         for a verdict or an alert.[^enrich]
       - **Live views are not stored.** Live pictures in the console are kept in memory only.
-        {{feature:live_video}} is relayed to the browser and never recorded by the console.
+        {{feature:live_video}} will be relayed to the browser and never recorded by the
+        console.
       - **Phone photos expire.** A phone alert carries its snapshot as an attachment that the
-        push server deletes after at most 1 hour. Turning off NTFY_ATTACH_SNAPSHOT sends
+        push server deletes after at most 1 hour. Turning off NTFY_ATTACH_SNAPSHOT sends
         text-only alerts instead.[^push]
 
   - heading: Architecture
@@ -98,46 +100,54 @@ sections:
   - heading: Detection and rules
     new_page: true
     body: |
-      Frigate runs detection on each camera's sub-stream at 640 x 360 pixels and 5 frames per
+      Frigate runs detection on each camera's sub-stream at 640 x 360 pixels and 5 frames per
       second.[^frigate] The sub-stream keeps the processor load low. A camera's
       full-resolution main stream can be added as a second input for recordings only.
 
       Frigate tracks people, cars, trucks, bicycles, motorcycles, dogs, cats and birds. The
       site agent gives each detection one verdict. **ALERT** goes to the top of the operator's
       queue. **REVIEW** is shown with lower priority. **DISMISSED** stays out of the queue but
-      is kept with its reason and counted. During monitored hours a person is never
+      is kept with its reason and counted. During monitored hours a detected person is never
       dismissed: if no rule matches, the event goes to REVIEW, unless a rule allows people at
       that time, such as a staffed shift.[^spec_poc]
 
       Each site type starts from a rule template. In the reference sites, monitoring hours run
-      from 6:00 PM to 6:00 AM site time.[^runbook_hours] The care home rule carries its own
-      window, 9:00 PM to 7:00 AM.[^tpl_care] The wait is how long an object must stay in the
+      from 6:00 PM to 6:00 AM site time.[^runbook_hours] The care home rule carries its own
+      window, 9:00 PM to 7:00 AM.[^tpl_care] The wait is how long an object must stay in the
       zone before the rule fires. Rules are YAML files on the site box. The site agent reloads
       them when they change, and each change is recorded in the audit trail.
     table:
       columns: [Site type, Rule, Looks for, Zones, Wait]
       rows:
-        - [Construction, CON-01, Person after hours, "perimeter, equipment_yard", "5 s[^tpl_construction]"]
-        - [Construction, CON-02, Car or truck after hours, equipment_yard, "none[^tpl_construction]"]
-        - [Warehouse, WH-01, Person on site after hours, whole view, "none[^tpl_warehouse]"]
-        - [Warehouse, WH-02, Car or truck at the loading dock, loading_dock, "none[^tpl_warehouse]"]
-        - [Warehouse, WH-03, Person lingering at the door, door, "60 s[^tpl_warehouse]"]
-        - [Retail, RET-01, Person inside the store after close, whole view, "none[^tpl_retail]"]
-        - [Retail, RET-02, Person lingering at the entrance, entrance, "120 s[^tpl_retail]"]
-        - [Care home, CARE-01, Person at the exit door overnight, exit_door, "none[^tpl_care]"]
+        - [Construction, CON-01, Person after hours, "perimeter, equipment_yard", "5 s"]
+        - [Construction, CON-02, Car or truck after hours, equipment_yard, none]
+        - [Warehouse, WH-01, Person on site after hours, whole view, none]
+        - [Warehouse, WH-02, Car or truck at the loading dock, loading_dock, none]
+        - [Warehouse, WH-03, Person lingering at the door, door, "60 s"]
+        - [Retail, RET-01, Person inside the store after close, whole view, none]
+        - [Retail, RET-02, Person lingering at the entrance, entrance, "120 s"]
+        - [Care home, CARE-01, Person at the exit door overnight, exit_door, none]
+      source: "Source: the rule templates, one file per site type.[^tpl_construction][^tpl_warehouse][^tpl_retail][^tpl_care]"
 
   - heading: Network requirements
     new_page: true
     body: |
-      The site box needs no inbound connections. It reaches the console over outbound HTTPS.
+      The site box only makes outbound connections. In the reference installation the site box
+      and console run on the same host. When they run on separate hosts, the link must be
+      protected with HTTPS, which is configured during installation; this reference stack does
+      not include it.
+
       In the reference stack only the console and Frigate's signed-in interface are published,
-      and only on the host's loopback address. MQTT, RTSP and Frigate's internal API stay on
-      the internal container network.[^compose]
+      on the loopback address. The one exception is the push server, which phones must reach:
+      it listens only on loopback or a Tailscale address, never on all interfaces, and requires
+      a login. Its photo attachment links are unguessable links served without a login and
+      deleted within 1 hour.[^push] MQTT, RTSP and Frigate's internal API stay on the internal
+      container network.[^compose]
     table:
       columns: [Connection, Direction, Protocol and port, Notes]
       rows:
         - ["Cameras to site box", Inside the site network, "RTSP, on the port set on the camera, commonly 554[^runbook_live]", "Sub-stream for detection, through a read-only camera account"]
-        - ["Site box to console", Outbound from the site, "HTTPS[^spec_poc]", "Incidents, snapshots, clips and heartbeats, each sent with the site's own key"]
+        - ["Site box to console", Outbound from the site, "Outbound only. HTTPS when the console runs on a separate host, set up during installation", "Incidents, snapshots, clips and heartbeats, each sent with the site's own key"]
         - ["Operators to console", Browser to the console, "HTTP on port 8080, bound to the loopback address in the reference stack[^compose]", Operator sign-in on every page]
         - ["Frigate interface", Local to the site box, "HTTPS on port 8971, loopback only[^compose]", "For installers, with its own sign-in"]
         - ["Phones to push server", Phone to the push server, "HTTP on port 2586 inside Tailscale[^push]", "Encrypted by Tailscale (WireGuard). iOS wake-ups pass through ntfy.sh and carry only a message ID"]
@@ -152,18 +162,18 @@ sections:
       with Docker Engine and the compose plugin.[^readme_setup] Wardline is designed for both
       x86 machines and the Raspberry Pi 5. So far it has been tested on x86 only.[^spec_poc]
 
-      Frigate runs under a memory cap, 2560 MB by default. To size it, run all cameras for an
+      Frigate runs under a memory cap, 2560 MB by default. To size it, run all cameras for an
       hour and read Frigate's steady memory use. Set the cap to about twice that figure and at
-      least 1 GB above it, and leave at least 1.5 GB for the operating system, the site agent
+      least 1 GB above it, and leave at least 1.5 GB for the operating system, the site agent
       and the console. A cap that is too low shows up as repeated Frigate restarts.[^readme_memory]
       Size the disk for the recording retention in the next section.
     table:
       columns: [Site box, Detection streams, Notes]
       rows:
-        - ["Laptop-class x86 box (tested: Intel Core i7-8550U, 4 cores, 16 GB RAM)[^spec_poc]", "Up to 4 sub-streams at 640 x 360 and 5 frames per second, detected on the processor[^frigate][^runbook_live]", The configuration we test on]
-        - ["Raspberry Pi 5, 8 GB, with the Hailo-8L accelerator[^readme_memory]", "Target hardware, not yet tested", Start with a Frigate memory cap of 2 GB]
-        - ["Raspberry Pi, 4 GB[^readme_memory]", At most 2 to 3 sub-streams, "Memory cap of 1536 MB and a smaller recording cache"]
-        - ["Sites with 20 or more cameras[^spec_docs]", A detection accelerator or several site boxes, Sized for each site]
+        - ["Laptop-class x86 box (tested: Intel Core i7-8550U, 4 cores, 16 GB RAM)[^spec_poc]", "Up to 4 sub-streams at 640 x 360 and 5 frames per second, detected on the processor[^frigate][^runbook_live]", The configuration we test on]
+        - ["Raspberry Pi 5, 8 GB, with the Hailo‑8L accelerator[^readme_memory]", "Target hardware, not yet tested", Start with a Frigate memory cap of 2 GB]
+        - ["Raspberry Pi, 4 GB[^readme_memory]", "Guidance only, not yet tested: at most 2 to 3 sub-streams", "Memory cap of 1536 MB and a smaller recording cache"]
+        - ["Sites with 20 or more cameras[^spec_docs]", "Guidance: a detection accelerator or several site boxes", Sized for each site]
 
   - heading: Software components
     body: |
@@ -172,41 +182,44 @@ sections:
     table:
       columns: [Component, Version, License, Role]
       rows:
-        - ["Frigate", "0.18.4[^versions]", MIT, Video recorder and object detector]
-        - ["Eclipse Mosquitto", "2.0.23[^versions]", EPL-2.0 or EDL-1.0, MQTT broker on the site box]
-        - ["ntfy", "2.38.4[^versions]", Apache-2.0 or GPLv2, "Push server, run as its own container"]
-        - ["Ollama, model qwen3-vl:2b-instruct", "0.40.25[^versions]", MIT and Apache-2.0, Optional AI descriptions]
-        - ["Wardline site agent and console", "Python 3.12[^versions]", Our own code, "Rules, verdicts, outbox, console pages"]
+        - ["Frigate", "0.18.4", MIT, Video recorder and object detector]
+        - ["Eclipse Mosquitto", "2.0.23", EPL-2.0 or EDL-1.0, MQTT broker on the site box]
+        - ["ntfy", "2.38.4", Apache-2.0 or GPLv2, "Push server, run as its own container"]
+        - ["Ollama, model qwen3-vl:2b-instruct", "0.40.25", MIT and Apache-2.0, Optional AI descriptions]
+        - ["Wardline site agent and console", "Python 3.12", Our own code, "Rules, verdicts, outbox, console pages"]
+      source: "Source: README.md, Pinned versions and Licences.[^versions]"
 
   - heading: Data retention
     new_page: true
     body: |
-      Video stays at your site. The console holds what an operator needs to handle an
-      incident: its snapshot and a short clip. Retention on the site box is set in the Frigate
-      configuration and can be changed for each deployment. The values below are the shipped
-      defaults.
+      Recorded video stays on site; only each incident's short clip goes to the console. The
+      console holds what an operator needs to handle an incident: its snapshot and that clip.
+      No automatic expiry in this release: incident snapshots, clips and audit entries stay on
+      the console until removed. Retention on the site box is set in the Frigate configuration
+      and can be changed for each deployment. The values below are the shipped defaults.
     table:
       columns: [Data, Where it is kept, How long]
       rows:
-        - ["Recordings with motion", Site box (Frigate), "3 days[^frigate]"]
-        - ["Recordings without motion", Site box (Frigate), "Not kept: continuous retention is set to 0 days[^frigate]"]
-        - ["Alert and detection recordings", Site box (Frigate), "3 days[^frigate]"]
-        - ["Frigate snapshots", Site box (Frigate), "14 days[^frigate]"]
-        - ["Incident snapshot and short clip", Console database and media folder, Kept with the incident record]
-        - ["Audit trail", Console database, Kept with the incident records]
+        - ["Recordings with motion", Site box (Frigate), "3 days"]
+        - ["Recordings without motion", Site box (Frigate), "Not kept: continuous retention is set to 0 days"]
+        - ["Alert and detection recordings", Site box (Frigate), "3 days"]
+        - ["Frigate snapshots", Site box (Frigate), "14 days"]
+        - ["Incident snapshot and short clip", Console database and media folder, No automatic expiry in this release]
+        - ["Audit trail", Console database, No automatic expiry in this release]
         - ["Live pictures", Console memory, Never written to disk]
         - ["{{feature:live_video}}", Relayed through the console, Never stored]
-        - ["Phone alert snapshot", Push server, "At most 1 hour[^push]"]
+        - ["Phone alert snapshot", Push server, "At most 1 hour"]
         - ["Audio", Not captured, Never recorded]
+      source: "Sources: the Frigate settings for the site box rows[^frigate]; the push server settings for the phone alert snapshot.[^push]"
 
   - heading: Resilience and health
     body: |
       - **Store and forward.** The site agent writes every verdict, snapshot and heartbeat to a
         local outbox before sending it. If the console or the link is down, the outbox keeps
-        them and sends them when the link returns. In a test on our reference stack, an alert
-        raised while the console was down for 10 minutes arrived after the restart, and
-        nothing was lost.[^runbook_stack] The outbox covers a console or link outage. It does
-        not cover events that happen while the site box itself is down.
+        them and sends them when the link returns. In a test with synthetic events on our
+        reference stack, an alert raised while the console was down for 10 minutes arrived
+        after the console restarted; the outbox emptied and nothing was dropped. It does not
+        cover events that happen while the site box itself is down or restarting.[^runbook_stack]
       - **Site and camera health.** Each site box sends a heartbeat for the site and each
         camera every 30 seconds.[^spec_poc] The console shows a site as Online or Offline,
         and as Partly online when one of its cameras is down.
@@ -219,27 +232,31 @@ sections:
         after the alert. Every attempt is recorded in the audit trail.[^push]
 
   - heading: Security
-    new_page: true
     body: |
       - **Site keys.** Each site has its own API key, created with the sitewatch new-site-key
         command. The console keeps only a hash of each key and accepts a site's submissions
-        only with that key.[^env]
+        only with that key.[^spec_poc][^env]
       - **Operator sign-in.** Every operator page and operator API call needs a signed-in
-        session. The password is stored as an argon2 hash, and sessions are signed with a secret held in the
-        secrets file.[^env]
+        session. The password is stored as an argon2 hash, and sessions are signed with a
+        secret held in the secrets file.[^env]
       - **Audit trail.** Every incident and every operator action is recorded with its time and
-        user, together with rule changes, push delivery and AI descriptions. Opening the live
-        pages is recorded too.[^runbook_screens]
+        the signed-in account, together with rule changes, push delivery and AI
+        descriptions.[^enrich] Opening the live pages is recorded too.[^runbook_screens] Today
+        each console has one operator sign-in; separate accounts come with
+        {{feature:user_management}}.
       - **Browser security.** Every response carries the header Content-Security-Policy:
         default-src 'self', with frame-ancestors 'none', base-uri 'none' and form-action
         'self'. The pages load no third-party scripts or stylesheets, use no CDN and serve
         their own fonts.[^readme_ui]
       - **Exposure.** Only the console and Frigate's signed-in interface are published, on the
-        loopback address. The push server requires a login for everything and refuses to
-        listen on all interfaces.[^compose]
+        loopback address.[^compose] The one exception is the push server, which phones must
+        reach: it listens only on loopback or a Tailscale address, never on all interfaces,
+        and requires a login. Its photo attachment links are unguessable links served without
+        a login and deleted within 1 hour.[^push]
       - **Secrets.** Camera credentials, keys and passwords live only in a local secrets file,
         never in code or chat. Logs leave out credentials and camera URLs with passwords. A
-        test on the running stack checks that no secret value appears in any container log.[^runbook_stack]
+        test on the running stack checks that no secret value appears in any container
+        log.[^runbook_stack]
       - **Containers.** Containers run as non-root users where the image allows it. Frigate's
         image runs as root, an accepted exception. Every image version is pinned.[^versions]
       - **Camera access.** We ask for a dedicated read-only camera account and reach cameras
@@ -254,11 +271,28 @@ sections:
       staff. Wardline Guarded is fully monitored. Operators at our monitoring center watch the
       console around the clock and call the customer or the police, following a call list
       agreed at onboarding. The call list is an operating procedure of our monitoring center,
-      not a screen in the product. In every package, our team configures zones and rules
-      during installation.
+      not a screen in the product.
+
+      Wardline Alert uses the starting rules for your site type, set up by our team. Wardline
+      Pro and Guarded add custom zones and rules, also configured by our team.
     block: packages
 
+  - heading: Pilot checklist for IT
+    body: |
+      - RTSP access to one or two cameras through a dedicated read-only account. Please send
+        the password separately from the camera details.
+      - For each camera: make and model, codec (H.264 or H.265), and whether a sub-stream such
+        as 640 x 360 is available.[^customer]
+      - A small always-on computer on the camera network that can run Tailscale, ideally as a
+        subnet router for the camera subnet only.
+      - Nothing changes on your recorder or firewall. The pilot needs no port forwarding and
+        no inbound firewall rule.[^customer]
+
+      Results are available after your pilot, as a written summary marked as a short test on
+      one or two cameras.
+
   - heading: Coming soon
+    new_page: true
     body: |
       The features below are designed and shown as a clickable mockup on the console's Next
       phase page, which is labeled "not live". Nothing on that page is saved or sent. Until
@@ -271,21 +305,17 @@ sections:
       - alert_routing_editor
       - self_service_zones_rules
     screenshot: next-phase-rules-navy.png
+    crop: [248, 72, 1648, 575]
     caption: >-
       Next phase (design preview): the rules for a site, with who, where, how long and when.
       Coming soon.
 
-  - heading: Pilot checklist for IT
+  - heading: Talk to us
     body: |
-      - RTSP access to one or two cameras through a dedicated read-only account. Please send
-        the password separately from the camera details.
-      - For each camera: make and model, codec (H.264 or H.265), and whether a sub-stream such
-        as 640 x 360 is available.[^customer]
-      - A small always-on computer on the camera network that can run Tailscale, ideally as a
-        subnet router for the camera subnet only.
-      - Nothing changes on your recorder or firewall. The pilot needs no port forwarding and
-        no inbound firewall rule.[^customer]
+      {{pricing}}, or to plan a pilot at one of your sites.
 
-      Results are available after your pilot, as a written summary marked as a short test on
-      one or two cameras. {{pricing}}: {{email}} · {{phone}} · {{website}}. {{legal_name}},
-      {{address}}.
+      **{{legal_name}}**
+
+      {{address}}
+
+      Email {{email}} · Phone {{phone}} · {{website}}

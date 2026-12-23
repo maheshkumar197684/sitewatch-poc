@@ -37,4 +37,15 @@
   {% endfor %}
   </tbody>
 </table>
+{% if t.source %}<p class="table-source">{{ runs(t.source) }}</p>{% endif %}
+{% endmacro %}
+{% macro figure(f) %}
+<figure>
+  {% if f.crop %}
+  <div class="crop" style="{{ f.crop_box_style }}"><img src="{{ f.path.as_uri() }}" alt="{{ f.caption }}" style="{{ f.crop_img_style }}"></div>
+  {% else %}
+  <img src="{{ f.path.as_uri() }}" alt="{{ f.caption }}">
+  {% endif %}
+  <figcaption>{{ f.caption }}</figcaption>
+</figure>
 {% endmacro %}

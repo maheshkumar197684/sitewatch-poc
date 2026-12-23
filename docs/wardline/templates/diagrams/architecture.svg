@@ -24,10 +24,10 @@
   <path class="dg-line" d="M312,97 L330,97" marker-end="url(#arr-a)"/>
   <path class="dg-line" d="M484,97 L502,97" marker-end="url(#arr-a)"/>
   <path class="dg-line" d="M579,128 L579,238" marker-end="url(#arr-a)"/>
-  <text class="dg-label-strong" x="569" y="188" text-anchor="end">Outbound HTTPS only</text>
+  <text class="dg-label-strong" x="569" y="188" text-anchor="end">Outbound only</text>
   <text class="dg-label" x="569" y="203" text-anchor="end">incidents, snapshots, clips, heartbeats</text>
   <rect class="dg-zone" x="0" y="220" width="680" height="142"/>
-  <text class="dg-zone-label" x="14" y="240">CENTRAL SERVICE</text>
+  <text class="dg-zone-label" x="14" y="240">CENTRAL SERVICE AND PHONES</text>
   <rect class="dg-box dg-box-main" x="488" y="240" width="178" height="108"/>
   <text class="dg-on-navy" x="500" y="264">Wardline console</text>
   <text class="dg-on-navy-s" x="500" y="284">incidents, snapshots, clips</text>

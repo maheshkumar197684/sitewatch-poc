@@ -1,6 +1,6 @@
 {#- Wardline print template. Every value is autoescaped; only `style` (our own CSS, plus the
     footer as an escaped CSS string for the @bottom-left page margin box) is Markup. -#}
-{% from "_macros.html.j2" import runs, block %}
+{% from "_macros.html.j2" import runs, block, figure %}
 <!doctype html>
 <html lang="en-US">
 <head>
@@ -20,12 +20,7 @@
 <section>
   <h2>{{ s.heading }}</h2>
   {% for b in s.blocks %}{{ block(b) }}{% endfor %}
-  {% if s.figure %}
-  <figure>
-    <img src="{{ s.figure.path.as_uri() }}" alt="{{ s.figure.caption }}">
-    <figcaption>{{ s.figure.caption }}</figcaption>
-  </figure>
-  {% endif %}
+  {% if s.figure %}{{ figure(s.figure) }}{% endif %}
 </section>
 {% endfor %}
 {% if p.footnotes %}

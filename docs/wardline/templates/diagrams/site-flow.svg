@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 150" role="img" aria-label="How Wardline works: your cameras, the site box, the Wardline console, and the people who respond">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 182" role="img" aria-label="How Wardline works: your cameras, the site box, the Wardline console, and the people who respond">
   <defs>
     <marker id="arr-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path class="dg-arrow" d="M0,0 L10,5 L0,10 z"/>
@@ -19,7 +19,9 @@
   <text class="dg-s" x="4" y="101">on your site</text>
   <text class="dg-s" x="172" y="86">Finds people and vehicles</text>
   <text class="dg-s" x="172" y="101">and applies your rules.</text>
-  <text class="dg-s" x="172" y="116">Video stays on site.</text>
+  <text class="dg-s" x="172" y="116">Recorded video stays on site;</text>
+  <text class="dg-s" x="172" y="131">only each incident&apos;s short</text>
+  <text class="dg-s" x="172" y="146">clip goes to the console.</text>
   <text class="dg-s" x="340" y="86">Each alert arrives with</text>
   <text class="dg-s" x="340" y="101">a snapshot, a short clip</text>
   <text class="dg-s" x="340" y="116">and the reason for it.</text>

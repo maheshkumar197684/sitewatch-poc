@@ -2,7 +2,7 @@
     from page 2, sections that may start a new page, simple tables and vector diagrams
     (diagrams/<name>.svg). Every value is autoescaped; `style` is our own CSS (Markup) and
     `css_string` returns an escaped CSS string. -#}
-{% from "_macros.html.j2" import runs, block, table %}
+{% from "_macros.html.j2" import runs, block, table, figure %}
 {% set edition = "Business edition" if p.doc.edition == "business" else "Technical edition" %}
 <!doctype html>
 <html lang="en-US">
@@ -80,7 +80,14 @@ tr { break-inside: avoid; }
   color: var(--navy); }
 figure { margin: 0.14in 0 0.18in; }
 /* The hero screenshot on the cover page is a little smaller so that it fits under the band. */
-.cat-cover + section figure img { width: 84%; }
+.cat-cover + section figure > img { width: 84%; }
+/* Cropped screenshots: a clip box with the crop's aspect ratio, as wide as the page allows
+   without exceeding --crop-max-h in height. */
+body.catalogue { --crop-max-h: 5.2in; }
+.cat-cover + section { --crop-max-h: 2.7in; }
+.crop { overflow: hidden; border: 1px solid var(--line); }
+.crop img { display: block; max-width: none; border: 0; }
+.table-source { font-size: 8.5pt; color: var(--muted); margin: -0.1in 0 0.18in; }
 .catalogue .sources { break-before: page; }
 .sources ol { padding-left: 0.25in; }
 </style>
@@ -100,12 +107,7 @@ figure { margin: 0.14in 0 0.18in; }
   {% endif %}
   {% for b in s.blocks %}{{ block(b) }}{% endfor %}
   {% if s.table %}{{ table(s.table) }}{% endif %}
-  {% if s.figure %}
-  <figure>
-    <img src="{{ s.figure.path.as_uri() }}" alt="{{ s.figure.caption }}">
-    <figcaption>{{ s.figure.caption }}</figcaption>
-  </figure>
-  {% endif %}
+  {% if s.figure %}{{ figure(s.figure) }}{% endif %}
 </section>
 {% endfor %}
 {% if p.footnotes %}

@@ -13,6 +13,7 @@ from sitewatch.docs.model import Brand, BuildError
 _TOKEN = re.compile(r"\{\{\s*([\w:-]+)\s*\}\}")
 _INLINE = re.compile(r"(\*\*.+?\*\*|\[\^[\w-]+\])")
 _BULLET = re.compile(r"^\s*[-*]\s+")
+_ASCII_WS = re.compile(r"[ \t\r\n\f\v]+")
 COMPANY_TOKENS = ("legal_name", "website", "email", "phone", "address")
 PLACEHOLDERS = ("[Company legal name]", "[Website]", "[Email]", "[Phone]", "[Address]")
 
@@ -113,7 +114,8 @@ class Footnotes:
 
 def parse_inline(text: str, brand: Brand, notes: Footnotes, where: str) -> Runs:
     runs: list[Run] = []
-    for piece in _INLINE.split(" ".join(text.split())):
+    # Collapse ASCII whitespace only, so non-breaking spaces (U+00A0) survive.
+    for piece in _INLINE.split(_ASCII_WS.sub(" ", text).strip(" ")):
         if not piece:
             continue
         if piece.startswith("**") and piece.endswith("**") and len(piece) > 4:

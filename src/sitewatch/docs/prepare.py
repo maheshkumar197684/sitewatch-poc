@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from sitewatch.docs.model import Brand, DocContent, Package
+from sitewatch.docs.model import Brand, BuildError, DocContent, Package
 from sitewatch.docs.text import (
     Block,
     Bullets,
@@ -27,12 +27,32 @@ from sitewatch.docs.validate import validate_screens
 class Figure:
     path: Path
     caption: str
+    crop: tuple[int, int, int, int] | None = None  # x, y, width, height in source pixels
+    size: tuple[int, int] | None = None  # source image width, height (set when cropped)
+
+    @property
+    def crop_box_style(self) -> str:
+        """CSS for the clip box: the crop's aspect ratio; width capped by --crop-max-h."""
+        assert self.crop is not None
+        _, _, w, h = self.crop
+        return f"aspect-ratio: {w} / {h}; width: min(100%, calc(var(--crop-max-h) * {w / h:.4f}));"
+
+    @property
+    def crop_img_style(self) -> str:
+        """CSS that scales and shifts the full image so the crop fills the clip box."""
+        assert self.crop is not None and self.size is not None
+        x, y, w, _ = self.crop
+        return (
+            f"width: {self.size[0] / w * 100:.4f}%; margin-left: {-x / w * 100:.4f}%;"
+            f" margin-top: {-y / w * 100:.4f}%;"
+        )
 
 
 @dataclass(frozen=True)
 class PTable:
     columns: list[Runs]
     rows: list[list[Runs]]
+    source: Runs | None = None
 
 
 @dataclass
@@ -92,11 +112,27 @@ def brand_block(name: str, brand: Brand, notes: Footnotes, where: str) -> Block:
 
 
 def _figure(
-    screens_dir: Path, name: str | None, caption: str | None, brand: Brand, where: str
+    screens_dir: Path,
+    name: str | None,
+    caption: str | None,
+    brand: Brand,
+    where: str,
+    crop: list[int] | None = None,
 ) -> Figure | None:
     if not name:
         return None
-    return Figure(screens_dir / name, resolve_tokens(caption or "", brand, where))
+    path = screens_dir / name
+    text = resolve_tokens(caption or "", brand, where)
+    if crop is None:
+        return Figure(path, text)
+    from PIL import Image
+
+    with Image.open(path) as img:
+        size = img.size
+    x, y, w, h = crop
+    if x + w > size[0] or y + h > size[1]:
+        raise BuildError(f"{where}: crop {crop} falls outside {name} ({size[0]}x{size[1]})")
+    return Figure(path, text, (x, y, w, h), size)
 
 
 def is_draft(doc: DocContent, brand: Brand) -> bool:
@@ -138,12 +174,15 @@ def prepare(doc: DocContent, brand: Brand, screens_dir: Path) -> Prepared:
             table = PTable(
                 columns=[parse_inline(c, brand, notes, where) for c in s.table.columns],
                 rows=[[parse_inline(c, brand, notes, where) for c in row] for row in s.table.rows],
+                source=(
+                    parse_inline(s.table.source, brand, notes, where) if s.table.source else None
+                ),
             )
         sections.append(
             PSection(
                 heading=resolve_tokens(s.heading, brand, where),
                 blocks=blocks,
-                figure=_figure(screens_dir, s.screenshot, s.caption, brand, where),
+                figure=_figure(screens_dir, s.screenshot, s.caption, brand, where, s.crop),
                 table=table,
                 diagram=s.diagram,
                 new_page=s.new_page,

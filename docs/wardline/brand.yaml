@@ -106,7 +106,7 @@ privacy:
   points:
     - Wardline detects people and vehicles; it does not identify who they are.
     - The console keeps only the incident snapshot and a short clip.
-    - Continuous recordings stay on the site box at your site.
+    - Any recorded video stays on the site box.
   legal_context: >-
     This matters under laws such as the Illinois Biometric Information Privacy Act (BIPA) and
     the Texas Capture or Use of Biometric Identifier Act (CUBI). This is context, not legal

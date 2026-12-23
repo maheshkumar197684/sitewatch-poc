@@ -95,6 +95,7 @@ class Table(_Model):
 
     columns: list[str] = Field(min_length=1)
     rows: list[list[str]] = Field(min_length=1)
+    source: str | None = None  # one source line under the table, e.g. "Source: …[^key]"
 
     @model_validator(mode="after")
     def _rows_match_columns(self) -> "Table":
@@ -115,6 +116,18 @@ class Section(_Model):
     table: Table | None = None  # PDF only
     diagram: Diagram | None = None  # PDF only
     new_page: bool = False  # PDF: start this section on a new page
+    # PDF only: show part of the screenshot, [x, y, width, height] in source pixels.
+    crop: list[int] | None = Field(default=None, min_length=4, max_length=4)
+
+    @model_validator(mode="after")
+    def _crop_is_a_box(self) -> "Section":
+        if self.crop is not None:
+            x, y, w, h = self.crop
+            if x < 0 or y < 0 or w <= 0 or h <= 0:
+                raise ValueError(f"crop {self.crop}: need x, y >= 0 and width, height > 0")
+            if not self.screenshot:
+                raise ValueError("crop needs a screenshot")
+        return self
 
 
 class Slide(_Model):
@@ -164,8 +177,9 @@ def load_content(path: Path) -> DocContent:
         raise BuildError(f"{path}: pptx output needs at least one slide")
     if "docx" in doc.formats:
         for i, s in enumerate(doc.sections, 1):
-            if s.table is not None or s.diagram is not None:
+            if s.table is not None or s.diagram is not None or s.crop is not None:
                 raise BuildError(
-                    f"{path}: section {i}: tables and diagrams are PDF only (formats has docx)"
+                    f"{path}: section {i}: tables, diagrams and crops are PDF only"
+                    " (formats has docx)"
                 )
     return doc

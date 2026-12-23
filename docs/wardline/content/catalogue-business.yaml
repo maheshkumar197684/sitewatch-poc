@@ -23,9 +23,10 @@ sections:
       event that matches the rules becomes an alert. Everything else is set aside with a
       reason and counted, so you can always see what was filtered and why.
     screenshot: alerts-new-alert-navy.png
+    crop: [578, 74, 630, 482]
     caption: >-
-      The Alerts page. Alerts are listed first, then events to review, each with its site,
-      camera and reason. Sample data from test footage.
+      The incident queue on the Alerts page. Alerts are listed first, then events to review,
+      each with its site, camera and reason. Sample data from test footage.
 
   - heading: How it works
     new_page: true
@@ -49,7 +50,8 @@ sections:
     new_page: true
     body: |
       For each incident, the console receives a snapshot, a short clip and the details of the
-      detection. Video recordings stay on the site box.
+      detection. Recorded video stays on site; only each incident's short clip goes to the
+      console.
 
       Live pictures shown in the console are kept in memory only and never saved. Phone alerts
       include a photo by default, which the push server deletes after at most one hour. You
@@ -61,7 +63,7 @@ sections:
       draws the zones on each camera view, such as a fence line or a loading dock, and sets the
       hours you want watched. We change them for you as you learn what matters at each site.
 
-      During monitored hours, a person is never simply dismissed. If no rule matches, the
+      During monitored hours, a detected person is never dismissed. If no rule matches, the
       event goes to review, unless a rule allows people at that time, such as a staffed shift.
     table:
       columns: [Site type, What the starting rules look for]
@@ -70,6 +72,16 @@ sections:
         - [Warehouse, A person on site after hours. A vehicle at the loading dock. A person lingering at a door.]
         - [Retail, A person inside the store after closing. A person lingering at the entrance.]
         - [Care home, A person at the exit door overnight.]
+
+  - heading: A record of every action
+    body: |
+      Every incident and every action goes into the audit trail with its time and the
+      signed-in account. The audit trail is part of Wardline Pro and Wardline Guarded.
+    screenshot: audit-navy.png
+    crop: [268, 270, 1000, 330]
+    caption: >-
+      The audit trail: each entry with its time, the account or site that acted, the action and
+      the incident. Sample data from test footage.
 
   - heading: Fewer alarms to check
     new_page: true
@@ -83,28 +95,27 @@ sections:
       removes at your sites depends on your cameras and what they see, so we measure it on your
       cameras. Results are available after your pilot.
     screenshot: noise-navy.png
+    crop: [248, 74, 1090, 184]
     caption: >-
-      Noise vs alerts: motion triggers compared with alerts and reviews, per site. Sample data
-      from test footage.
+      Noise vs alerts: motion triggers compared with alerts, reviews and dismissed events, for
+      all sites. Sample data from test footage.
 
   - heading: Every alert explains itself
     new_page: true
     body: |
       Each alert opens with its snapshot, a short clip and the reason it was raised: the rule
-      that matched and the zone where it happened. Nobody has to guess why an alert was raised.
+      that matched and the zone where it happened.
 
       The person on duty records what they did. They acknowledge the alert or escalate it with
       a note. If it was nothing, they mark it as a false alarm and give the reason.
 
-      Every incident and every action goes into the audit trail with the time and the name of
-      the user, so you can always see who handled an alert and what they decided.
-
       The console comes in two looks. Navy frame is a light look for an office desk. Control
       room is a dark look for a wall screen in a dim monitoring room.
     screenshot: alerts-escalated-navy.png
+    crop: [1226, 128, 678, 926]
     caption: >-
-      An escalated alert with its snapshot, the rule that raised it and the operator's note.
-      Sample data from test footage.
+      An escalated alert with its snapshot, the rule that raised it and the confirmation that
+      the operator's note was saved to the audit trail. Sample data from test footage.
 
   - heading: Choose how your sites are watched
     new_page: true
@@ -116,13 +127,14 @@ sections:
       clock and call you or the police, following a call list we agree with you before
       monitoring starts.
 
-      In every package, our team sets up your zones and rules for you.
+      Wardline Alert uses the starting rules for your site type, set up by our team. Wardline
+      Pro and Guarded add custom zones and rules, also configured by our team.
     block: packages
 
   - heading: Start with a pilot
     body: |
       A pilot shows what Wardline does on your own cameras before you choose a package. It
-      takes little from your side.
+      takes little from your side. Here is what we need from you.
 
       - One or two cameras at one site. An outdoor camera that sees motion at night from
         lights or animals is ideal.
@@ -140,8 +152,8 @@ sections:
     new_page: true
     body: |
       Today our team sets up your sites and cameras during installation, and changes your
-      zones and rules when you ask. We are building screens that let you do this yourself. The
-      features below are not available yet.
+      zones and rules when you ask. We are building screens that let you do this yourself.
+      These screens are designed and shown as a preview; they are not available yet.
     features:
       - live_video
       - admin_setup
