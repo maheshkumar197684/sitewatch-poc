@@ -29,6 +29,8 @@ services:
   mosquitto:
     image: eclipse-mosquitto:2.0.23
     restart: unless-stopped
+    # Runs at ~7 MiB; the cap only stops a runaway from starving the host (R51).
+    mem_limit: 128m
     entrypoint: ["/bin/sh", "/mosquitto/entrypoint.sh"]
     environment:
       MQTT_USER: ${MQTT_USER:?set MQTT_USER in .env}
@@ -54,6 +56,8 @@ services:
     image: bluenviron/mediamtx:1.23.0-ffmpeg
     profiles: [demo]
     restart: unless-stopped
+    # Runs at ~25 MiB with four 640x360 streams (R51 safety net).
+    mem_limit: 256m
     volumes:
       - ./simulator/mediamtx.yml:/mediamtx.yml:ro
     healthcheck:
@@ -102,7 +106,14 @@ services:
 
   frigate:
     image: ghcr.io/blakeblackshear/frigate:0.18.4
+    # unless-stopped also restarts the container after the kernel OOM-kills it (R51).
     restart: unless-stopped
+    # Memory cap (R51). Frigate holds ~1.1 GB flat with the 4 demo cameras, but after a host
+    # suspend its capture processes grew to ~1.7 GB each and starved the host. At the cap the
+    # kernel OOM-kills inside this container only; Frigate (or Docker) restarts it: a ~30-60 s
+    # detection gap instead of a dead site box. Includes the /tmp/cache tmpfs and /dev/shm
+    # pages Frigate fills. Raise it for more or higher-resolution cameras (README "Memory caps").
+    mem_limit: ${FRIGATE_MEM_LIMIT:-2560m}
     # 4 cameras x 640x360 need ~30 MB of frame buffers (Frigate's shm formula); 256 MB leaves
     # room for logs and later higher-resolution live sub-streams.
     shm_size: 256mb
@@ -252,6 +263,8 @@ services:
     image: binwiederhier/ntfy:v2.38.4
     profiles: [notify]
     restart: unless-stopped
+    # A few MiB in use; attachments go to disk (R51 safety net).
+    mem_limit: 256m
     # The image defaults to root; ntfy needs no privileges (Docker lets non-root bind :80 inside
     # the container's own network namespace).
     user: "1000:1000"

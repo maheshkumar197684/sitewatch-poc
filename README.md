@@ -73,6 +73,26 @@ Phone push for ALERTs (self-hosted ntfy, profile `notify`, phone over Tailscale)
 `docker compose --profile demo --profile notify up -d`, then
 `uv run --env-file .env sitewatch push-test`. Stack tests: `uv run --env-file .env pytest -m stack`.
 
+### Memory caps
+
+Frigate runs with a memory cap, `FRIGATE_MEM_LIMIT` in `.env` (default `2560m`). With the 4 demo
+cameras it holds ~1.1 GB flat. After a host suspend (24 h soak, attempt 1) its capture processes
+grew to ~1.7 GB each and starved the host. With the cap, the kernel OOM-kills inside the Frigate
+container only. Frigate's own watchdog, or Docker (`restart: unless-stopped`), brings it back.
+The result is a short detection gap with a camera-offline blip, not a dead site box. The cap
+counts Frigate's `/tmp/cache` tmpfs and `/dev/shm` as well.
+
+Sizing: run all cameras for an hour, read `docker stats --no-stream sitewatch-frigate-1`, and
+set the cap to about twice the steady figure. Leave at least 1.5 GB for the OS, the agent and the
+console. On a **Raspberry Pi 5 (8 GB)** with the Hailo detector, start with
+`FRIGATE_MEM_LIMIT=2g`; on a 4 GB Pi, use `1536m` and at most 2-3 sub-streams. Raise the cap for
+more cameras or higher-resolution detect streams. A cap that is too low shows up as repeated
+Frigate restarts (`docker inspect -f '{{.RestartCount}}' sitewatch-frigate-1`).
+Mosquitto (128 MB), MediaMTX (256 MB) and ntfy (256 MB) have small fixed caps. The console, the
+site agent and the simulator have no cap. An outbox replay after an outage can hold a batch of
+clip bodies in memory, so a cap could kill the agent in a loop and stop the drain. Ollama's
+footprint depends on the model.
+
 AI descriptions (optional, profile `enrich`): a local Ollama vision model, default
 `qwen3-vl:2b-instruct` (Apache-2.0), describes REVIEW/ALERT snapshots; never delays an alert;
 ~95 s per image on this laptop's CPU. Model licence check, setup and timings: `docs/demo-enrich.md`.
