@@ -320,6 +320,7 @@
       stopVideo(tile);
       stopPicture(tile);
       if (tile.mode !== "idle") tile.mode = "idle";
+      paint(tile);
     }
   }
 

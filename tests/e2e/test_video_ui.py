@@ -100,7 +100,7 @@ def test_first_four_play_and_play_button_stops_the_oldest(
     fifth = vtile(page, "cam05")
     expect(fifth.get_by_role("button", name="Play")).to_be_visible()
     expect(fifth.locator("video")).not_to_have_attribute("src", re.compile(r".+"))
-    assert len(urls) == 4
+    wait_urls(page, urls, 4)
     fifth.get_by_role("button", name="Play").click()
     expect(fifth.locator("video")).to_have_attribute("src", "/api/v1/video/warehouse-a/cam05.mp4")
     oldest = vtile(page, "cam01")
@@ -124,13 +124,13 @@ def test_unavailable_video_shows_live_picture_and_retries_no_sooner_than_30s(
     expect(t.locator("img")).to_have_attribute(
         "src", re.compile(r"^/api/v1/live/construction-b/yard\.jpg")
     )
-    assert len(urls) == 1
+    wait_urls(page, urls, 1)
     page.clock.fast_forward(20_000)
     page.wait_for_timeout(300)
     assert len(urls) == 1, "retried before 30 s"
     page.clock.fast_forward(11_000)
     expect(t.get_by_test_id("video-status")).to_have_text(FALLBACK)
-    assert len(urls) == 2
+    wait_urls(page, urls, 2)
     page.wait_for_timeout(1500)
     assert len(urls) == 2, "tight retry loop"
 
@@ -148,7 +148,7 @@ def test_stream_that_never_connects_falls_back(
     page.clock.fast_forward(16_000)
     expect(status).to_have_text(FALLBACK)
     expect(vtile(page, "yard").locator("video[src]")).to_have_count(0)
-    assert len(urls) == 1
+    wait_urls(page, urls, 1)
 
 
 def test_alert_camera_is_highlighted_with_badge(
@@ -204,7 +204,9 @@ def test_switching_site_and_leaving_empty_every_video(
         "src", "/api/v1/video/construction-b/yard.mp4"
     )
     page.evaluate("window.dispatchEvent(new Event('pagehide'))")
-    expect(page.locator("video[src]")).to_have_count(0)
+    # page.evaluate, not a locator: locators wait for the pending navigation to finish.
+    assert page.evaluate("document.querySelectorAll('video[src]').length") == 0
+    assert page.evaluate("document.querySelectorAll('video').length") == 1
 
 
 def test_enter_enlarges_and_escape_returns_focus(
@@ -227,6 +229,15 @@ def test_enter_enlarges_and_escape_returns_focus(
     expect(t).to_be_focused()
 
 
+def wait_urls(page: Page, urls: list[str], n: int, timeout_s: float = 6) -> None:
+    """Wait until the route handler has recorded n requests (it runs asynchronously)."""
+    for _ in range(int(timeout_s * 10)):
+        if len(urls) >= n:
+            break
+        page.wait_for_timeout(100)
+    assert len(urls) == n, len(urls)
+
+
 def fire(page: Page, camera: str, event: str) -> None:
     """Drive the tile's state machine like the browser would (no H.264 in test Chromium)."""
     vtile(page, camera).locator("video").dispatch_event(event)
@@ -243,7 +254,7 @@ def test_offline_flap_does_not_skip_the_30s_retry_gate(
     open_video(page, console_url, "#site=construction-b")
     status = vtile(page, "yard").get_by_test_id("video-status")
     expect(status).to_have_text(FALLBACK)
-    assert len(urls) == 1
+    wait_urls(page, urls, 1)
     ingest.heartbeat("construction-b", {"yard": "offline"})
     expect(status).to_have_text("Camera offline", timeout=6000)
     ingest.heartbeat("construction-b", {"yard": "online"})
@@ -252,7 +263,7 @@ def test_offline_flap_does_not_skip_the_30s_retry_gate(
     assert len(urls) == 1, "relay retried inside 30 s after the camera came back"
     page.clock.fast_forward(31_000)
     expect(status).to_have_text(FALLBACK)
-    assert len(urls) == 2
+    wait_urls(page, urls, 2)
 
 
 def test_error_after_playing_falls_back_and_waits_30s(
@@ -277,7 +288,7 @@ def test_error_after_playing_falls_back_and_waits_30s(
     assert len(urls) == 1, "retried before 30 s"
     page.clock.fast_forward(11_000)
     expect(status).to_have_text(CONNECTING)
-    assert len(urls) == 2
+    wait_urls(page, urls, 2)
 
 
 def test_long_run_ended_reconnects_quietly_once(
@@ -300,7 +311,7 @@ def test_long_run_ended_reconnects_quietly_once(
     )
     expect(vtile(page, "yard").locator("img[src]")).to_have_count(0)
     page.wait_for_timeout(300)
-    assert len(urls) == 2
+    wait_urls(page, urls, 2)
     # The reconnect dies quickly: that is a failure, so the 30 s gate applies.
     fire(page, "yard", "playing")
     fire(page, "yard", "ended")
@@ -310,7 +321,7 @@ def test_long_run_ended_reconnects_quietly_once(
     assert len(urls) == 2, "tight reconnect loop"
     page.clock.fast_forward(11_000)
     expect(status).to_have_text(CONNECTING)
-    assert len(urls) == 3
+    wait_urls(page, urls, 3)
 
 
 def test_stalled_while_playing_ends_the_stream_after_a_grace_period(
@@ -331,7 +342,7 @@ def test_stalled_while_playing_ends_the_stream_after_a_grace_period(
     expect(status).to_have_text("Live video")  # a short stall is tolerated
     page.clock.fast_forward(6_000)
     expect(status).to_have_text(FALLBACK)
-    assert len(urls) == 1
+    wait_urls(page, urls, 1)
 
 
 def test_signed_out_during_polling_goes_to_login_and_stops_videos(
@@ -342,12 +353,21 @@ def test_signed_out_during_polling_goes_to_login_and_stops_videos(
     urls = hold_video(page)
     open_video(page, console_url, "#site=construction-b")
     expect(vtile(page, "yard").locator("video[src]")).to_have_count(1)
-    # The real session is still valid, so the real /login would bounce back: stub the page.
-    page.route(
-        "**/login", lambda r: r.fulfill(body="<html>sign in</html>", content_type="text/html")
-    )
+    wait_urls(page, urls, 1)
+    # The navigation to /login stays pending, so the old document is still alive and its
+    # videos can be inspected: sign-out must have emptied them before navigating.
+    logins: list[str] = []
+    page.route("**/login", lambda route: logins.append(route.request.url))
     page.route("**/api/v1/live/cameras", lambda r: r.fulfill(status=401, json={}))
-    expect(page).to_have_url(re.compile(r"/login$"), timeout=6000)
-    n = len(urls)
+    for _ in range(80):
+        if logins:
+            break
+        page.wait_for_timeout(100)
+    assert logins, "no navigation to /login"
+    # page.evaluate, not a locator: locators wait for the pending navigation to finish.
+    assert page.evaluate("document.querySelectorAll('video[src]').length") == 0
+    assert page.evaluate("document.querySelectorAll('video').length") == 1
+    status = page.evaluate("document.querySelector('[data-testid=video-status]').textContent")
+    assert status == "Not playing"
     page.wait_for_timeout(1500)
-    assert len(urls) == n, "video requested after sign-out"
+    assert len(urls) == 1, "video requested after sign-out"
