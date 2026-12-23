@@ -1893,3 +1893,44 @@ legend {
 .zone-list .mock-confirm {
   flex-basis: 100%;
 }
+.cam-editor {
+  margin: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  min-width: 0;
+}
+.cam-box,
+.cam-scroll {
+  max-height: 22rem;
+  overflow: auto;
+}
+.cam-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.cam-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.75rem;
+  margin-bottom: 0.4rem;
+}
+.cam-row[hidden] {
+  display: none;
+}
+.cam-row input {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.cam-row .mock-confirm {
+  flex-basis: 100%;
+}
+.cam-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem 0.75rem;
+  margin-top: 0.5rem;
+}

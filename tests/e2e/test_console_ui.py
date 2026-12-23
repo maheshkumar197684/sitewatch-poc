@@ -792,7 +792,8 @@ def test_mockup_sites_crud(page: Page, console_url: str) -> None:
     add.get_by_label("Time zone").fill("Europe/London")
     add.get_by_label("Hours start").fill("19:00")
     add.get_by_label("Hours end").fill("07:00")
-    add.get_by_label("Cameras").fill("depot_gate")
+    add.get_by_label("Add camera", exact=True).fill("depot_gate")
+    add.get_by_role("button", name="Add camera").click()
     add.get_by_role("button", name="Add site").click()
     cards = panel.get_by_test_id("mock-site")
     expect(cards).to_have_count(5)
@@ -1068,3 +1069,153 @@ def test_mockup_rules_edit_kind_and_priority(page: Page, console_url: str) -> No
     panel.get_by_label("Priority for CON-01").select_option("low")
     panel.get_by_role("button", name="Save").click()
     expect(rows.filter(has_text="CON-01")).to_contain_text("kind allow, priority low")
+
+
+# --- next-phase mockup: camera list for large sites ---------------------------------------------
+
+
+def con_b_card(page: Page) -> Locator:
+    tab(page, "Sites").click()
+    return (
+        page.locator("#panel-sites").get_by_test_id("mock-site").filter(has_text="Construction B")
+    )
+
+
+def test_mockup_camera_list_add_rename_remove(page: Page, console_url: str) -> None:
+    open_mockup(page, console_url)
+    card = con_b_card(page)
+    card.get_by_role("button", name="Edit").click()
+    expect(card.get_by_label("Cameras (comma separated)")).to_have_count(0)
+    expect(card.get_by_label("Camera name con_yard")).to_have_value("con_yard")
+    card.get_by_label("Add camera", exact=True).fill("gate_2")
+    card.get_by_role("button", name="Add camera").click()
+    expect(card.get_by_label("Camera name gate_2")).to_have_value("gate_2")
+    card.get_by_label("Camera name con_yard").fill("yard_north")
+    card.get_by_role("button", name="Save").click()
+    expect(card).to_contain_text("yard_north")
+    expect(card).to_contain_text("gate_2")
+    tab(page, "Zones").click()
+    zones = page.locator("#panel-zones")
+    zones.get_by_label("Site", exact=True).select_option(label="Construction B")
+    expect(zones.get_by_label("Camera", exact=True).locator("option")).to_have_text(
+        ["yard_north", "gate_2"]
+    )
+    tab(page, "Rules").click()
+    rules = page.locator("#panel-rules")
+    rules.get_by_label("Site", exact=True).select_option(label="Construction B")
+    expect(rules).not_to_contain_text("con_yard")
+    card = con_b_card(page)
+    card.get_by_role("button", name="Edit").click()
+    card.get_by_role("button", name="Remove camera gate_2").click()
+    expect(card.get_by_text("Delete?")).to_be_visible()
+    card.get_by_role("button", name="Yes").click()
+    expect(card.get_by_label("Camera name gate_2")).to_have_count(0)
+    card.get_by_role("button", name="Save").click()
+    expect(card).not_to_contain_text("gate_2")
+    expect(card).to_contain_text("yard_north")
+
+
+def test_mockup_camera_remove_warns(page: Page, console_url: str) -> None:
+    seed = {
+        "error": None,
+        "sites": [
+            {
+                "site_id": "dock-1",
+                "name": "Dock One",
+                "site_type": "warehouse",
+                "timezone": "UTC",
+                "schedule": [],
+                "cameras": [
+                    {"name": "dock_a", "zones": ["door", "ramp"], "snapshot_incident_id": None},
+                    {"name": "dock_b", "zones": [], "snapshot_incident_id": None},
+                ],
+                "rules": [
+                    {
+                        "rule_id": "DOCK-01",
+                        "kind": "intrusion",
+                        "cameras": ["dock_a"],
+                        "zones": [],
+                        "priority": "high",
+                        "schedule": [],
+                        "sensitivity": 3,
+                    }
+                ],
+            }
+        ],
+    }
+    page.route("**/api/v1/mockup/setup", lambda route: route.fulfill(json=seed))
+    open_mockup(page, console_url)
+    tab(page, "Sites").click()
+    card = page.locator("[data-testid=mock-site]")
+    card.get_by_role("button", name="Edit").click()
+    card.get_by_role("button", name="Remove camera dock_a").click()
+    box = card.locator(".mock-confirm")
+    expect(box).to_contain_text("2 zones")
+    expect(box).to_contain_text("DOCK-01")
+    box.get_by_role("button", name="Cancel").click()
+    expect(card.get_by_label("Camera name dock_a")).to_have_count(1)
+    card.get_by_role("button", name="Remove camera dock_b").click()
+    expect(card.locator(".mock-confirm")).to_contain_text("0 zones")
+    expect(card.locator(".mock-confirm")).not_to_contain_text("DOCK-01")
+
+
+def test_mockup_camera_validation(page: Page, console_url: str) -> None:
+    open_mockup(page, console_url)
+    card = con_b_card(page)
+    card.get_by_role("button", name="Edit").click()
+    card.get_by_role("button", name="Add camera").click()
+    expect(card.get_by_role("alert").filter(has_text="name")).to_be_visible()
+    expect(card.get_by_label(re.compile("^Camera name"))).to_have_count(1)
+    card.get_by_label("Add camera", exact=True).fill("con_yard")
+    card.get_by_role("button", name="Add camera").click()
+    expect(card.get_by_role("alert").filter(has_text="already")).to_be_visible()
+    expect(card.get_by_label(re.compile("^Camera name"))).to_have_count(1)
+    card.get_by_label("Camera name con_yard").fill("")
+    card.get_by_role("button", name="Save").click()
+    expect(card.get_by_role("alert").filter(has_text="name")).to_be_visible()
+    expect(card.get_by_role("button", name="Save")).to_be_visible()
+
+
+def test_mockup_camera_search_many(page: Page, console_url: str) -> None:
+    cams = [
+        {"name": f"{kind}_{i:02d}", "zones": [], "snapshot_incident_id": None}
+        for kind in ("dock", "yard", "aisle")
+        for i in range(1, 9)
+    ] + [{"name": "dock_roof", "zones": [], "snapshot_incident_id": None}]
+    assert len(cams) == 25
+    seed = {
+        "error": None,
+        "sites": [
+            {
+                "site_id": "big-1",
+                "name": "Big Site",
+                "site_type": "warehouse",
+                "timezone": "UTC",
+                "schedule": [],
+                "cameras": cams,
+                "rules": [],
+            }
+        ],
+    }
+    page.route("**/api/v1/mockup/setup", lambda route: route.fulfill(json=seed))
+    page.set_viewport_size({"width": 1920, "height": 1080})
+    open_mockup(page, console_url)
+    tab(page, "Sites").click()
+    card = page.locator("[data-testid=mock-site]")
+    rows = card.locator("tbody tr:visible")
+    expect(rows).to_have_count(25)
+    card.get_by_label("Search cameras").fill("dock")
+    expect(rows).to_have_count(9)
+    assert _no_sideways_scroll(page)
+    card.get_by_role("button", name="Edit").click()
+    items = card.get_by_label(re.compile("^Camera name")).filter(visible=True)
+    expect(items).to_have_count(25)
+    card.get_by_label("Search cameras").fill("dock")
+    expect(items).to_have_count(9)
+    card.get_by_label("Search cameras").fill("zzz")
+    expect(items).to_have_count(0)
+    assert _no_sideways_scroll(page)
+    card.get_by_label("Search cameras").fill("")
+    expect(items).to_have_count(25)
+    card.get_by_role("button", name="Cancel").click()
+    expect(card.locator("tbody tr:visible")).to_have_count(25)

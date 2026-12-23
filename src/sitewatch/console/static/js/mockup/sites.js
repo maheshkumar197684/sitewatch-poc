@@ -11,11 +11,168 @@
     return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "site";
   }
 
-  function cameraNames(text) {
-    return text
-      .split(",")
-      .map(function (t) { return t.trim(); })
-      .filter(function (t, i, all) { return t && all.indexOf(t) === i; });
+  // Case-insensitive match for the Search cameras filters.
+  function matches(name, q) {
+    return name.toLowerCase().indexOf(q.trim().toLowerCase()) !== -1;
+  }
+
+  // Camera list for the site forms. Works on a draft; nothing touches the site until apply().
+  // Each row is {cam, input, li}: cam is the existing camera object, or null for a new one.
+  function cameraEditor(p, site, st) {
+    const rows = [];
+    const removed = [];
+    const msg = el("p", { class: "mock-note", role: "alert", hidden: "" });
+    const count = el("p", { class: "muted small", role: "status", "aria-live": "polite" });
+    const list = el("ul", { class: "cam-list" });
+    const box = el("div", { class: "cam-box" }, [list]);
+    const searchIn = el("input", { id: p + "-cam-search", type: "search", autocomplete: "off" });
+    const addIn = el("input", { id: p + "-cam-add", type: "text", autocomplete: "off" });
+    const addBtn = el("button", { type: "button", class: "btn btn-ghost", text: "Add camera" });
+
+    function say(text) {
+      msg.textContent = text;
+      msg.hidden = !text;
+    }
+    function names(except) {
+      return rows.filter(function (r) { return r !== except; }).map(function (r) { return r.input.value.trim(); });
+    }
+    function refresh() {
+      const q = searchIn.value;
+      let shown = 0;
+      rows.forEach(function (r) {
+        const ok = !q.trim() || matches(r.input.value, q);
+        r.li.hidden = !ok;
+        if (ok) shown += 1;
+      });
+      count.textContent = "Showing " + shown + " of " + rows.length + " cameras";
+    }
+    function removeWarning(row) {
+      const gone = removed.map(function (r) { return r.cam.name; }).concat(row.cam ? [row.cam.name] : []);
+      const zones = row.cam ? row.cam.zones.length : 0;
+      let text = "Removing " + (row.input.value.trim() || "this camera") + " also removes its " + zones + " zones from this view.";
+      const orphans = ((site && site.rules) || []).filter(function (r) {
+        return r.cameras && r.cameras.length > 0 && r.cameras.every(function (n) { return gone.indexOf(n) !== -1; });
+      }).map(function (r) { return r.rule_id; });
+      if (orphans.length) {
+        text += " Rules left with no camera would then cover every camera: " + orphans.join(", ") + ".";
+      }
+      return text;
+    }
+    function addRow(cam, name) {
+      const input = el("input", { type: "text", value: name, autocomplete: "off", "aria-label": "Camera name " + name });
+      const rm = el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "Remove", "aria-label": "Remove camera " + name });
+      const li = el("li", { class: "cam-row" }, [input, rm]);
+      const row = { cam: cam, input: input, li: li };
+      input.addEventListener("input", function () {
+        input.setAttribute("aria-label", "Camera name " + input.value);
+        rm.setAttribute("aria-label", "Remove camera " + input.value);
+        say("");
+        refresh();
+      });
+      rm.addEventListener("click", function () {
+        confirmDelete(li, input.value, function () {
+          rows.splice(rows.indexOf(row), 1);
+          if (cam) removed.push(row);
+          li.remove();
+          say("");
+          refresh();
+          addIn.focus();
+        }, removeWarning(row));
+      });
+      rows.push(row);
+      list.appendChild(li);
+    }
+    (site ? site.cameras : []).forEach(function (c) { addRow(c, c.name); });
+
+    function add() {
+      const name = addIn.value.trim();
+      if (!name) {
+        say("Enter a camera name to add.");
+        addIn.focus();
+        return;
+      }
+      if (names().indexOf(name) !== -1) {
+        say("A camera named " + name + " is already in this list.");
+        addIn.focus();
+        return;
+      }
+      say("");
+      addRow(null, name);
+      addIn.value = "";
+      refresh();
+      addIn.focus();
+    }
+    addBtn.addEventListener("click", add);
+    addIn.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        add();
+      }
+    });
+    searchIn.addEventListener("input", refresh);
+    searchIn.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter") ev.preventDefault();
+    });
+    refresh();
+
+    const node = el("fieldset", { class: "cam-editor" }, [
+      el("legend", { text: "Cameras" }),
+      field(p + "-cam-search", "Search cameras", searchIn),
+      count,
+      box,
+      el("div", { class: "cam-add" }, [field(p + "-cam-add", "Add camera", addIn), addBtn]),
+      msg,
+    ]);
+
+    return {
+      node: node,
+      // False, with a message, when any name is empty or repeated.
+      validate: function () {
+        const all = names();
+        if (all.some(function (n) { return !n; })) {
+          say("Every camera needs a name.");
+          return false;
+        }
+        const dup = all.filter(function (n, i) { return all.indexOf(n) !== i; })[0];
+        if (dup) {
+          say("Two cameras are named " + dup + ". Camera names must be different.");
+          return false;
+        }
+        say("");
+        return true;
+      },
+      // Writes the draft to the site: renames follow into rules and drawings, removals drop out.
+      apply: function (target) {
+        const rename = {};
+        const keptNames = [];
+        const cams = rows.map(function (r) {
+          const n = r.input.value.trim();
+          keptNames.push(n);
+          if (r.cam) {
+            if (r.cam.name !== n) rename[r.cam.name] = n;
+            r.cam.name = n;
+            return r.cam;
+          }
+          return { name: n, zones: [], snapshot_incident_id: null };
+        });
+        const gone = removed.map(function (r) { return r.cam.name; }).filter(function (n) { return keptNames.indexOf(n) === -1; });
+        const moved = {};
+        Object.keys(rename).forEach(function (o) {
+          const k = target.site_id + "/" + o;
+          if (st.drawings[k]) moved[target.site_id + "/" + rename[o]] = st.drawings[k];
+          delete st.drawings[k];
+        });
+        gone.forEach(function (n) { delete st.drawings[target.site_id + "/" + n]; });
+        Object.keys(moved).forEach(function (k) { st.drawings[k] = moved[k]; });
+        (target.rules || []).forEach(function (r) {
+          if (!r.cameras) return;
+          r.cameras = r.cameras
+            .map(function (n) { return Object.prototype.hasOwnProperty.call(rename, n) ? rename[n] : n; })
+            .filter(function (n) { return gone.indexOf(n) === -1; });
+        });
+        target.cameras = cams;
+      },
+    };
   }
 
   function zoneCount(site) {
@@ -58,6 +215,18 @@
       site.cameras.forEach(function (c) {
         camRows.appendChild(el("tr", null, [el("th", { scope: "row", text: c.name }), el("td", { text: c.zones.join(", ") })]));
       });
+      const camSearch = el("input", { id: "mock-cardsearch-" + site.site_id, type: "search", autocomplete: "off" });
+      const camCount = el("p", { class: "muted small", role: "status", "aria-live": "polite" });
+      function filterCams() {
+        let shown = 0;
+        Array.prototype.forEach.call(camRows.children, function (tr, i) {
+          const ok = !camSearch.value.trim() || matches(site.cameras[i].name, camSearch.value);
+          tr.hidden = !ok;
+          if (ok) shown += 1;
+        });
+        camCount.textContent = "Showing " + shown + " of " + site.cameras.length + " cameras";
+      }
+      camSearch.addEventListener("input", filterCams);
       const camTable = el("table", { class: "table" }, [
         el("thead", null, [el("tr", null, [el("th", { scope: "col", text: "Camera" }), el("th", { scope: "col", text: "Zones" })])]),
         camRows,
@@ -71,7 +240,13 @@
       const edit = adminOnly(el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "Edit", "aria-label": "Edit " + site.name }));
       const del = adminOnly(el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "Delete", "aria-label": "Delete " + site.name }));
       const head = el("div", { class: "mock-card-head" }, [el("h2", { text: site.name }), el("div", { class: "mock-actions" }, [edit, del])]);
-      const body = el("div", null, [facts, el("div", { class: "table-scroll" }, [camTable])]);
+      const body = el("div", null, [
+        facts,
+        field("mock-cardsearch-" + site.site_id, "Search cameras", camSearch),
+        camCount,
+        el("div", { class: "table-scroll cam-scroll" }, [camTable]),
+      ]);
+      filterCams();
       const card = el("section", { class: "card", "data-testid": "mock-site" }, [head, body]);
 
       edit.addEventListener("click", function () {
@@ -82,16 +257,16 @@
         typeSel.value = site.site_type;
         const tzIn = el("input", { id: p + "-tz", type: "text", required: "", value: site.timezone });
         const hf = hoursFields(p, (site.schedule || [])[0]);
-        const camIn = el("input", { id: p + "-cams", type: "text", value: site.cameras.map(function (c) { return c.name; }).join(", ") });
+        const cams = cameraEditor(p, site, st);
         const hoursMsg = el("p", { class: "mock-note", role: "alert" });
         const save = el("button", { type: "submit", class: "btn btn-primary", text: "Save" });
         const cancel = el("button", { type: "button", class: "btn btn-ghost", text: "Cancel" });
         const form = el("form", { class: "mock-form" }, [
           el("div", { class: "grid-2" }, [field(p + "-name", "Site name", nameIn), field(p + "-type", "Type", typeSel)]),
-          el("div", { class: "grid-2" }, [field(p + "-tz", "Time zone", tzIn), field(p + "-cams", "Cameras (comma separated)", camIn)]),
+          el("div", { class: "grid-2" }, [field(p + "-tz", "Time zone", tzIn)]),
           el("div", { class: "grid-2" }, hf.nodes),
           hoursMsg,
-          el("p", { class: "muted small", text: "Removing a camera name here removes that camera and its zones from the view." }),
+          cams.node,
           el("div", { class: "mock-actions" }, [save, cancel]),
         ]);
         adminOnly(form);
@@ -104,16 +279,14 @@
         });
         form.addEventListener("submit", function (ev) {
           ev.preventDefault();
-          if (!hoursOk(hf, hoursMsg)) return;
+          const hoursGood = hoursOk(hf, hoursMsg);
+          if (!cams.validate() || !hoursGood) return;
           const old = site.name;
           site.name = nameIn.value.trim();
           site.site_type = typeSel.value;
           site.timezone = tzIn.value.trim();
           applySchedule(site, hf.start.value, hf.end.value);
-          const wanted = cameraNames(camIn.value);
-          site.cameras = wanted.map(function (n) {
-            return site.cameras.filter(function (c) { return c.name === n; })[0] || { name: n, zones: [], snapshot_incident_id: null };
-          });
+          cams.apply(site);
           if (old !== site.name) {
             st.users.forEach(function (u) {
               u.sites = u.sites.map(function (n) { return n === old ? site.name : n; });
@@ -168,19 +341,21 @@
       const typeSel = selectOf(p + "-type", SITE_TYPES.map(function (t) { return { value: t, label: t }; }));
       const tzIn = el("input", { id: p + "-tz", type: "text", required: "", autocomplete: "off", value: "UTC" });
       const hf = hoursFields(p, null);
-      const camIn = el("input", { id: p + "-cams", type: "text", autocomplete: "off" });
+      const cams = cameraEditor(p, null, st);
       const hoursMsg = el("p", { class: "mock-note", role: "alert" });
       const form = el("form", { class: "mock-form" }, [
         el("div", { class: "grid-2" }, [field(p + "-name", "Site name", nameIn), field(p + "-type", "Type", typeSel)]),
-        el("div", { class: "grid-2" }, [field(p + "-tz", "Time zone", tzIn), field(p + "-cams", "Cameras (comma separated)", camIn)]),
+        el("div", { class: "grid-2" }, [field(p + "-tz", "Time zone", tzIn)]),
         el("div", { class: "grid-2" }, hf.nodes),
         hoursMsg,
         el("p", { class: "muted small", text: "Leave both hours empty for always monitored." }),
+        cams.node,
         el("div", { class: "mock-actions" }, [el("button", { type: "submit", class: "btn btn-primary", text: "Add site" })]),
       ]);
       form.addEventListener("submit", function (ev) {
         ev.preventDefault();
-        if (!hoursOk(hf, hoursMsg)) return;
+        const hoursGood = hoursOk(hf, hoursMsg);
+        if (!cams.validate() || !hoursGood) return;
         const name = nameIn.value.trim();
         let id = slug(name);
         while (st.sites.some(function (s) { return s.site_id === id; })) id += "-2";
@@ -190,9 +365,10 @@
           site_type: typeSel.value,
           timezone: tzIn.value.trim(),
           schedule: [],
-          cameras: cameraNames(camIn.value).map(function (n) { return { name: n, zones: [], snapshot_incident_id: null }; }),
+          cameras: [],
           rules: [],
         };
+        cams.apply(site);
         applySchedule(site, hf.start.value, hf.end.value);
         st.sites.push(site);
         live.textContent = "Added " + site.name + " (mockup)";
