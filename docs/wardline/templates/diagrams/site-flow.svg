@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 150" role="img" aria-label="How Wardline works: your cameras, the site box, the Wardline console, and the people who respond">
+  <defs>
+    <marker id="arr-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="dg-arrow" d="M0,0 L10,5 L0,10 z"/>
+    </marker>
+  </defs>
+  <rect class="dg-box" x="4" y="10" width="132" height="54"/>
+  <text class="dg-t" x="18" y="42">Your cameras</text>
+  <rect class="dg-box" x="172" y="10" width="132" height="54"/>
+  <text class="dg-t" x="186" y="42">Site box</text>
+  <rect class="dg-box dg-box-main" x="340" y="10" width="132" height="54"/>
+  <text class="dg-on-navy" x="354" y="42">Wardline console</text>
+  <rect class="dg-box" x="508" y="10" width="128" height="54"/>
+  <text class="dg-t" x="522" y="42">Your team</text>
+  <path class="dg-line" d="M136,37 L170,37" marker-end="url(#arr-f)"/>
+  <path class="dg-line" d="M304,37 L338,37" marker-end="url(#arr-f)"/>
+  <path class="dg-line" d="M472,37 L506,37" marker-end="url(#arr-f)"/>
+  <text class="dg-s" x="4" y="86">The cameras already</text>
+  <text class="dg-s" x="4" y="101">on your site</text>
+  <text class="dg-s" x="172" y="86">Finds people and vehicles</text>
+  <text class="dg-s" x="172" y="101">and applies your rules.</text>
+  <text class="dg-s" x="172" y="116">Video stays on site.</text>
+  <text class="dg-s" x="340" y="86">Each alert arrives with</text>
+  <text class="dg-s" x="340" y="101">a snapshot, a short clip</text>
+  <text class="dg-s" x="340" y="116">and the reason for it.</text>
+  <text class="dg-s" x="508" y="86">A phone alert with a</text>
+  <text class="dg-s" x="508" y="101">photo. With Guarded,</text>
+  <text class="dg-s" x="508" y="116">our operators respond.</text>
+</svg>

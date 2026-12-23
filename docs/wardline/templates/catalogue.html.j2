@@ -1,0 +1,123 @@
+{#- Wardline product catalogue (kind: catalogue). Navy cover band on page 1, a running header
+    from page 2, sections that may start a new page, simple tables and vector diagrams
+    (diagrams/<name>.svg). Every value is autoescaped; `style` is our own CSS (Markup) and
+    `css_string` returns an escaped CSS string. -#}
+{% from "_macros.html.j2" import runs, block, table %}
+{% set edition = "Business edition" if p.doc.edition == "business" else "Technical edition" %}
+<!doctype html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8">
+<title>{{ p.title }}</title>
+<style>
+{{ style }}
+</style>
+<style>
+@page {
+  @top-left {
+    content: {{ brand.product | css_string }};
+    font-family: var(--font); font-size: 8pt; font-weight: 600; color: var(--navy);
+    letter-spacing: 0.08em; text-transform: uppercase; vertical-align: bottom;
+    padding-bottom: 0.1in;
+  }
+  @top-right {
+    content: {{ ("Product catalogue · " ~ edition) | css_string }};
+    font-family: var(--font); font-size: 8pt; color: var(--muted); vertical-align: bottom;
+    padding-bottom: 0.1in;
+  }
+}
+@page :first {
+  @top-left { content: none; }
+  @top-right { content: none; }
+}
+body.catalogue { font-size: 10.5pt; line-height: 1.5; }
+.cat-cover { background: var(--navy); color: var(--white); padding: 0.32in 0.42in 0.26in;
+  margin: 0 0 0.14in; }
+.cat-cover .product { margin: 0 0 0.34in; font-size: 11pt; font-weight: 600; color: var(--white);
+  letter-spacing: 0.14em; text-transform: uppercase; }
+.cat-cover h1 { color: var(--white); font-size: 27pt; line-height: 1.15; margin: 0 0 0.14in;
+  max-width: 5.8in; }
+.cat-cover .subtitle { color: #c9d1db; font-size: 12.5pt; line-height: 1.4; margin: 0;
+  max-width: 5.8in; }
+.cat-cover .edition { margin: 0.26in 0 0; padding-top: 0.1in; border-top: 1px solid #3a4c63;
+  font-size: 8.5pt; color: #c9d1db; letter-spacing: 0.1em; text-transform: uppercase; }
+section.new-page { break-before: page; }
+.catalogue h2 { font-size: 17pt; margin: 0.28in 0 0.1in; padding-top: 0.08in;
+  border-top: 2px solid var(--navy); }
+section.new-page > h2 { margin-top: 0; }
+.catalogue p, .catalogue li { max-width: 6.5in; }
+.catalogue ul { padding-left: 0.22in; }
+.catalogue li { margin-bottom: 0.05in; }
+table { width: 100%; border-collapse: collapse; font-size: 9.2pt; line-height: 1.4;
+  margin: 0.1in 0 0.18in; }
+th { text-align: left; font-weight: 600; color: var(--navy); background: var(--panel);
+  border-bottom: 1px solid var(--navy); padding: 0.06in 0.09in; vertical-align: bottom; }
+td { border-bottom: 1px solid var(--line); padding: 0.06in 0.09in; vertical-align: top; }
+td:first-child { font-weight: 600; color: var(--ink); }
+tr { break-inside: avoid; }
+.diagram { margin: 0.12in 0 0.22in; break-inside: avoid; }
+.diagram svg { display: block; width: 100%; height: auto; }
+.diagram text { font-family: var(--font); }
+.dg-zone { fill: var(--panel); stroke: none; }
+.dg-zone-label { font-size: 9.5px; font-weight: 600; letter-spacing: 0.08em; fill: var(--muted); }
+.dg-frame { fill: none; stroke: var(--navy); stroke-width: 1.5; }
+.dg-frame-label { font-size: 12px; font-weight: 600; fill: var(--navy); }
+.dg-box { fill: var(--white); stroke: var(--navy); stroke-width: 1.2; }
+.dg-box-main { fill: var(--navy); stroke: var(--navy); }
+.dg-t { font-size: 12px; font-weight: 600; fill: var(--navy); }
+.dg-s { font-size: 10.5px; fill: var(--ink-2); }
+.dg-on-navy { font-size: 12px; font-weight: 600; fill: var(--white); }
+.dg-on-navy-s { font-size: 10.5px; fill: #c9d1db; }
+.dg-line { stroke: var(--ink-2); stroke-width: 1.3; fill: none; }
+.dg-arrow { fill: var(--ink-2); }
+.dg-label { font-size: 10.5px; fill: var(--ink-2); }
+.dg-label-strong { font-size: 10.5px; font-weight: 600; fill: var(--navy); }
+.cards { margin-top: 0.16in; }
+.card h3 { font-size: 12.5pt; }
+.card ul { font-size: 9.5pt; }
+.card p { font-size: 9.5pt; }
+.card p:last-child { margin: 0.1in 0 0; padding-top: 0.08in; border-top: 1px solid var(--line);
+  color: var(--navy); }
+figure { margin: 0.14in 0 0.18in; }
+/* The hero screenshot on the cover page is a little smaller so that it fits under the band. */
+.cat-cover + section figure img { width: 84%; }
+.catalogue .sources { break-before: page; }
+.sources ol { padding-left: 0.25in; }
+</style>
+</head>
+<body class="catalogue {{ p.doc.edition }}">
+<header class="cat-cover">
+  <p class="product">{{ brand.product }}</p>
+  <h1>{{ p.title }}</h1>
+  {% if p.subtitle %}<p class="subtitle">{{ p.subtitle }}</p>{% endif %}
+  <p class="edition">Product catalogue · {{ edition }}</p>
+</header>
+{% for s in p.sections %}
+<section{% if s.new_page %} class="new-page"{% endif %}>
+  <h2>{{ s.heading }}</h2>
+  {% if s.diagram %}
+  <div class="diagram">{% include "diagrams/" ~ s.diagram ~ ".svg" %}</div>
+  {% endif %}
+  {% for b in s.blocks %}{{ block(b) }}{% endfor %}
+  {% if s.table %}{{ table(s.table) }}{% endif %}
+  {% if s.figure %}
+  <figure>
+    <img src="{{ s.figure.path.as_uri() }}" alt="{{ s.figure.caption }}">
+    <figcaption>{{ s.figure.caption }}</figcaption>
+  </figure>
+  {% endif %}
+</section>
+{% endfor %}
+{% if p.footnotes %}
+<section class="sources">
+  <h2>Sources</h2>
+  <p>Each note names the file in the Wardline repository that the statement comes from.</p>
+  <ol>
+  {% for note in p.footnotes %}
+    <li>{{ note }}</li>
+  {% endfor %}
+  </ol>
+</section>
+{% endif %}
+</body>
+</html>

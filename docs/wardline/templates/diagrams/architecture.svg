@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 362" role="img" aria-label="Wardline architecture: cameras, the site box and the central console">
+  <defs>
+    <marker id="arr-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="dg-arrow" d="M0,0 L10,5 L0,10 z"/>
+    </marker>
+  </defs>
+  <rect class="dg-zone" x="0" y="0" width="680" height="168"/>
+  <text class="dg-zone-label" x="14" y="20">AT YOUR SITE</text>
+  <rect class="dg-box" x="14" y="66" width="112" height="62"/>
+  <text class="dg-t" x="26" y="92">Your cameras</text>
+  <text class="dg-s" x="26" y="110">RTSP sub-stream</text>
+  <rect class="dg-frame" x="146" y="32" width="520" height="122"/>
+  <text class="dg-frame-label" x="160" y="52">Site box</text>
+  <rect class="dg-box" x="160" y="66" width="152" height="62"/>
+  <text class="dg-t" x="172" y="92">Frigate</text>
+  <text class="dg-s" x="172" y="110">detection and recording</text>
+  <rect class="dg-box" x="332" y="66" width="152" height="62"/>
+  <text class="dg-t" x="344" y="92">MQTT broker</text>
+  <text class="dg-s" x="344" y="110">events, login required</text>
+  <rect class="dg-box" x="504" y="66" width="150" height="62"/>
+  <text class="dg-t" x="516" y="92">Site agent</text>
+  <text class="dg-s" x="516" y="110">rules, verdicts, outbox</text>
+  <path class="dg-line" d="M126,97 L158,97" marker-end="url(#arr-a)"/>
+  <path class="dg-line" d="M312,97 L330,97" marker-end="url(#arr-a)"/>
+  <path class="dg-line" d="M484,97 L502,97" marker-end="url(#arr-a)"/>
+  <path class="dg-line" d="M579,128 L579,238" marker-end="url(#arr-a)"/>
+  <text class="dg-label-strong" x="569" y="188" text-anchor="end">Outbound HTTPS only</text>
+  <text class="dg-label" x="569" y="203" text-anchor="end">incidents, snapshots, clips, heartbeats</text>
+  <rect class="dg-zone" x="0" y="220" width="680" height="142"/>
+  <text class="dg-zone-label" x="14" y="240">CENTRAL SERVICE</text>
+  <rect class="dg-box dg-box-main" x="488" y="240" width="178" height="108"/>
+  <text class="dg-on-navy" x="500" y="264">Wardline console</text>
+  <text class="dg-on-navy-s" x="500" y="284">incidents, snapshots, clips</text>
+  <text class="dg-on-navy-s" x="500" y="300">audit trail</text>
+  <text class="dg-on-navy-s" x="500" y="316">operator pages</text>
+  <rect class="dg-box" x="268" y="252" width="176" height="42"/>
+  <text class="dg-t" x="280" y="270">Push server (ntfy)</text>
+  <text class="dg-s" x="280" y="286">self-hosted, login required</text>
+  <rect class="dg-box" x="268" y="306" width="176" height="42"/>
+  <text class="dg-t" x="280" y="324">Operators</text>
+  <text class="dg-s" x="280" y="340">browser, after sign-in</text>
+  <rect class="dg-box" x="40" y="252" width="176" height="42"/>
+  <text class="dg-t" x="52" y="270">Phone</text>
+  <text class="dg-s" x="52" y="286">push over Tailscale</text>
+  <path class="dg-line" d="M488,273 L446,273" marker-end="url(#arr-a)"/>
+  <path class="dg-line" d="M268,273 L218,273" marker-end="url(#arr-a)"/>
+  <path class="dg-line" d="M488,327 L446,327" marker-end="url(#arr-a)"/>
+</svg>

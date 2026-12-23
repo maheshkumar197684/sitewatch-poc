@@ -47,6 +47,7 @@ def build_html(prepared: Prepared, templates_dir: Path = TEMPLATES_DIR) -> str:
         trim_blocks=True,
         lstrip_blocks=True,
     )
+    env.filters["css_string"] = lambda value: Markup(css_string(str(value)))
     css = (templates_dir / "print.css").read_text(encoding="utf-8")
     brand = prepared.brand
     variables = (
@@ -58,7 +59,15 @@ def build_html(prepared: Prepared, templates_dir: Path = TEMPLATES_DIR) -> str:
     )
     footer = f"@page {{ @bottom-left {{ content: {css_string(prepared.footer)}; }} }}"
     style = Markup("\n".join([font_face_css(brand.font.family), variables, css, footer]))
-    return env.get_template("base.html.j2").render(p=prepared, brand=brand, style=style)
+    return env.get_template(template_name(prepared, templates_dir)).render(
+        p=prepared, brand=brand, style=style
+    )
+
+
+def template_name(prepared: Prepared, templates_dir: Path = TEMPLATES_DIR) -> str:
+    """``<kind>.html.j2`` when the templates folder has one (catalogue), else ``base.html.j2``."""
+    own = f"{prepared.doc.kind}.html.j2"
+    return own if (templates_dir / own).is_file() else "base.html.j2"
 
 
 def render_pdf(html: str, out: Path) -> None:

@@ -4,13 +4,15 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 FeatureStatus = Literal["available", "coming_soon"]
 DocKind = Literal["catalogue", "deck", "guide"]
 Edition = Literal["business", "technical"]
 Format = Literal["pdf", "pptx", "docx"]
 BrandBlock = Literal["packages", "privacy"]
+# Vector diagrams in docs/wardline/templates/diagrams/<name>.svg (PDF only).
+Diagram = Literal["site-flow", "architecture"]
 
 
 class BuildError(Exception):
@@ -88,6 +90,21 @@ class Brand(_Model):
     screens: list[ScreenRule] = Field(default_factory=list[ScreenRule])
 
 
+class Table(_Model):
+    """A simple table (PDF only). Cells use the inline markdown subset: **bold**, [^key], tokens."""
+
+    columns: list[str] = Field(min_length=1)
+    rows: list[list[str]] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _rows_match_columns(self) -> "Table":
+        for i, row in enumerate(self.rows, 1):
+            if len(row) != len(self.columns):
+                n = len(self.columns)
+                raise ValueError(f"table row {i} has {len(row)} cells, expected {n}")
+        return self
+
+
 class Section(_Model):
     heading: str
     body: str = ""
@@ -95,6 +112,9 @@ class Section(_Model):
     caption: str | None = None
     features: list[str] = Field(default_factory=list[str])
     block: BrandBlock | None = None
+    table: Table | None = None  # PDF only
+    diagram: Diagram | None = None  # PDF only
+    new_page: bool = False  # PDF: start this section on a new page
 
 
 class Slide(_Model):
@@ -142,4 +162,10 @@ def load_content(path: Path) -> DocContent:
         raise BuildError(f"{path}: pdf/docx output needs at least one section")
     if "pptx" in doc.formats and not doc.slides:
         raise BuildError(f"{path}: pptx output needs at least one slide")
+    if "docx" in doc.formats:
+        for i, s in enumerate(doc.sections, 1):
+            if s.table is not None or s.diagram is not None:
+                raise BuildError(
+                    f"{path}: section {i}: tables and diagrams are PDF only (formats has docx)"
+                )
     return doc

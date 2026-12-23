@@ -29,11 +29,20 @@ class Figure:
     caption: str
 
 
+@dataclass(frozen=True)
+class PTable:
+    columns: list[Runs]
+    rows: list[list[Runs]]
+
+
 @dataclass
 class PSection:
     heading: str
     blocks: list[Block]
     figure: Figure | None
+    table: PTable | None = None
+    diagram: str | None = None
+    new_page: bool = False
 
 
 @dataclass
@@ -124,11 +133,20 @@ def prepare(doc: DocContent, brand: Brand, screens_dir: Path) -> Prepared:
             blocks.append(Bullets(tuple(items)))
         if s.block:
             blocks.append(brand_block(s.block, brand, notes, where))
+        table: PTable | None = None
+        if s.table is not None:
+            table = PTable(
+                columns=[parse_inline(c, brand, notes, where) for c in s.table.columns],
+                rows=[[parse_inline(c, brand, notes, where) for c in row] for row in s.table.rows],
+            )
         sections.append(
             PSection(
                 heading=resolve_tokens(s.heading, brand, where),
                 blocks=blocks,
                 figure=_figure(screens_dir, s.screenshot, s.caption, brand, where),
+                table=table,
+                diagram=s.diagram,
+                new_page=s.new_page,
             )
         )
     slides: list[PSlide] = []

@@ -1,0 +1,40 @@
+{#- Shared macros for the print templates (base.html.j2, catalogue.html.j2). Every value is
+    autoescaped. -#}
+{% macro runs(rs) -%}
+  {%- for r in rs -%}
+    {%- if r.sup %}<sup>{% if loop.previtem is defined and loop.previtem.sup %},{% endif %}{{ r.text }}</sup>
+    {%- elif r.bold %}<strong>{{ r.text }}</strong>
+    {%- else %}{{ r.text }}{% endif -%}
+  {%- endfor -%}
+{%- endmacro %}
+{% macro block(b) %}
+  {% if b.kind == "para" %}
+<p>{{ runs(b.runs) }}</p>
+  {% elif b.kind == "bullets" %}
+<ul>
+    {% for item in b.items %}
+  <li>{{ runs(item) }}</li>
+    {% endfor %}
+</ul>
+  {% elif b.kind == "cards" %}
+<div class="cards">
+    {% for card in b.cards %}
+  <div class="card">
+    <h3>{{ card.title }}</h3>
+    <p class="card-mode">{{ card.subtitle }}</p>
+      {% for cb in card.blocks %}{{ block(cb) }}{% endfor %}
+  </div>
+    {% endfor %}
+</div>
+  {% endif %}
+{% endmacro %}
+{% macro table(t) %}
+<table>
+  <thead><tr>{% for c in t.columns %}<th>{{ runs(c) }}</th>{% endfor %}</tr></thead>
+  <tbody>
+  {% for row in t.rows %}
+    <tr>{% for c in row %}<td>{{ runs(c) }}</td>{% endfor %}</tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endmacro %}
