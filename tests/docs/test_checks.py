@@ -172,3 +172,97 @@ def test_real_brand_carries_r4_screen_rules() -> None:
         "Next phase (design preview)",
         "Coming soon",
     ]
+
+
+# --- fix round 1 ------------------------------------------------------------------------------
+
+
+def test_coming_soon_label_counts_for_the_nearest_mention_only() -> None:
+    brand = Brand.model_validate(
+        {
+            **tiny_brand(),
+            "features": {
+                "admin_setup": {"name": "Admin setup", "status": "coming_soon"},
+                "user_management": {"name": "User management", "status": "coming_soon"},
+            },
+        }
+    )
+    problems = coming_soon_violations("Admin setup (Coming soon) and user management", brand)
+    assert len(problems) == 1
+    assert "User management" in problems[0]
+
+
+def test_font_problems_flags_a_font_that_is_not_embedded() -> None:
+    from pypdf.generic import DictionaryObject, NameObject
+
+    from sitewatch.docs.checks import font_problems
+
+    font = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/TrueType"),
+            NameObject("/BaseFont"): NameObject("/ABCDEF+IBMPlexSans"),
+            NameObject("/FontDescriptor"): DictionaryObject(
+                {NameObject("/Type"): NameObject("/FontDescriptor")}
+            ),
+        }
+    )
+    assert font_problems("/F1", font) == ["font IBMPlexSans is not embedded"]
+
+
+def test_pdf_font_check_looks_inside_form_xobjects(tmp_path: Path) -> None:
+    from pypdf import PdfWriter
+    from pypdf.generic import ArrayObject, DictionaryObject, NameObject, NumberObject, StreamObject
+
+    def n(v: str) -> NameObject:
+        return NameObject(v)
+
+    writer = PdfWriter()
+    page = writer.add_blank_page(100, 100)
+    helvetica = DictionaryObject(
+        {n("/Type"): n("/Font"), n("/Subtype"): n("/Type1"), n("/BaseFont"): n("/Helvetica")}
+    )
+    form = StreamObject()
+    form.set_data(b"BT /F1 12 Tf (x) Tj ET")
+    form.update(
+        {
+            n("/Type"): n("/XObject"),
+            n("/Subtype"): n("/Form"),
+            n("/BBox"): ArrayObject([NumberObject(0), NumberObject(0)] + [NumberObject(100)] * 2),
+            n("/Resources"): DictionaryObject(
+                {n("/Font"): DictionaryObject({n("/F1"): helvetica})}
+            ),
+        }
+    )
+    ref = writer._add_object(form)  # pyright: ignore[reportPrivateUsage]
+    page[n("/Resources")] = DictionaryObject({n("/XObject"): DictionaryObject({n("/Fm1"): ref})})
+    out = tmp_path / "form.pdf"
+    writer.write(out)
+    problems = check_pdf_fonts(out)
+    assert "form.pdf: font Helvetica is not IBM Plex" in problems
+
+
+def test_placeholders_are_the_five_known_strings_only() -> None:
+    from sitewatch.docs.checks import placeholders_in_text
+
+    filled = {
+        "website": "example.com",
+        "email": "hello@example.com",
+        "phone": "555-0100",
+        "address": "1 Main St",
+    }
+    assert unresolved_placeholders(_brand(legal_name="Acme [US] Inc.", **filled)) == []
+    assert unresolved_placeholders(_brand(**filled)) == ["[Company legal name]"]
+    assert placeholders_in_text("Call [Phone] or see [US] rules") == ["[Phone]"]
+
+
+def test_font_conversion_is_byte_identical(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from sitewatch.docs.fonts import write_fonts
+
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "0")
+    first = write_fonts(tmp_path / "a")
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "1000000000")
+    second = write_fonts(tmp_path / "b")
+    assert [p.name for p in first] == [p.name for p in second]
+    for a, b in zip(first, second, strict=True):
+        assert a.read_bytes() == b.read_bytes(), a.name

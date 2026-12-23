@@ -14,6 +14,7 @@ _TOKEN = re.compile(r"\{\{\s*([\w:-]+)\s*\}\}")
 _INLINE = re.compile(r"(\*\*.+?\*\*|\[\^[\w-]+\])")
 _BULLET = re.compile(r"^\s*[-*]\s+")
 COMPANY_TOKENS = ("legal_name", "website", "email", "phone", "address")
+PLACEHOLDERS = ("[Company legal name]", "[Website]", "[Email]", "[Phone]", "[Address]")
 
 
 @dataclass(frozen=True)
@@ -52,6 +53,17 @@ class Cards:
 
 
 Block = Para | Bullets | Cards
+
+
+def placeholders_in_text(text: str) -> list[str]:
+    """The known placeholder strings (PLACEHOLDERS, any case) that appear in ``text``."""
+    folded = " ".join(text.split()).casefold()
+    return [p for p in PLACEHOLDERS if p.casefold() in folded]
+
+
+def unresolved_placeholders(brand: Brand) -> list[str]:
+    """Known placeholders still left in the company data, in PLACEHOLDERS order."""
+    return placeholders_in_text("\n".join(brand.company.model_dump().values()))
 
 
 def feature_label(brand: Brand, key: str, where: str) -> str:

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
 from markupsafe import Markup
-from playwright.sync_api import PdfMargins, sync_playwright
+from playwright.sync_api import sync_playwright
 
 from sitewatch.docs.model import Brand, DocContent
 from sitewatch.docs.prepare import Prepared, prepare
@@ -14,7 +14,6 @@ REPO = Path(__file__).resolve().parents[3]
 TEMPLATES_DIR = REPO / "docs" / "wardline" / "templates"
 FONTS_DIR = Path(__file__).resolve().parents[1] / "console" / "static" / "fonts"
 PLEX_WEIGHTS = {400: "Regular", 500: "Medium", 600: "SemiBold", 700: "Bold"}
-PAGE_MARGIN: PdfMargins = {"top": "0.7in", "bottom": "0.7in", "left": "0.75in", "right": "0.75in"}
 
 
 def font_face_css(family: str = "IBM Plex Sans") -> str:
@@ -27,6 +26,17 @@ def font_face_css(family: str = "IBM Plex Sans") -> str:
             f' src: url("{url}") format("woff2"); }}'
         )
     return "\n".join(rules)
+
+
+def css_string(value: str) -> str:
+    """``value`` as a double-quoted CSS string that is also safe inside a <style> element."""
+    out: list[str] = []
+    for ch in value:
+        if ch in '\\"<>&' or ord(ch) < 0x20 or ord(ch) == 0x7F:
+            out.append(f"\\{ord(ch):x} ")
+        else:
+            out.append(ch)
+    return '"' + "".join(out) + '"'
 
 
 def build_html(prepared: Prepared, templates_dir: Path = TEMPLATES_DIR) -> str:
@@ -46,7 +56,8 @@ def build_html(prepared: Prepared, templates_dir: Path = TEMPLATES_DIR) -> str:
         f" --panel: {brand.colors.panel}; --alert: {brand.colors.alert_red};"
         f' --font: "{brand.font.family}", {brand.font.fallback}, sans-serif; }}'
     )
-    style = Markup("\n".join([font_face_css(brand.font.family), variables, css]))
+    footer = f"@page {{ @bottom-left {{ content: {css_string(prepared.footer)}; }} }}"
+    style = Markup("\n".join([font_face_css(brand.font.family), variables, css, footer]))
     return env.get_template("base.html.j2").render(p=prepared, brand=brand, style=style)
 
 
@@ -62,7 +73,9 @@ def render_pdf(html: str, out: Path) -> None:
                 page = browser.new_page()
                 page.goto(page_file.as_uri(), wait_until="load")
                 page.evaluate("document.fonts.ready.then(() => true)")
-                page.pdf(path=str(out), format="Letter", print_background=True, margin=PAGE_MARGIN)
+                page.pdf(
+                    path=str(out), format="Letter", print_background=True, prefer_css_page_size=True
+                )
             finally:
                 browser.close()
 

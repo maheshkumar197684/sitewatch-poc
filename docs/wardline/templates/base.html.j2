@@ -1,4 +1,5 @@
-{#- Wardline print template. Every value is autoescaped; only `style` (our own CSS) is Markup. -#}
+{#- Wardline print template. Every value is autoescaped; only `style` (our own CSS, plus the
+    footer as an escaped CSS string for the @bottom-left page margin box) is Markup. -#}
 {% macro runs(rs) -%}
   {%- for r in rs -%}
     {%- if r.sup %}<sup>{{ r.text }}</sup>
@@ -37,10 +38,6 @@
 </style>
 </head>
 <body class="{{ p.doc.kind }} {{ p.doc.edition }}">
-<footer class="page-footer">{{ p.footer }}</footer>
-<table class="page-frame">
-<tfoot><tr><td><div class="footer-space"></div></td></tr></tfoot>
-<tbody><tr><td>
 <header class="cover">
   <p class="product">{{ brand.product }}</p>
   <h1>{{ p.title }}</h1>
@@ -68,7 +65,5 @@
   </ol>
 </section>
 {% endif %}
-</td></tr></tbody>
-</table>
 </body>
 </html>

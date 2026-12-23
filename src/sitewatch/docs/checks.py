@@ -19,9 +19,10 @@ from pypdf import PdfReader
 from pypdf.generic import ArrayObject, DictionaryObject, IndirectObject
 
 from sitewatch.docs.model import Brand
+from sitewatch.docs.text import placeholders_in_text as placeholders_in_text  # re-export
+from sitewatch.docs.text import unresolved_placeholders as unresolved_placeholders  # re-export
 
-_PLACEHOLDER = re.compile(r"\[[^\[\]]+\]")
-LABEL_WINDOW = 80  # characters either side of a coming-soon feature mention
+LABEL_WINDOW = 30  # max characters between a coming-soon mention and its label
 PLEX_PREFIX = "IBMPlex"
 AVG_CHAR_EM = 0.55  # average glyph advance of IBM Plex Sans, in em, a little generous
 LINE_SPACING = 1.2
@@ -31,42 +32,63 @@ DEFAULT_PPTX_PT = 18.0
 # --- brand -------------------------------------------------------------------------------------
 
 
-def unresolved_placeholders(brand: Brand) -> list[str]:
-    """Every bracketed placeholder still left in the company data, in field order."""
-    found: list[str] = []
-    for value in brand.company.model_dump().values():
-        found.extend(_PLACEHOLDER.findall(str(value)))
-    return found
-
-
 def coming_soon_violations(text: str, brand: Brand) -> list[str]:
-    """Mentions of a ``coming_soon`` feature (name or alias) with no label close by.
+    """Mentions of a ``coming_soon`` feature (name or alias) that lack their own label.
 
-    The label (brand ``coming_soon_label``) counts if it appears within LABEL_WINDOW characters
-    before or after the mention, after whitespace is collapsed; matching ignores case.
+    Whitespace is collapsed and case ignored. Each "Coming soon" label (brand
+    ``coming_soon_label``) satisfies one mention only: the first unlabeled mention it follows
+    within LABEL_WINDOW characters ("Live video (Coming soon)"), else the next mention within
+    LABEL_WINDOW characters after it (a "Coming soon" badge before a heading). Another mention in
+    between breaks the pairing.
     """
     flat = " ".join(text.split())
     folded = flat.casefold()
     label = brand.coming_soon_label.casefold()
-    problems: list[str] = []
+    mentions: dict[int, tuple[int, str, str]] = {}  # start -> (end, key, matched text)
     for key, feature in brand.features.items():
         if feature.status != "coming_soon":
             continue
-        seen: set[int] = set()  # "Alert routing" inside "Alert routing editor" is one mention
         for name in (feature.name, *feature.aliases):
             words = r"\s+".join(re.escape(w) for w in name.casefold().split())
             for m in re.finditer(rf"(?<!\w){words}(?!\w)", folded):
-                if m.start() in seen:
-                    continue
-                seen.add(m.start())
-                lo, hi = max(0, m.start() - LABEL_WINDOW), m.end() + LABEL_WINDOW
-                if label in folded[lo:hi]:
-                    continue
-                context = flat[max(0, m.start() - 30) : m.end() + 30]
-                problems.append(
-                    f'"{feature.name}" ({key}) is coming soon but "{flat[m.start() : m.end()]}"'
-                    f' has no "{brand.coming_soon_label}" label: ...{context}...'
-                )
+                # "Alert routing" inside "Alert routing editor" is one mention: keep the longest
+                if m.start() not in mentions or mentions[m.start()][0] < m.end():
+                    mentions[m.start()] = (m.end(), key, flat[m.start() : m.end()])
+    labels = [m.start() for m in re.finditer(re.escape(label), folded)]
+    order = sorted(mentions)
+    used: set[int] = set()
+    labeled: set[int] = set()
+
+    def between(lo: int, hi: int) -> bool:
+        return any(lo < start < hi for start in order)
+
+    for start in order:  # label after the mention
+        end = mentions[start][0]
+        for lab in labels:
+            if lab not in used and end <= lab <= end + LABEL_WINDOW and not between(start, lab):
+                used.add(lab)
+                labeled.add(start)
+                break
+    for start in order:  # label before the mention
+        if start in labeled:
+            continue
+        for lab in labels:
+            lab_end = lab + len(label)
+            near = start - LABEL_WINDOW <= lab_end <= start
+            if lab not in used and near and not between(lab, start):
+                used.add(lab)
+                labeled.add(start)
+                break
+    problems: list[str] = []
+    for start in order:
+        if start in labeled:
+            continue
+        end, key, matched = mentions[start]
+        context = flat[max(0, start - 30) : end + 30]
+        problems.append(
+            f'"{brand.features[key].name}" ({key}) is coming soon but "{matched}"'
+            f' has no "{brand.coming_soon_label}" label: ...{context}...'
+        )
     return problems
 
 
@@ -83,7 +105,8 @@ def _dict(obj: object) -> DictionaryObject | None:
     return obj if isinstance(obj, DictionaryObject) else None
 
 
-def _font_problems(name: str, font: DictionaryObject) -> list[str]:
+def font_problems(name: str, font: DictionaryObject) -> list[str]:
+    """Problems with one PDF font dictionary: not IBM Plex, or not embedded."""
     base = str(font.get("/BaseFont", "")).lstrip("/")
     subtype = str(font.get("/Subtype", ""))
     if not base:
@@ -105,20 +128,42 @@ def _font_problems(name: str, font: DictionaryObject) -> list[str]:
     return problems
 
 
-def check_pdf_fonts(path: Path) -> list[str]:
-    """Problems if any font in the PDF is not an embedded IBM Plex face (i.e. a fallback)."""
-    problems: list[str] = []
-    seen: set[str] = set()
-    for page in PdfReader(path).pages:
-        resources = _dict(page.get("/Resources"))
-        fonts = _dict(resources.get("/Font")) if resources is not None else None
-        if fonts is None:
-            continue
+def _resource_fonts(
+    resources: DictionaryObject | None, visited: set[int]
+) -> Iterable[tuple[str, DictionaryObject]]:
+    """(name, font) for a resources dict, recursing into Form XObjects and their resources.
+
+    ``visited`` holds the object numbers of Form XObjects already walked (guards cycles).
+    """
+    if resources is None:
+        return
+    fonts = _dict(resources.get("/Font"))
+    if fonts is not None:
         for name, ref in fonts.items():
             font = _dict(ref)
-            if font is None:
+            if font is not None:
+                yield str(name), font
+    xobjects = _dict(resources.get("/XObject"))
+    if xobjects is None:
+        return
+    for ref in xobjects.values():
+        if isinstance(ref, IndirectObject):
+            if ref.idnum in visited:
                 continue
-            for problem in _font_problems(str(name), font):
+            visited.add(ref.idnum)
+        xobject = _dict(ref)
+        if xobject is not None and xobject.get("/Subtype") == "/Form":
+            yield from _resource_fonts(_dict(xobject.get("/Resources")), visited)
+
+
+def check_pdf_fonts(path: Path) -> list[str]:
+    """Problems if any font in the PDF (pages and Form XObjects) is not embedded IBM Plex."""
+    problems: list[str] = []
+    seen: set[str] = set()
+    visited: set[int] = set()
+    for page in PdfReader(path).pages:
+        for name, font in _resource_fonts(_dict(page.get("/Resources")), visited):
+            for problem in font_problems(name, font):
                 if problem not in seen:
                     seen.add(problem)
                     problems.append(f"{path.name}: {problem}")

@@ -20,7 +20,8 @@ def write_fonts(out_dir: Path, fonts_dir: Path = FONTS_DIR) -> list[Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
     for woff2 in sorted(fonts_dir.glob("IBMPlexSans-*.woff2")):
-        font: Any = TTFont(str(woff2))
+        # No timestamp or bbox recalculation: identical bytes on every build.
+        font: Any = TTFont(str(woff2), recalcTimestamp=False, recalcBBoxes=False)
         font.flavor = None
         target = out_dir / f"{woff2.stem}.ttf"
         font.save(str(target))

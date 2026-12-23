@@ -3,7 +3,6 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from sitewatch.docs.checks import unresolved_placeholders
 from sitewatch.docs.model import Brand, DocContent, Package
 from sitewatch.docs.text import (
     Block,
@@ -17,7 +16,9 @@ from sitewatch.docs.text import (
     feature_label,
     parse_body,
     parse_inline,
+    placeholders_in_text,
     resolve_tokens,
+    unresolved_placeholders,
 )
 from sitewatch.docs.validate import validate_screens
 
@@ -89,9 +90,14 @@ def _figure(
     return Figure(screens_dir / name, resolve_tokens(caption or "", brand, where))
 
 
-def footer_text(brand: Brand) -> str:
+def is_draft(doc: DocContent, brand: Brand) -> bool:
+    """True while brand.yaml or the document's own content still holds a known placeholder."""
+    return bool(unresolved_placeholders(brand) or placeholders_in_text(doc.model_dump_json()))
+
+
+def footer_text(brand: Brand, draft: bool) -> str:
     parts = [brand.product, brand.company.legal_name, brand.company.website]
-    if unresolved_placeholders(brand):
+    if draft:
         parts.append("DRAFT")
     return " · ".join(parts)
 
@@ -158,6 +164,6 @@ def prepare(doc: DocContent, brand: Brand, screens_dir: Path) -> Prepared:
         sections=sections,
         slides=slides,
         footnotes=[notes.text(n) for n in range(1, len(notes.order) + 1)],
-        footer=footer_text(brand),
-        draft=bool(unresolved_placeholders(brand)),
+        footer=footer_text(brand, is_draft(doc, brand)),
+        draft=is_draft(doc, brand),
     )

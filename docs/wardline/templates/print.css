@@ -1,6 +1,28 @@
 /* Wardline print styles. Colors and font come from brand.yaml as CSS variables (render_pdf.py).
    Navy, white and grays; red only for alerts. No gradients. */
-@page { size: Letter; }
+/* Page margins and margin boxes (Chromium 131+ lays these out with the page's own @font-face).
+   The footer text in @bottom-left is generated per document in render_pdf.py. */
+@page {
+  size: Letter;
+  margin: 0.7in 0.75in 0.75in;
+  @bottom-left {
+    font-family: var(--font);
+    font-size: 8pt;
+    color: var(--muted);
+    vertical-align: top;
+    padding-top: 0.12in;
+    border-top: 1px solid var(--line);
+  }
+  @bottom-right {
+    content: counter(page) " of " counter(pages);
+    font-family: var(--font);
+    font-size: 8pt;
+    color: var(--muted);
+    vertical-align: top;
+    padding-top: 0.12in;
+    border-top: 1px solid var(--line);
+  }
+}
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
 body {
@@ -10,20 +32,6 @@ body {
   color: var(--ink);
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
-}
-.page-frame { width: 100%; border-collapse: collapse; }
-.page-frame td { padding: 0; vertical-align: top; }
-.footer-space { height: 0.45in; }
-.page-footer {
-  position: fixed;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  height: 0.3in;
-  border-top: 1px solid var(--line);
-  padding-top: 0.06in;
-  font-size: 8pt;
-  color: var(--muted);
 }
 .cover { border-left: 6px solid var(--navy); padding: 0.1in 0 0.1in 0.2in; margin-bottom: 0.3in; }
 .cover .product { margin: 0; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
