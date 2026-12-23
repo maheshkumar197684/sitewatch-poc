@@ -31,6 +31,28 @@ detectors:
 audio:
   enabled: false
 
+# No face, licence-plate or other biometric recognition, and no cloud/LLM enrichment
+# (global constraint). All of these already default to off in Frigate 0.18.4; they are spelled
+# out so a later edit or a Frigate default change cannot turn one on silently.
+# tests/test_frigate_configs.py checks every profile.
+face_recognition:
+  enabled: false
+lpr:
+  enabled: false
+semantic_search:
+  enabled: false
+audio_transcription:
+  enabled: false
+classification:
+  bird:
+    enabled: false
+# 0.18 genai is a map of named providers; empty = no provider. The per-feature switches are
+# under objects.genai and review.genai below.
+genai: {}
+review:
+  genai:
+    enabled: false
+
 birdseye:
   enabled: false
 
@@ -71,6 +93,8 @@ snapshots:
     default: 14
 
 objects:
+  genai:
+    enabled: false
   track:
     - person
     - car
