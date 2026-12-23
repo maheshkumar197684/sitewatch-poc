@@ -143,8 +143,10 @@ site type, schedule and sensitivity. In the PoC, rules are YAML files the agent 
 Use it to ask what their site types and schedules look like.
 
 *Who does what, by role* (switch the role selector at the top of the page): **Admin** sees every
-tab and sets everything up. **Supervisor** sees Sites, Rules and Alert routing, can change hours
-and sensitivity, and cannot add users, zones or rules (Users and Zones show "Admins only").
+tab and sets everything up: an Admin can add, change and remove users, sites, zones, rules and
+alert routes (delete asks "Delete?" with Yes or Cancel on the page itself). **Supervisor** sees
+Sites, Rules and Alert routing and can only change hours and sensitivity; every add, edit and
+delete control is hidden for them (Users and Zones show "Admins only").
 **Guard** only sees Login: guards work in the live console, not in setup.
 
 *The three tabs that answer the customer's two questions:*
@@ -152,9 +154,12 @@ and sensitivity, and cannot add users, zones or rules (Users and Zones show "Adm
   placeholder) and **Rules** (who, where, how long, when, result, sensitivity) answer "what
   counts as an alert here?". Read out the sentence on the Rules tab: anything that might be a
   person is never silently dropped; if a rule cannot decide, it goes to REVIEW.
-- **Alert routing** answers "who gets messaged?": ALERT goes to Console, Phone push and Sound,
-  REVIEW to the Console, then escalates to a supervisor if nobody acknowledges (default 5
-  minutes). Tick different people and the summary sentence changes.
+- **Alert routing** answers "who gets messaged?": a list of routes. The two defaults are ALERT to
+  Console, Phone push and Sound, and REVIEW to the Console, each escalating to a supervisor if
+  nobody acknowledges (default 5 minutes). An Admin can add a route for chosen sites, people and
+  channels, change its escalation time, or delete it. Deleting a user in Users removes them from
+  every route; renaming a zone updates the rules that use it; deleting a site removes its zones,
+  rules and routes from the view.
 
 Everything on these tabs is a mockup: nothing is saved and nothing is sent. The sites, cameras
 and rules come from the real configuration (read-only). The users, the alert routing defaults

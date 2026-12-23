@@ -3,93 +3,226 @@
 
 (function () {
   const M = window.SiteWatchMockup;
-  const { el, field, seedSites, waiting, ticked, CHANNELS } = M;
+  const { el, field, waiting, ticked, CHANNELS, adminOnly, confirmDelete, editRow } = M;
   const registerTab = M.registerTab;
+  const ALL = "All sites";
+  const VERDICTS = ["ALERT", "REVIEW"];
 
   registerTab("Alert routing", function (panel, st) {
     if (!waiting(panel, st)) return;
-    const sites = seedSites(st);
-    const fixed = [];
-    const refreshers = [];
-    const readOnly = el("p", { class: "muted small", text: "Read only for supervisors." });
-    sites.forEach(function (site, i) {
-      const prefix = "mock-route-" + i;
-      const summary = el("p", { class: "route-summary", "data-testid": "route-summary" });
-      const detail = el("p", { class: "muted small" });
-      const guardBox = el("fieldset", { class: "mock-sites" }, [el("legend", { text: "Who is messaged" })]);
-      function update() {
-        const names = ticked(guardBox);
-        summary.textContent = "ALERTs at " + site.name + " go to: " + (names.length ? names.join(", ") : "nobody yet");
-        detail.textContent =
-          "ALERT by " + (ticked(alertSet).join(", ") || "no channel") +
-          ". REVIEW by " + (ticked(reviewSet).join(", ") || "no channel") +
-          ". Escalate to supervisor after " + (esc.value || "5") + " minutes without acknowledgement.";
-        st.routing[site.site_id] = {
-          guards: names,
-          alert: ticked(alertSet),
-          review: ticked(reviewSet),
-          escalate_min: Number(esc.value) || 5,
-        };
-      }
-      function channelSet(kind, defaults) {
-        const box = el("fieldset", { class: "mock-sites" }, [el("legend", { text: kind + " goes to" })]);
-        CHANNELS.forEach(function (c, j) {
-          const id = prefix + "-" + kind.toLowerCase() + "-" + j;
-          const cb = el("input", { type: "checkbox", id: id, value: c });
-          cb.checked = defaults.indexOf(c) !== -1;
-          cb.addEventListener("change", update);
-          fixed.push(cb);
-          box.appendChild(el("label", { class: "day", for: id }, [cb, el("span", { text: c })]));
-        });
-        return box;
-      }
-      const alertSet = channelSet("ALERT", ["Console", "Phone push", "Sound"]);
-      const reviewSet = channelSet("REVIEW", ["Console"]);
-      const esc = el("input", { id: prefix + "-esc", type: "number", min: "1", value: "5" });
-      esc.addEventListener("input", update);
-      fixed.push(esc);
+    const live = el("p", { class: "mock-status", role: "status", "aria-live": "polite", tabindex: "-1" });
+    const body = el("tbody");
+    let lastSig = "";
 
-      function fillGuards() {
-        const first = !guardBox.querySelector("input");
-        const keep = {};
-        ticked(guardBox).forEach(function (n) {
-          keep[n] = true;
+    function siteNames() {
+      return [ALL].concat(st.sites.map(function (s) { return s.name; }));
+    }
+    function userNames(extra) {
+      const names = st.users.map(function (u) { return u.name; });
+      (extra || []).forEach(function (n) {
+        if (names.indexOf(n) === -1) names.push(n);
+      });
+      return names;
+    }
+    // Ticked site names back to the route shape: "all" or a list of site ids.
+    function toSites(picked) {
+      if (picked.indexOf(ALL) !== -1) return "all";
+      return st.sites
+        .filter(function (s) { return picked.indexOf(s.name) !== -1; })
+        .map(function (s) { return s.site_id; });
+    }
+    function sitesText(r) {
+      if (r.sites === "all") return ALL;
+      const names = r.sites.map(function (id) {
+        const s = st.sites.filter(function (x) { return x.site_id === id; })[0];
+        return s ? s.name : id;
+      });
+      return names.join(", ") || "No sites";
+    }
+    function pickedNames(r) {
+      return r.sites === "all"
+        ? [ALL]
+        : r.sites.map(function (id) {
+            const s = st.sites.filter(function (x) { return x.site_id === id; })[0];
+            return s ? s.name : id;
+          });
+    }
+    function problem(sitesV, channelsV, minutes) {
+      if (!sitesV.length) return "Pick at least one site.";
+      if (!channelsV.length) return "Pick at least one channel.";
+      if (!(minutes >= 1)) return "Escalation must be at least 1 minute.";
+      return "";
+    }
+    function signature() {
+      return JSON.stringify([st.routes, st.sites.map(function (s) { return s.name; }), userNames()]);
+    }
+    function focusButton(id, label) {
+      body.querySelectorAll("button[data-route]").forEach(function (b) {
+        if (b.dataset.route === id && b.textContent === label) b.focus();
+      });
+    }
+
+    function fillRows() {
+      lastSig = signature();
+      body.replaceChildren();
+      st.routes.forEach(function (r, i) {
+        const n = i + 1;
+        const title = "route " + n;
+        const edit = adminOnly(el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "Edit", "aria-label": "Edit " + title, "data-route": r.id }));
+        const del = adminOnly(el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "Delete", "aria-label": "Delete " + title, "data-route": r.id }));
+        const actions = adminOnly(el("td", null, [edit, del]));
+        const row = el("tr", { "data-testid": "mock-route" }, [
+          el("th", { scope: "row" }, [el("span", { class: "vchip vchip-sm vchip-" + r.verdict.toLowerCase(), text: r.verdict })]),
+          el("td", { text: sitesText(r) }),
+          el("td", { text: r.channels.join(", ") }),
+          el("td", { text: r.people.join(", ") || "Nobody yet" }),
+          el("td", { text: r.escalate_min + " min" }),
+          actions,
+        ]);
+        edit.addEventListener("click", function () {
+          const editor = editRow({
+            title: title,
+            values: { verdict: r.verdict, sites: pickedNames(r), channels: r.channels, people: r.people, escalate_min: String(r.escalate_min) },
+            fields: [
+              { key: "verdict", label: "Result", type: "select", options: VERDICTS },
+              { key: "sites", label: "Sites", type: "checks", options: siteNames() },
+              { key: "channels", label: "Channels", type: "checks", options: CHANNELS },
+              { key: "people", label: "People", type: "checks", options: userNames(r.people) },
+              { key: "escalate_min", label: "Escalation (minutes)", type: "number", required: true },
+            ],
+            onSave: function (v) {
+              const sitesV = toSites(v.sites);
+              const minutes = Number(v.escalate_min);
+              const bad = problem(sitesV, v.channels, minutes);
+              if (bad) {
+                live.textContent = bad;
+                return;
+              }
+              r.verdict = v.verdict;
+              r.sites = sitesV;
+              r.channels = v.channels;
+              r.people = v.people;
+              r.escalate_min = minutes;
+              fillRows();
+              live.textContent = "Saved " + title + " (mockup)";
+              focusButton(r.id, "Edit");
+            },
+            onCancel: function () {
+              fillRows();
+              focusButton(r.id, "Edit");
+            },
+          });
+          row.replaceWith(editor);
+          editor.querySelector("select").focus();
         });
-        guardBox.replaceChildren(el("legend", { text: "Who is messaged" }));
-        st.users.forEach(function (u, j) {
-          const id = prefix + "-who-" + j;
-          const cb = el("input", { type: "checkbox", id: id, value: u.name });
-          cb.checked = first ? u.role === "Guard" : !!keep[u.name];
-          cb.disabled = st.role !== "Admin";
-          cb.addEventListener("change", update);
-          guardBox.appendChild(el("label", { class: "day", for: id }, [cb, el("span", { text: u.name })]));
+        del.addEventListener("click", function () {
+          confirmDelete(actions, title, function () {
+            st.routes.splice(st.routes.indexOf(r), 1);
+            fillRows();
+            live.textContent = "Deleted " + title + " (mockup)";
+            live.focus();
+          });
         });
-        update();
+        body.appendChild(row);
+      });
+      if (!st.routes.length) {
+        body.appendChild(el("tr", null, [el("td", { colspan: "6", class: "muted", text: "No alert routes. Nobody would be messaged." })]));
       }
-      refreshers.push(fillGuards);
-      fillGuards();
-      panel.appendChild(el("section", { class: "card", "data-testid": "mock-route" }, [
-        el("h2", { text: site.name }),
-        summary,
-        detail,
-        guardBox,
-        el("div", { class: "grid-2" }, [alertSet, reviewSet]),
-        el("div", { class: "field" }, [
-          el("label", { for: prefix + "-esc", text: "Escalate to supervisor if not acknowledged in" }),
-          el("div", { class: "range-row" }, [esc, el("span", { text: "minutes" })]),
-        ]),
-      ]));
+    }
+
+    const table = el("table", { class: "table", "data-testid": "routes-table" }, [
+      el("thead", null, [el("tr", null, [
+        el("th", { scope: "col", text: "Result" }),
+        el("th", { scope: "col", text: "Sites" }),
+        el("th", { scope: "col", text: "Channels" }),
+        el("th", { scope: "col", text: "People" }),
+        el("th", { scope: "col", text: "Escalate after" }),
+        adminOnly(el("th", { scope: "col", text: "Actions" })),
+      ])]),
+      body,
+    ]);
+
+    // Add route form.
+    const verdictSel = el("select", { id: "mock-route-verdict" }, VERDICTS.map(function (v) {
+      return el("option", { value: v, text: v });
+    }));
+    const sitesBox = el("fieldset", { class: "mock-sites" });
+    const channelsBox = el("fieldset", { class: "mock-sites" }, [el("legend", { text: "Channels" })]);
+    const peopleBox = el("fieldset", { class: "mock-sites" });
+    const escIn = el("input", { id: "mock-route-esc", type: "number", min: "1", value: "5", required: "" });
+    const msg = el("p", { class: "mock-note", role: "alert" });
+    CHANNELS.forEach(function (c, j) {
+      const id = "mock-route-channel-" + j;
+      const cb = el("input", { type: "checkbox", id: id, value: c });
+      channelsBox.appendChild(el("label", { class: "day", for: id }, [cb, el("span", { text: c })]));
     });
-    panel.appendChild(readOnly);
+    function fillChoices() {
+      const keep = {};
+      [sitesBox, peopleBox].forEach(function (box) {
+        ticked(box).forEach(function (n) { keep[box === sitesBox ? "s:" + n : "p:" + n] = true; });
+      });
+      sitesBox.replaceChildren(el("legend", { text: "Sites" }));
+      siteNames().forEach(function (n, i) {
+        const id = "mock-route-site-" + i;
+        const cb = el("input", { type: "checkbox", id: id, value: n });
+        cb.checked = !!keep["s:" + n];
+        sitesBox.appendChild(el("label", { class: "day", for: id }, [cb, el("span", { text: n })]));
+      });
+      peopleBox.replaceChildren(el("legend", { text: "People" }));
+      userNames().forEach(function (n, i) {
+        const id = "mock-route-person-" + i;
+        const cb = el("input", { type: "checkbox", id: id, value: n });
+        cb.checked = !!keep["p:" + n];
+        peopleBox.appendChild(el("label", { class: "day", for: id }, [cb, el("span", { text: n })]));
+      });
+    }
+    const form = el("form", { class: "mock-form" }, [
+      el("div", { class: "grid-2" }, [field("mock-route-verdict", "Result", verdictSel), field("mock-route-esc", "Escalate after (minutes)", escIn)]),
+      sitesBox,
+      channelsBox,
+      peopleBox,
+      msg,
+      el("div", { class: "mock-actions" }, [el("button", { type: "submit", class: "btn btn-primary", text: "Add route" })]),
+    ]);
+    form.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      const sitesV = toSites(ticked(sitesBox));
+      const channelsV = ticked(channelsBox);
+      const minutes = Number(escIn.value);
+      const bad = problem(sitesV, channelsV, minutes);
+      msg.textContent = bad;
+      if (bad) return;
+      st.routeSeq += 1;
+      st.routes.push({ id: "route-" + st.routeSeq, sites: sitesV, verdict: verdictSel.value, channels: channelsV, people: ticked(peopleBox), escalate_min: minutes });
+      fillRows();
+      form.reset();
+      fillChoices();
+      live.textContent = "Added route " + st.routes.length + " (mockup)";
+      verdictSel.focus();
+    });
+    const addCard = adminOnly(el("section", { class: "card", id: "mock-route-add" }, [
+      el("h2", { text: "Add route" }),
+      el("p", { class: "muted small", text: "Mockup: routes are kept on this page only. Who is messaged is example data." }),
+      form,
+    ]));
+    const readOnly = el("p", { class: "muted small", text: "Read only for supervisors." });
+
+    panel.appendChild(el("section", { class: "card" }, [
+      el("h2", { text: "Alert routes" }),
+      el("p", { class: "muted small", text: "Each route says where an ALERT or REVIEW goes, who is messaged, and when it escalates to a supervisor." }),
+      live,
+      el("div", { class: "table-scroll" }, [table]),
+      readOnly,
+    ]));
+    panel.appendChild(addCard);
+    fillChoices();
+    fillRows();
+    // Users may have been added, renamed or deleted since this tab was last shown.
     panel.addEventListener("mockshow", function () {
-      refreshers.forEach(function (f) {
-        f();
-      });
-      const ro = st.role !== "Admin";
-      fixed.forEach(function (c) {
-        c.disabled = ro;
-      });
-      readOnly.hidden = !ro;
+      readOnly.hidden = st.role === "Admin";
+      fillChoices();
+      if (signature() !== lastSig) fillRows();
     });
+    readOnly.hidden = st.role === "Admin";
   }, { usesSeed: true });
 })();

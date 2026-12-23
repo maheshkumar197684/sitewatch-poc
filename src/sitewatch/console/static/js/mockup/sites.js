@@ -128,22 +128,21 @@
       });
 
       del.addEventListener("click", function () {
-        const routes = st.routes.filter(function (r) { return r.sites.indexOf(site.site_id) !== -1; }).length;
+        const routes = st.routes.filter(function (r) { return r.sites !== "all" && r.sites.indexOf(site.site_id) !== -1; }).length;
         const warning =
           "Deleting " + site.name + " also removes its " + zoneCount(site) + " zones, " + site.rules.length +
           " rules and " + routes + " alert routes from this view.";
         confirmDelete(card, site.name, function () {
           st.sites.splice(st.sites.indexOf(site), 1);
-          st.routes = st.routes
-            .map(function (r) {
-              r.sites = r.sites.filter(function (id) { return id !== site.site_id; });
-              return r;
-            })
-            .filter(function (r) { return r.sites.length > 0; });
+          // A route for all sites stays; a route that only named this site goes with it.
+          st.routes = st.routes.filter(function (r) {
+            if (r.sites === "all") return true;
+            r.sites = r.sites.filter(function (id) { return id !== site.site_id; });
+            return r.sites.length > 0;
+          });
           Object.keys(st.drawings).forEach(function (k) {
             if (k.indexOf(site.site_id + "/") === 0) delete st.drawings[k];
           });
-          if (st.newRules) delete st.newRules[site.site_id];
           st.users.forEach(function (u) {
             const left = u.sites.filter(function (n) { return n !== site.name; });
             u.sites = left.length ? left : ["No sites yet"];

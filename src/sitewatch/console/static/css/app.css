@@ -1872,3 +1872,24 @@ legend {
   min-width: 8rem;
   max-width: 100%;
 }
+.zone-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 1rem;
+  margin-bottom: 0.4rem;
+}
+.zone-list {
+  list-style: none;
+  padding-left: 0;
+}
+.zone-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.zone-list .mock-confirm {
+  flex-basis: 100%;
+}

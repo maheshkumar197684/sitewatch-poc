@@ -26,11 +26,14 @@
       { name: "Gita Guard", email: "gita.guard@example.com", role: "Guard", sites: ["All sites"] },
     ],
     drawings: {},
-    routing: {},
     // Editable copy of seed.sites, made when the seed arrives; every tab reads this, never
-    // the seed. routes is filled by the Alert routing tab.
+    // the seed. routes: sites is a list of site ids or "all"; people are user names.
     sites: null,
-    routes: [],
+    routes: [
+      { id: "route-1", sites: "all", verdict: "ALERT", channels: ["Console", "Phone push", "Sound"], people: ["Gita Guard"], escalate_min: 5 },
+      { id: "route-2", sites: "all", verdict: "REVIEW", channels: ["Console"], people: ["Gita Guard"], escalate_min: 5 },
+    ],
+    routeSeq: 2,
   };
 
   const renderers = {};

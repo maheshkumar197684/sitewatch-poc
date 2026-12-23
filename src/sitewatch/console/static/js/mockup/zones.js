@@ -3,7 +3,7 @@
 
 (function () {
   const M = window.SiteWatchMockup;
-  const { el, field, svgEl, seedSites, selectOf, waiting, siteOptions, FRAME_W, FRAME_H } = M;
+  const { el, field, svgEl, seedSites, selectOf, waiting, siteOptions, FRAME_W, FRAME_H, adminOnly, confirmDelete, invalidate } = M;
   const registerTab = M.registerTab;
 
   registerTab("Zones", function (panel, st) {
@@ -14,9 +14,8 @@
     const nameIn = el("input", { id: "mock-zone-name", type: "text", autocomplete: "off" });
     const frame = el("div", { class: "zone-frame", "data-testid": "zone-frame" });
     const svg = svgEl("svg", { class: "zone-overlay", viewBox: "0 0 " + FRAME_W + " " + FRAME_H, preserveAspectRatio: "none", "aria-label": "Zone drawing area" });
-    const status = el("p", { class: "mock-status", role: "status", "aria-live": "polite" });
+    const status = el("p", { class: "mock-status", role: "status", "aria-live": "polite", tabindex: "-1" });
     const savedList = el("ul", { class: "zone-list", "data-testid": "zone-list" });
-    const existing = el("p", { class: "muted small" });
     const count = el("p", { class: "muted small" });
 
     function site() {
@@ -29,7 +28,7 @@
     }
     function bucket() {
       const key = site().site_id + "/" + camSel.value;
-      if (!st.drawings[key]) st.drawings[key] = { saved: [], draft: [] };
+      if (!st.drawings[key]) st.drawings[key] = { saved: [], draft: [], redraw: null };
       return st.drawings[key];
     }
     function pts(list) {
@@ -73,13 +72,127 @@
           svg.appendChild(svgEl("circle", { class: "zone-dot", cx: p[0] * FRAME_W, cy: p[1] * FRAME_H, r: 7 }));
         });
       }
-      savedList.replaceChildren();
-      b.saved.forEach(function (z) {
-        savedList.appendChild(el("li", { text: z.name + " (" + z.points.length + " points)" }));
-      });
-      count.textContent = b.draft.length
+      fillList();
+      const placed = b.draft.length
         ? b.draft.length + (b.draft.length === 1 ? " point" : " points") + " placed"
         : "Click the frame to place points.";
+      count.textContent = b.redraw ? "Redrawing " + b.redraw + ". " + placed : placed;
+    }
+
+    function shapeOf(name) {
+      return bucket().saved.filter(function (z) {
+        return z.name === name;
+      })[0];
+    }
+    // Rules at this site that name the zone, unless another camera keeps a zone of that name.
+    function rulesUsing(name) {
+      const cam = camera();
+      const keptElsewhere = site().cameras.some(function (c) {
+        return c !== cam && c.zones.indexOf(name) !== -1;
+      });
+      if (keptElsewhere) return [];
+      return site().rules.filter(function (r) {
+        return (r.zones || []).indexOf(name) !== -1;
+      });
+    }
+    function changed() {
+      invalidate("Rules", "Sites");
+    }
+
+    function fillList() {
+      savedList.replaceChildren();
+      const cam = camera();
+      if (!cam) return;
+      cam.zones.slice().forEach(function (name) {
+        const shape = shapeOf(name);
+        const detail = shape ? shape.points.length + " points" : "existing configuration";
+        const label = el("span", { class: "zone-name", text: name + " (" + detail + ")" });
+        const rename = adminOnly(el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "Rename", "aria-label": "Rename " + name }));
+        const redraw = adminOnly(el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "Redraw", "aria-label": "Redraw " + name }));
+        const del = adminOnly(el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "Delete", "aria-label": "Delete " + name }));
+        const actions = el("span", { class: "zone-actions" }, [rename, redraw, del]);
+        const item = el("li", null, [label, actions]);
+        rename.addEventListener("click", function () {
+          const input = el("input", { type: "text", "aria-label": "New name for " + name, autocomplete: "off", value: name });
+          const save = el("button", { type: "button", class: "btn btn-primary btn-sm", text: "Save", "aria-label": "Save name for " + name });
+          const cancel = el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "Cancel", "aria-label": "Cancel rename of " + name });
+          const editor = adminOnly(el("span", { class: "zone-actions" }, [input, save, cancel]));
+          function back() {
+            fillList();
+            focusButton(name, "Rename");
+          }
+          save.addEventListener("click", function () {
+            const next = input.value.trim();
+            if (!next) {
+              status.textContent = "A zone needs a name.";
+              return;
+            }
+            if (next !== name && cam.zones.indexOf(next) !== -1) {
+              status.textContent = "A zone called " + next + " already exists on this camera.";
+              return;
+            }
+            if (next !== name) {
+              const used = rulesUsing(name);
+              cam.zones[cam.zones.indexOf(name)] = next;
+              const sh = shapeOf(name);
+              if (sh) sh.name = next;
+              if (bucket().redraw === name) bucket().redraw = next;
+              used.forEach(function (r) {
+                r.zones = r.zones.map(function (z) { return z === name ? next : z; });
+              });
+              changed();
+            }
+            status.textContent = "Renamed " + name + " to " + next + " (mockup)";
+            drawShapes();
+            focusButton(next, "Rename");
+          });
+          cancel.addEventListener("click", back);
+          editor.addEventListener("keydown", function (ev) {
+            if (ev.key === "Escape") {
+              ev.preventDefault();
+              back();
+            }
+          });
+          actions.replaceWith(editor);
+          input.focus();
+          input.select();
+        });
+        redraw.addEventListener("click", function () {
+          const b = bucket();
+          b.redraw = name;
+          b.draft.length = 0;
+          status.textContent = "Redrawing " + name + ": place at least 3 points, then Save zone.";
+          drawShapes();
+          status.focus();
+        });
+        del.addEventListener("click", function () {
+          const used = rulesUsing(name);
+          const warning = used.length
+            ? "Rules using this zone: " + used.map(function (r) { return r.id; }).join(", ") +
+              ". They lose this zone (a rule with no zone left applies to any zone)."
+            : "No rules use this zone.";
+          confirmDelete(item, name, function () {
+            cam.zones.splice(cam.zones.indexOf(name), 1);
+            const b = bucket();
+            b.saved = b.saved.filter(function (z) { return z.name !== name; });
+            if (b.redraw === name) b.redraw = null;
+            used.forEach(function (r) {
+              r.zones = r.zones.filter(function (z) { return z !== name; });
+            });
+            changed();
+            status.textContent = "Deleted " + name + " (mockup)";
+            drawShapes();
+            status.focus();
+          }, warning);
+        });
+        savedList.appendChild(item);
+      });
+      if (!cam.zones.length) savedList.appendChild(el("li", { class: "muted", text: "This camera has no zones." }));
+    }
+    function focusButton(name, label) {
+      savedList.querySelectorAll("button").forEach(function (b) {
+        if (b.getAttribute("aria-label") === label + " " + name) b.focus();
+      });
     }
 
     function fillCameras() {
@@ -89,11 +202,7 @@
       });
     }
     function showCamera() {
-      const cam = camera();
-      existing.textContent = cam
-        ? "Zones in the current configuration: " + (cam.zones.length ? cam.zones.join(", ") : "none")
-        : "This site has no cameras.";
-      status.textContent = "";
+      status.textContent = camera() ? "" : "This site has no cameras.";
       drawFrame();
       drawShapes();
     }
@@ -121,28 +230,44 @@
     const clear = el("button", { type: "button", class: "btn btn-ghost", text: "Clear points" });
     clear.addEventListener("click", function () {
       bucket().draft.length = 0;
+      bucket().redraw = null;
       drawShapes();
     });
-    const save = el("button", { type: "button", class: "btn btn-primary", text: "Save zone (mockup)" });
+    const save = adminOnly(el("button", { type: "button", class: "btn btn-primary", text: "Save zone (mockup)" }));
     save.addEventListener("click", function () {
       const b = bucket();
       if (b.draft.length < 3) {
         status.textContent = "Place at least 3 points to close a zone.";
         return;
       }
-      b.saved.push({ name: nameIn.value.trim() || "zone " + (b.saved.length + 1), points: b.draft.slice() });
+      const cam = camera();
+      if (b.redraw) {
+        const target = shapeOf(b.redraw);
+        if (target) target.points = b.draft.slice();
+        else b.saved.push({ name: b.redraw, points: b.draft.slice() });
+        status.textContent = "Redrew " + b.redraw + ", kept on this page only (mockup)";
+        b.redraw = null;
+      } else {
+        const name = nameIn.value.trim() || "zone " + (cam.zones.length + 1);
+        if (cam.zones.indexOf(name) !== -1) {
+          status.textContent = "A zone called " + name + " already exists on this camera.";
+          return;
+        }
+        b.saved.push({ name: name, points: b.draft.slice() });
+        cam.zones.push(name);
+        nameIn.value = "";
+        status.textContent = "Zone kept on this page only (mockup)";
+      }
       b.draft.length = 0;
-      nameIn.value = "";
       drawShapes();
-      status.textContent = "Zone kept on this page only (mockup)";
+      changed();
     });
 
     fillCameras();
     panel.appendChild(el("section", { class: "card" }, [
       el("h2", { text: "Draw a zone" }),
-      el("p", { class: "muted small", text: "Mockup: zones are kept on this page only. Points are stored as fractions of the frame (0 to 1)." }),
+      el("p", { class: "muted small", text: "Mockup: zones are kept on this page only. Admins can rename, redraw or delete any zone. Points are stored as fractions of the frame (0 to 1)." }),
       el("div", { class: "grid-2" }, [field("mock-zone-site", "Site", siteSel), field("mock-zone-camera", "Camera", camSel)]),
-      existing,
       frame,
       count,
       el("div", { class: "mock-form" }, [
@@ -151,7 +276,7 @@
         status,
       ]),
     ]));
-    panel.appendChild(el("section", { class: "card" }, [el("h2", { text: "Zones drawn here" }), savedList]));
+    panel.appendChild(el("section", { class: "card" }, [el("h2", { text: "Zones on this camera" }), savedList]));
     showCamera();
   }, { usesSeed: true });
 })();
