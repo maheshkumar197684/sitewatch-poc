@@ -1,6 +1,6 @@
 # What we need from you (for a live test)
 
-Thanks for the call. To run SiteWatch against one of your real cameras (instead of our test
+Thanks for the call. To run Wardline against one of your real cameras (instead of our test
 footage), we need the items below. Nothing here requires changes to your recorder, port
 forwarding or a firewall opening, and we only ever read video.
 
@@ -56,7 +56,7 @@ forwarding or a firewall opening, and we only ever read video.
 
 ## What you get back
 
-- A short live session where your test camera appears as a site in the SiteWatch console,
+- A short live session where your test camera appears as a site in the Wardline console,
   with the alerts, the noise count and the reasons for each decision.
 - A written summary of what it caught and what it filtered on your camera, clearly marked as
   a short test on one or two cameras, not a field performance figure.

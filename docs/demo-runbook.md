@@ -1,6 +1,6 @@
 # Demo runbook (sales call)
 
-How to run the SiteWatch proof of concept for a customer call: start, the scripted order,
+How to run the Wardline proof of concept for a customer call: start, the scripted order,
 what to say on each screen, the live-camera switch, fallbacks and shutdown.
 
 **What this is, in one line for the customer:** a working proof of concept on test footage
@@ -22,10 +22,11 @@ say otherwise. Secrets live only in `.env`; never show `.env` on a shared screen
 | Demo clock fresh | `docker compose restart site-agent` | restarts the demo clock at `DEMO_SITE_TIME` (see below) |
 | Operator login | open http://127.0.0.1:8080, log in | password is in `C:\cctv-data\operator-password.txt` |
 | Sound on | laptop volume up, console tab clicked once | the browser only plays the ALERT sound after a click on the page |
-| Cameras online | console Sites panel | all four sites green, cameras online |
+| Cameras online | Alerts page, Sites panel | three sites **Online** (green), Care D **Offline** (it has no site box in the demo); a site with a camera down reads **Partly online** |
 | Live camera (if used) | `uv run --env-file .env sitewatch check-rtsp --env FRIGATE_RTSP_PHONE` (or the `FRIGATE_RTSP_*` of the customer camera) | the stream answers, with codec and resolution (credentials redacted) |
-| Phone push (if used) | `uv run --env-file .env sitewatch push-test` | a "SiteWatch test" push on the phone |
+| Phone push (if used) | `uv run --env-file .env sitewatch push-test` | a "Wardline test" push on the phone |
 | AI descriptions (if used) | `docker compose --profile enrich ps` | `ollama` and `enricher` healthy, model pulled |
+| Look | side menu, foot: **Look: Navy frame** / **Look: Control room** | the look you want to show; each browser remembers it |
 | Screen | 1920x1080, browser zoom 100 %, notifications muted | |
 
 ---
@@ -53,7 +54,7 @@ zones): https://127.0.0.1:8971, user `admin` (first-start password in `docker co
 
 ### Linux / Raspberry Pi: create the data folders first
 
-On Linux, Docker creates missing bind-mount folders as `root`, and the SiteWatch containers run
+On Linux, Docker creates missing bind-mount folders as `root`, and the `sitewatch` containers run
 as uid 10001, so the console, agent and simulator cannot write. Before the first start:
 
 ```bash
@@ -68,7 +69,7 @@ sudo chown 1000:1000 "$DATA"/ntfy   # the ntfy container runs as 1000:1000
 ### DEMO_SITE_TIME (after-hours rules during a daytime call)
 
 `.env`: `DEMO_SITE_TIME=23:00`. Every site's clock **starts** at 23:00 site-local time when the
-site agent starts, then runs normally. The console labels these incidents **DEMO TIME**.
+site agent starts, then runs normally. The console labels these incidents **Demo time** (the badge in the top strip and on the incident).
 
 - The monitoring windows are 18:00-06:00, so the demo clock leaves the window **7 hours after
   the agent starts**. Restart the agent shortly before the call:
@@ -85,7 +86,7 @@ site agent starts, then runs normally. The console labels these incidents **DEMO
 placeholder test patterns with no people in them, so today the recorded scenario shows the
 plumbing (four sites online, cameras streaming, recordings) but produces no detections. The
 order below is the script for when the wanted clips (`simulator/footage/README.md`, "Wanted
-clips") are recorded, labelled and added to the manifest. File names are placeholders.
+clips") are recorded, labeled and added to the manifest. File names are placeholders.
 
 | # | Clip (placeholder) | Camera / site | What happens | Expected on screen |
 |---|---|---|---|---|
@@ -111,18 +112,32 @@ docker compose --profile demo start sim
 
 Keep to what the system does. Avoid "never misses", "AI understands", "replaces guards".
 
-**Console (`/`)** — the guard's one screen.
+The side menu, top to bottom: **Alerts**, **Live cameras**, **Live video**, **Noise vs alerts**,
+**Audit**, **Results**, **Next phase**; at its foot the look switch, the signed-in user and
+**Sign out**.
+
+**The look switch** — at the foot of the side menu: **Look: Navy frame** (light, the default) or
+**Look: Control room** (dark graphite, for a wall screen or a dim monitoring room). Click it once
+during the call. "Same screens, same data, two looks: pick the one that suits the room. Each
+browser remembers its own choice, so the wall screen stays in Control room while a supervisor's
+laptop stays in Navy frame." In both looks ALERT is the only red and always carries the word
+ALERT; REVIEW is amber with its word, so nothing depends on color alone.
+
+**Alerts (`/`)** — the guard's one screen (first item in the side menu).
 - Left: sites and cameras, online/offline. "Each site runs a small box (here: the laptop) that
-  keeps working if the link to the monitoring centre drops; it queues and replays when the
+  keeps working if the link to the monitoring center drops; it queues and replays when the
   link returns (tested with a 10-minute central outage)." Scope, if asked: the queue on the
   site box is durable across a central/link outage; it does not cover camera events that
-  happen while the site box itself is down or restarting.
+  happen while the site box itself is down or restarting. A site whose box reports but has a
+  camera down reads **Partly online** (neutral, not green).
 - Middle: the queue. ALERT above REVIEW, newest first. "Only what passed the site's rules
   reaches the guard; everything else is counted and kept for audit, not thrown away."
 - Right: the detail. Snapshot, clip, **why** (rule id, zone, time, score), actions:
   acknowledge, escalate with a note, false alarm with a reason. "Every verdict explains
   itself; the guard does not have to trust a black box."
-- DEMO TIME label: explain it (see above).
+- Demo time label: explain it (see above).
+- Top strip: tonight's counts (motion triggers → alerts · reviews), **Push on / Push off** and
+  **Sound on**. Click the page once so the browser allows the ALERT sound.
 
 **Live cameras (`/live`)** — a grid of refreshing pictures, one tile per camera, with the site
 filter at the top. Each tile shows the newest picture and "updated N s ago"; a camera with an
@@ -131,7 +146,7 @@ tile, or Tab to it and press Enter, to see it large; Escape closes. Say it plain
 pictures, not video, refreshed about every 2 seconds (about 0.5 frames per second). The
 console stores only each incident's snapshot and short clip; live pictures are memory only and
 never stored; continuous recordings stay on the site box (Frigate) under its own retention, not
-on this page. Tile states: "No live picture yet", "No recent picture" (older than 10 s, greyed),
+on this page. Tile states: "No live picture yet", "No recent picture" (older than 10 s, grayed),
 "Picture unavailable" (the last picture request failed) and "Camera offline" (also shown for every
 camera of a site box that has stopped reporting). Opening the page is written to the audit log. A site box only sends
 fast pictures while someone has the page open; otherwise one per camera every 30 s, so the first
@@ -150,19 +165,20 @@ audit log.
 and how many became alerts." Say "on our test footage" every time you quote a number.
 The dismissed list shows each reason (insect, outside schedule, score below threshold...).
 
-**Results (`/results`)** — the scored run against hand-labelled ground truth: caught, missed,
-false alerts, time to alert. The page says "Measured on N labelled events in M clips - test
+**Results (`/results`)** — the scored run against hand-labeled ground truth: caught, missed,
+false alerts, time to alert. The page says "Measured on N labeled events in M clips – test
 footage, not field data"; read that line out. With fewer than 5 real events a target shows
-"Insufficient sample". Today the page shows "No scoring report yet": no labelled footage has
+"Insufficient sample". Today the page shows "No scoring report yet": no labeled footage has
 been scored (see "Scoring status" below). Say so rather than skip the page.
 
 **Audit (`/audit`)** — every incident and every guard action with time and user, plus rule
 changes and push delivery. "Who saw what, when, and what they did."
 
-**Next phase (`/next-phase`)** — a clickable mockup, clearly labelled "not live": site setup by
+**Next phase (`/next-phase`)** — a clickable mockup, clearly labeled "not live": site setup by
 site type, schedule and sensitivity. In the PoC, rules are YAML files the agent hot-reloads.
 Use it to ask what their site types and schedules look like.
-The **Find cameras** screen is a demo flow ("Mockup: no network scan happens"). Real discovery
+The **Find cameras** screen is a demo flow ("No network scan runs: the devices below are
+examples"). Real discovery
 (ONVIF on the site box) is a later build; cameras that do not answer a scan are added by hand.
 
 *Who does what, by role* (switch the role selector at the top of the page): **Admin** sees every
@@ -173,7 +189,7 @@ delete control is hidden for them (Users and Zones show "Admins only").
 **Guard** only sees Login: guards work in the live console, not in setup.
 
 *The three tabs that answer the customer's two questions:*
-- **Zones** (draw a zone on a camera snapshot; a camera with no snapshot yet shows a labelled
+- **Zones** (draw a zone on a camera snapshot; a camera with no snapshot yet shows a labeled
   placeholder) and **Rules** (who, where, how long, when, result, sensitivity) answer "what
   counts as an alert here?". Read out the sentence on the Rules tab: anything that might be a
   person is never silently dropped; if a rule cannot decide, it goes to REVIEW.
@@ -184,15 +200,16 @@ delete control is hidden for them (Users and Zones show "Admins only").
   every route; renaming a zone updates the rules that use it; deleting a site removes its zones,
   rules and routes from the view.
 
-The "When" text on a rule is display only: editing it does not change when the rule is enforced.
+The "When" text on a rule is display only (the screen no longer says so on every field; the
+banner's "Mockup: nothing is saved" covers it): editing it does not change when the rule is enforced.
 Everything on these tabs is a mockup: nothing is saved and nothing is sent. The sites, cameras
 and rules come from the real configuration (read-only). The users, the alert routing defaults
 and the recipients are example data for the mockup, not configuration; do not present them as
 what is set up today. Zone drawing in the mockup is mouse-only.
 
 **AI descriptions (optional)** — `docs/demo-enrich.md`. A local vision model
-(`qwen3-vl:2b-instruct`) writes one sentence per ALERT/REVIEW snapshot, labelled "AI
-description - verify visually". It is slow on this laptop (~95 s per image on CPU), so it
+(`qwen3-vl:2b-instruct`) writes one sentence per ALERT/REVIEW snapshot, labeled "AI
+description — verify visually". It is slow on this laptop (~95 s per image on CPU), so it
 appears well after the alert, and it is never on the alert path. Say: "a helper for the guard,
 not a decision maker; it can be wrong".
 
@@ -263,7 +280,7 @@ database and the AI model. Put `NTFY_BIND` back to `127.0.0.1` after a phone dem
 ## Scoring status (spec section 11 targets)
 
 **Targets not yet measured on real footage.** The manifest has no clips yet (`clips: []`), so
-there is no labelled run to score. The scoring pipeline itself is proven by the integration
+there is no labeled run to score. The scoring pipeline itself is proven by the integration
 test `tests/sim/test_score_integration.py` (run, label, score, report, `/results` page). Do not
 quote recall, reduction or false-alert figures to the customer until this is done.
 

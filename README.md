@@ -1,11 +1,18 @@
-# SiteWatch
+# Wardline
 
 Proof of concept for AI-assisted CCTV monitoring: a site agent turns Frigate
-detections into incidents and forwards them to a central operator console.
+detections into incidents and forwards them to a central operator console. **Wardline** is the
+product name customers and operators see; the code, package, environment variables, services
+and repository keep the internal name `sitewatch`.
 
 Running a demo (start sequence, what to say on each screen, live cameras, fallbacks,
 shutdown, pre-call checklist): **`docs/demo-runbook.md`**. What to ask the customer for a live
 test: `docs/customer-request.md`.
+
+The console's side menu: **Alerts** (`/`), **Live cameras**, **Live video**, **Noise vs alerts**,
+**Audit**, **Results** and **Next phase**. A **Look** switch at the foot of the menu chooses
+between **Navy frame** (light, the default) and **Control room** (dark, for a wall screen); each
+browser remembers its choice.
 
 The console has a **Live cameras** page (`/live`): pictures refreshed about every 2 seconds,
 pushed by the site agent. The console keeps these live pictures in memory only and never
@@ -54,17 +61,24 @@ sudo chown 1000:1000 "$DATA"/ntfy                                # ntfy runs as 
 
 ## Guard console UI
 
-Server-rendered pages (`/`, `/noise`, `/results`, `/audit`, `/next-phase`, `/login`) in
-`src/sitewatch/console/{web.py,templates,static}`. Plain CSS and plain JavaScript with the
-browser's `EventSource`: no third-party front-end assets are vendored (no htmx), no CDN, no
-external fonts. Every response carries `Content-Security-Policy: default-src 'self'` (plus
+Server-rendered pages (`/`, `/live`, `/video`, `/noise`, `/results`, `/audit`, `/next-phase`,
+`/login`) in `src/sitewatch/console/{web.py,templates,static}`. Plain CSS and plain JavaScript
+with the browser's `EventSource`: no third-party scripts or stylesheets (no htmx), no CDN, no
+externally loaded fonts. The one third-party asset is the IBM Plex typeface, self-hosted from
+`/static/fonts/` (see Licences). Every response carries `Content-Security-Policy: default-src 'self'` (plus
 `frame-ancestors 'none'`, `base-uri 'none'`, `form-action 'self'`).
 
 ```
 uv run playwright install chromium                     # once; e2e tests skip without it
 uv run pytest tests/e2e -v                             # real-browser UI tests (run by default too)
-uv run python -m tests.e2e.capture_screens <out-dir>   # 1920x1080 screenshots with demo data
+uv run python -m tests.e2e.capture_screens <out-dir>   # every page, both looks, 1920x1080
 ```
+
+The committed screenshots in `docs/wardline/screens/` come from that script
+(`<page>-navy.png`, `<page>-control-room.png`). It runs its own console on a free local port with
+its own clean seeded night; it never uses Docker or the demo stack. The sign-in page's support
+line is one setting, `SITEWATCH_SUPPORT_CONTACT`; until it is set the page shows the placeholder
+`[Support email]`.
 
 ## Demo stack (Docker Compose)
 
@@ -130,10 +144,13 @@ AI descriptions (optional, profile `enrich`): a local Ollama vision model, defau
 
 ## Licences
 
-SiteWatch's own code: no third-party source files are vendored into this repository (no
-copied JavaScript/CSS, fonts, models or binaries; the console's front end is our own plain CSS
-and JavaScript). Everything else is used as an unmodified dependency or as a separate
-container that we only talk to over the network (MQTT, HTTP, RTSP).
+Wardline's own code (`sitewatch` package): the console's front end is our own plain CSS and
+JavaScript, with no copied third-party scripts, stylesheets, models or binaries. The one
+third-party file set in the repository is the **IBM Plex** typeface (Sans 400/500/600/700, Mono
+400, woff2) in `src/sitewatch/console/static/fonts/`, unmodified, under the **SIL Open Font
+License 1.1** (commercial use and redistribution allowed; the licence text ships beside the
+fonts in `static/fonts/OFL.txt`). Everything else is used as an unmodified dependency or as a
+separate container that we only talk to over the network (MQTT, HTTP, RTSP).
 
 ### Container images (separate programs, unmodified)
 
@@ -213,7 +230,7 @@ certifi is MPL-2.0 (fine for unmodified use) and paho-mqtt is dual-licensed with
 This statement covers the Python packages only, not the container images:
 
 - The `sitewatch:local` image currently also contains Debian's `ffmpeg` (a GPL build). Only the
-  simulator invokes it, as a separate program (subprocess); no SiteWatch code links it. Before
+  simulator invokes it, as a separate program (subprocess); no Wardline code links it. Before
   any install at a customer, split the image so the site-agent and console runtime carries no
   ffmpeg at all (pre-customer-install item).
 - Frigate runs as root (accepted exception): the other containers run as non-root users

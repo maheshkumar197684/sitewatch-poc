@@ -7,7 +7,7 @@ the incident in the console.
 
 What the phone shows:
 
-- **Title:** `ALERT · <site name> · <camera>`, at high priority with a 🚨.
+- **Title:** `Wardline · ALERT · <site name> · <camera>`, at high priority with a 🚨.
 - **Body:** the rule, the top reasons, and the site-local time (`DEMO TIME` when the site runs
   on the demo clock; "times approximate" if the site clock was off).
 - **Snapshot:** the JPEG is attached if it reaches the console within 15 s of the ALERT, and only
@@ -34,7 +34,7 @@ switch it on explicitly (see "Fallback: plain Wi-Fi" below).
    does not affect it.
 
    **CGNAT caveat:** some phone hotspots and mobile carriers also hand out addresses in
-   100.64.0.0/10 (carrier-grade NAT) to the laptop's Wi-Fi adapter. SiteWatch treats every
+   100.64.0.0/10 (carrier-grade NAT) to the laptop's Wi-Fi adapter. Wardline treats every
    100.64/10 address as "Tailscale", so make sure the address comes from `tailscale ip -4`, or
    from the "Tailscale" adapter in `ipconfig`, and not from the Wi-Fi adapter. Binding ntfy to a
    CGNAT Wi-Fi address would expose cleartext HTTP on that network.
@@ -63,7 +63,7 @@ docker compose --profile demo --profile notify up -d
 ```
 
 The console must be (re)started after any change to the `NTFY_*` values; the command above does
-that. The console header then shows **Push: on**. Both ntfy and the console **refuse to start**
+that. The console header then shows **Push on**. Both ntfy and the console **refuse to start**
 when `NTFY_BIND` is neither loopback nor a Tailscale address (unless you use the fallback below),
 and always refuse `0.0.0.0`.
 
@@ -100,7 +100,7 @@ uv run --env-file .env sitewatch push-test
 
 It publishes to `NTFY_BASE_URL` (default `http://127.0.0.1:2586`), never to the
 compose-internal `NTFY_URL`. It prints `push-test sent to http://<ip>:2586/<topic>: HTTP 200`, and the phone shows
-"SiteWatch test" within a few seconds. Then play an intruder clip, or walk in front of the
+"Wardline test" within a few seconds. Then play an intruder clip, or walk in front of the
 iPhone camera. The ALERT appears in the console and on the phone. The Audit page records each
 attempt: "push sent", "push failed", or "push deferred".
 
@@ -152,7 +152,7 @@ attempt: "push sent", "push failed", or "push deferred".
   for that hour, whoever obtains the link can fetch the image. If that is not acceptable, set
   `NTFY_ATTACH_SNAPSHOT=false` and restart the console: pushes are then text-only, and the
   snapshot stays in the console.
-- **Licence.** ntfy (Apache-2.0 / GPLv2) runs as its own container. SiteWatch only sends it
+- **Licence.** ntfy (Apache-2.0 / GPLv2) runs as its own container. Wardline only sends it
   HTTP requests and does not include its code.
 
 ## Fallback: plain Wi-Fi (cleartext; avoid)
@@ -194,6 +194,6 @@ them.
 | Windows Firewall prompt when ntfy starts | Allow access on **Private networks only**. Never Public. Tailscale's adapter and your home Wi-Fi should be set to the Private profile. |
 | It worked yesterday, not today | Tailscale was off on the laptop or the phone. In fallback mode: the laptop's Wi-Fi IP changed (DHCP); update `NTFY_BIND` and `NTFY_BASE_URL`, run `docker compose --profile notify up -d ntfy console`, and change the server URL in the phone app (user entry and subscription). |
 | The push arrives late on iPhone | `upstream-base-url` needs internet access from the laptop (to ntfy.sh). Check that Focus is not holding it back. |
-| Console header shows Push: off | `NTFY_URL` is empty in `.env`, or the console was not restarted after setting it. |
+| Console header shows Push off | `NTFY_URL` is empty in `.env`, or the console was not restarted after setting it. |
 | Push shows without the photo | The snapshot reached the console more than 15 s after the ALERT, ntfy rejected the attachment (Audit: `attachment_rejected`), the site used its 30 snapshots this hour (Audit: "push snapshot skipped"), or `NTFY_ATTACH_SNAPSHOT=false`. The snapshot is in the console either way. |
 | Audit shows "push failed … final" | All retries failed, the error was a 4xx, or the console restarted mid-send. The incident is in the console as usual. |

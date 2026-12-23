@@ -97,7 +97,7 @@ Example output (person at the yard fence):
   the console strips them again.
 - **The identity guard is prompt-only.** Nothing on the server checks the text for identity,
   age, ethnicity or appearance claims; a model can ignore its instructions. That is why the text
-  is labelled "AI description — verify visually" and is never used for a verdict, a push or
+  is labeled "AI description — verify visually" and is never used for a verdict, a push or
   any decision.
 - **Ollama is not published** to the host (compose network only) and runs as uid 1000 (a
   one-shot `ollama-init` container hands it the models volume; the image defaults to root).
