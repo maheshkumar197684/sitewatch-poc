@@ -127,13 +127,19 @@ class Outbox:
             site_filter = f" AND site_id IN ({','.join('?' * len(ids))})"
             params.extend(ids)
         params.append(limit)
+        # The window runs over the narrow columns only and is cut to `limit` before joining back
+        # for the bodies: materialising every due row's BLOB (clips during an outage) for the
+        # window held the lock for seconds (R50).
         with self._lock:
             rows = self._db.execute(
-                "SELECT id, kind, key, body, content_type, seq, attempts, site_id, version "
-                "FROM (SELECT *, ROW_NUMBER() OVER "
+                "SELECT o.id, o.kind, o.key, o.body, o.content_type, o.seq, o.attempts, "
+                "o.site_id, o.version "
+                "FROM (SELECT id, priority, ROW_NUMBER() OVER "
                 "(PARTITION BY site_id ORDER BY priority, id) AS site_rank "
-                f"FROM outbox WHERE next_attempt_at <= ?{site_filter}) "
-                "ORDER BY priority, site_rank, id LIMIT ?",
+                f"FROM outbox WHERE next_attempt_at <= ?{site_filter} "
+                "ORDER BY priority, site_rank, id LIMIT ?) AS r "
+                "JOIN outbox AS o ON o.id = r.id "
+                "ORDER BY r.priority, r.site_rank, r.id",
                 params,
             ).fetchall()
         return [
