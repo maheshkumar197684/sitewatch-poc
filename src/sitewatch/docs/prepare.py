@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from sitewatch.docs.model import Brand, BuildError, DocContent, Package
+from sitewatch.docs.model import Brand, BuildError, DocContent, Package, Slide, Table
 from sitewatch.docs.text import (
     Block,
     Bullets,
@@ -72,7 +72,14 @@ class PSlide:
     figure: Figure | None
     notes: str
     cards: Cards | None
-    sources: list[str] = field(default_factory=list[str])
+    sources: list[str] = field(default_factory=list[str])  # "1. text", numbered per slide
+    statement: Runs | None = None
+    small_print: Runs | None = None
+    table: PTable | None = None
+    diagram: str | None = None
+    features: list[Runs] = field(default_factory=list[Runs])  # (name, label) per tile
+    columns: int = 1
+    layout: str = "content"
 
 
 @dataclass
@@ -86,6 +93,7 @@ class Prepared:
     footnotes: list[str]
     footer: str
     draft: bool
+    title_notes: str = ""
 
 
 def _package_card(pkg: Package, brand: Brand, notes: Footnotes, where: str) -> Card:
@@ -169,15 +177,7 @@ def prepare(doc: DocContent, brand: Brand, screens_dir: Path) -> Prepared:
             blocks.append(Bullets(tuple(items)))
         if s.block:
             blocks.append(brand_block(s.block, brand, notes, where))
-        table: PTable | None = None
-        if s.table is not None:
-            table = PTable(
-                columns=[parse_inline(c, brand, notes, where) for c in s.table.columns],
-                rows=[[parse_inline(c, brand, notes, where) for c in row] for row in s.table.rows],
-                source=(
-                    parse_inline(s.table.source, brand, notes, where) if s.table.source else None
-                ),
-            )
+        table = _table(s.table, brand, notes, where) if s.table is not None else None
         sections.append(
             PSection(
                 heading=resolve_tokens(s.heading, brand, where),
@@ -188,31 +188,7 @@ def prepare(doc: DocContent, brand: Brand, screens_dir: Path) -> Prepared:
                 new_page=s.new_page,
             )
         )
-    slides: list[PSlide] = []
-    for i, s in enumerate(doc.slides, 1):
-        where = f"{doc.id} slide {i}"
-        bullets = [parse_inline(b, brand, notes, where) for b in s.bullets]
-        cards: Cards | None = None
-        if s.block == "packages":
-            block = brand_block("packages", brand, notes, where)
-            assert isinstance(block, Cards)
-            cards = block
-        elif s.block == "privacy":
-            block = brand_block("privacy", brand, notes, where)
-            assert isinstance(block, Bullets)
-            bullets.extend(block.items)
-        used = sorted({int(r.text) for b in bullets for r in b if r.sup})
-        sources = [f"{n}. {notes.text(n)}" for n in used]
-        slides.append(
-            PSlide(
-                title=resolve_tokens(s.title, brand, where),
-                bullets=bullets,
-                figure=_figure(screens_dir, s.screenshot, s.caption, brand, where),
-                notes=resolve_tokens(s.notes, brand, where),
-                cards=cards,
-                sources=sources,
-            )
-        )
+    slides = [_slide(doc, s, i, brand, screens_dir) for i, s in enumerate(doc.slides, 1)]
     return Prepared(
         doc=doc,
         brand=brand,
@@ -223,4 +199,60 @@ def prepare(doc: DocContent, brand: Brand, screens_dir: Path) -> Prepared:
         footnotes=[notes.text(n) for n in range(1, len(notes.order) + 1)],
         footer=footer_text(brand, is_draft(doc, brand)),
         draft=is_draft(doc, brand),
+        title_notes=resolve_tokens(doc.title_notes, brand, doc.id),
+    )
+
+
+def _table(table: Table, brand: Brand, notes: Footnotes, where: str) -> PTable:
+    return PTable(
+        columns=[parse_inline(c, brand, notes, where) for c in table.columns],
+        rows=[[parse_inline(c, brand, notes, where) for c in row] for row in table.rows],
+        source=parse_inline(table.source, brand, notes, where) if table.source else None,
+    )
+
+
+def _slide(doc: DocContent, s: Slide, i: int, brand: Brand, screens_dir: Path) -> PSlide:
+    """One slide; footnotes are numbered per slide and listed in its sources line."""
+    where = f"{doc.id} slide {i}"
+    notes = Footnotes(doc.footnotes)
+    # Parse in reading order, so footnote numbers run top to bottom on the slide.
+    statement = parse_inline(s.statement, brand, notes, where) if s.statement else None
+    bullets = [parse_inline(b, brand, notes, where) for b in s.bullets]
+    table = _table(s.table, brand, notes, where) if s.table is not None else None
+    small_print = parse_inline(s.small_print, brand, notes, where) if s.small_print else None
+    cards: Cards | None = None
+    if s.block == "packages":
+        block = brand_block("packages", brand, notes, where)
+        assert isinstance(block, Cards)
+        cards = block
+    elif s.block == "privacy":
+        # The lead as the statement, the brand points unless the slide gives its own bullets,
+        # and the legal context as small print.
+        p = brand.privacy
+        statement = statement or parse_inline(p.lead, brand, notes, where)
+        # slide bullets carry no closing period
+        points = [point.removesuffix(".") for point in p.points]
+        bullets = bullets or [parse_inline(point, brand, notes, where) for point in points]
+        small_print = small_print or parse_inline(p.legal_context, brand, notes, where)
+    features: list[Runs] = []
+    for key in s.features:
+        feature_label(brand, key, where)  # unknown keys stop the build
+        feature = brand.features[key]
+        label = brand.coming_soon_label if feature.status == "coming_soon" else ""
+        features.append((Run(feature.name, bold=True), Run(label)))
+    sources = [f"{n}. {notes.text(n)}" for n in range(1, len(notes.order) + 1)]
+    return PSlide(
+        title=resolve_tokens(s.title, brand, where),
+        bullets=bullets,
+        figure=_figure(screens_dir, s.screenshot, s.caption, brand, where, s.crop),
+        notes=resolve_tokens(s.notes, brand, where),
+        cards=cards,
+        sources=sources,
+        statement=statement,
+        small_print=small_print,
+        table=table,
+        diagram=s.diagram,
+        features=features,
+        columns=s.columns,
+        layout=s.layout,
     )

@@ -1,0 +1,290 @@
+# Sales deck, technical edition: review meetings with customer IT and security teams.
+# Every claim and its wording comes from catalogue-technical.yaml (reviewed and fact-checked).
+# Every number on a slide carries a footnote; footnotes are numbered per slide and listed in the
+# slide's sources line. Numbers in the speaker notes are only ones the technical catalogue
+# states (tests/docs/test_decks.py checks both). No latency or performance figures (ruling D2).
+# Coming-soon features are always written as {{feature:<key>}}, in the notes too.
+id: deck-technical
+kind: deck
+edition: technical
+title: Wardline technical overview
+subtitle: >-
+  Architecture, network requirements, hardware sizing, data retention and security controls,
+  for the IT and security teams who review Wardline.
+formats: [pptx]
+target_pages: 12
+footnotes:
+  spec_poc: "docs/superpowers/specs/2026-12-21-ai-cctv-monitoring-poc-design.md (architecture, verdict logic, security baseline)"
+  frigate: "config/frigate/live.yml (detect, record, snapshots, audio and recognition settings)"
+  enrich: "docs/demo-enrich.md (AI descriptions: prompt, service key, local model)"
+  push: "docs/demo-push.md (delivery, retries, privacy, attachment expiry)"
+  compose: "docker-compose.yml (published ports, internal services, video relay address)"
+  runbook_live: "docs/demo-runbook.md, Switching to the customer's cameras"
+  customer: "docs/customer-request.md"
+  readme_memory: "README.md, Memory caps"
+  spec_docs: "docs/superpowers/specs/2026-12-24-wardline-documents-design.md (hardware sizing)"
+  env: ".env.example (console and site agent settings)"
+  readme_ui: "README.md, Guard console UI"
+  runbook_stack: "docs/demo-runbook.md, Scoring status (measured on the stack, 2026-12-22/23)"
+title_notes: >-
+  This session is for the people who will review Wardline before it goes on your network. I'll
+  cover the architecture, what crosses your network, the hardware, where data is kept, and the
+  security controls, and I'll be clear about what isn't built yet. Each number on these slides
+  is a configuration value, a documented setting or a recorded test result, and the line at the
+  bottom of the slide names the file in the Wardline repository it comes from. We don't quote
+  detection rates or timing figures. Those depend on your cameras and your sites, so we measure
+  them on your own cameras. Results are available after your pilot.
+slides:
+  - title: From camera motion to a short queue
+    bullets:
+      - Frigate detects people and vehicles at 640 x 360 and 5 frames per second[^frigate]
+      - "The site agent gives each detection one verdict: ALERT, REVIEW or DISMISSED[^spec_poc]"
+      - DISMISSED is kept with its reason and counted
+      - During monitored hours a detected person is never dismissed[^spec_poc]
+    screenshot: alerts-control-room.png
+    crop: [578, 74, 630, 400]
+    caption: >-
+      The incident queue in the Control room look: ALERT first, then REVIEW. Sample data from
+      test footage.
+    notes: >-
+      Motion alarms fire on rain, headlights, insects and animals, and the people on watch stop
+      trusting them. Wardline replaces motion with detection and rules. Frigate, the detection
+      engine on the site box, runs on each camera's sub-stream at 640 by 360 pixels and 5 frames
+      per second. The sub-stream keeps the processor load low, and a camera's full-resolution
+      main stream can be added as a second input for recordings only. Frigate tracks people,
+      cars, trucks, bicycles, motorcycles, dogs, cats and birds. The site agent gives each
+      detection one verdict. ALERT goes to the top of the operator's queue. REVIEW is shown with
+      lower priority. DISMISSED stays out of the queue but is kept with its reason and counted.
+      During monitored hours a detected person is never dismissed. If no rule matches, the
+      event goes to REVIEW, unless a rule allows people at that time, such as a staffed shift.
+      Each site type starts from a rule template. Rules are YAML files on the site box. The site
+      agent reloads them when they change, and each change is recorded in the audit trail.
+
+  - title: Privacy by design
+    block: privacy
+    bullets:
+      - Face and license-plate recognition and semantic search are off in every profile[^frigate]
+      - Audio detection and transcription are off; recordings have no audio[^frigate]
+      - No cloud AI; optional AI descriptions use a local model[^enrich]
+    notes: >-
+      Here's how the configuration enforces the privacy position. Frigate has face recognition,
+      license-plate recognition and semantic search switched off by name in every configuration
+      profile, so a later edit or a changed default can't turn one on silently, and an automated
+      test checks every profile. Audio detection and audio transcription are off, and recordings
+      are made without the camera's audio track. Frigate's generative AI features are off. The
+      optional AI descriptions run on a local model and are instructed not to describe faces or
+      guess identity, age, gender or ethnicity. That instruction is a prompt, not a server-side
+      check, so each description is labeled for visual verification and is never used for a
+      verdict or an alert. The console keeps only the incident snapshot and a short clip, and
+      any recorded video stays on the site box. BIPA and CUBI are on the slide as context, not
+      legal advice.
+
+  - title: "Two parts: a site box and a central console"
+    diagram: architecture
+    bullets:
+      - The site box connects out to the console and never accepts connections from it
+      - Detection and rules keep working on the site box with no internet connection
+    notes: >-
+      Wardline has two parts: a site box at each site and a central console. On the site box,
+      Frigate reads each camera's sub-stream over RTSP, detects people and vehicles, tracks them
+      through zones, and keeps recordings and snapshots on the box. The MQTT broker carries
+      Frigate's events to the site agent. It requires a login and is not reachable from outside
+      the site box. The site agent applies the site's rules and gives each detection a verdict.
+      It writes every verdict, snapshot and clip to a local outbox, which forwards them to the
+      console with retries. On the central side, the console stores incidents with their
+      snapshots and clips, keeps the audit trail, and serves the operator pages with live
+      updates. The push server is a self-hosted ntfy instance beside the console that sends
+      phone alerts. AI descriptions are an optional add-on with a local vision model beside the
+      console, and they never delay an alert.
+
+  - title: The site box only makes outbound connections
+    table:
+      columns: [Connection, Protocol and port]
+      rows:
+        - [Cameras to site box, "RTSP, commonly port 554[^runbook_live]"]
+        - [Site box to console, "Outbound only; HTTPS on separate hosts"]
+        - [Operators to console, "HTTP 8080, loopback only[^compose]"]
+        - [Phones to push server, "HTTP 2586 inside Tailscale[^push]"]
+        - [Remote access, "Tailscale subnet router, camera subnet only[^customer]"]
+    small_print: >-
+      The site box only makes outbound connections. In the reference installation the site box
+      and console run on the same host. When they run on separate hosts, the link must be
+      protected with HTTPS, which is configured during installation; this reference stack does
+      not include it.
+    notes: >-
+      This is the slide most network teams care about. The site box only makes outbound
+      connections. In the reference installation the site box and console run on the same host.
+      When they run on separate hosts, the link must be protected with HTTPS, which is
+      configured during installation; this reference stack does not include it. Cameras are
+      read over RTSP on the port set on the camera, commonly 554, through a read-only camera
+      account. Each site box sends its incidents, snapshots, clips and heartbeats with the
+      site's own key. Operators reach the console in a browser on port 8080, bound to loopback
+      in the reference stack, and sign in on every page. Frigate's own interface, for
+      installers, is HTTPS on port 8971, loopback only, with its own sign-in. Phones reach the
+      push server on port 2586 inside Tailscale, encrypted by WireGuard. Our remote access is a
+      Tailscale subnet router limited to the camera subnet, and you can switch it off at any
+      time. {{feature:live_video}} at remote sites will use an encrypted tunnel to the site box;
+      it isn't needed for alerts or live pictures.
+
+  - title: "One published exception: the push server"
+    bullets:
+      - "Published on loopback only: the console and Frigate's signed-in interface[^compose]"
+      - The one exception is the push server, which phones must reach[^push]
+      - It listens only on loopback or a Tailscale address and requires a login[^push]
+      - "Internal only: MQTT 1883, Frigate API 5000, video relay 1984[^compose]"
+    notes: >-
+      In the reference stack only the console and Frigate's signed-in interface are published,
+      on the loopback address. The one exception is the push server, which phones must reach:
+      it listens only on loopback or a Tailscale address, never on all interfaces, and requires
+      a login. Its photo attachment links are unguessable links served without a login and
+      deleted within the hour. iOS wake-ups pass through ntfy.sh and carry only a message ID.
+      MQTT, RTSP and Frigate's internal API stay on the internal container network and are not
+      published to the host.
+
+  - title: Hardware sizing
+    table:
+      columns: [Site box, Streams]
+      rows:
+        - ["Laptop-class x86, tested[^spec_poc]", "Up to 4 sub-streams[^frigate][^runbook_live]"]
+        - ["Pi 5, 8 GB, Hailo‑8L[^readme_memory]", "Target hardware, not yet tested"]
+        - ["Raspberry Pi, 4 GB[^readme_memory]", "Guidance only, not yet tested: at most 2 to 3 sub-streams"]
+        - ["20 or more cameras[^spec_docs]", "Guidance: accelerator or several site boxes"]
+    notes: >-
+      The site box runs Docker: Windows 11 with Docker Desktop, or Linux or a Raspberry Pi 5 with
+      Docker Engine and the compose plugin. Wardline is designed for both x86 machines and the
+      Raspberry Pi 5, but so far it has been tested on x86 only. Our test machine is a
+      laptop-class Intel Core i7-8550U with 4 cores and 16 GB of RAM, running up to 4
+      sub-streams at 640 by 360 and 5 frames per second, detected on the processor. The Pi 5
+      with the Hailo accelerator is target hardware, not yet tested; start with a Frigate memory
+      cap of 2 GB. For a 4 GB Pi, the figure is guidance only, not yet tested. Sites with 20 or
+      more cameras need a detection accelerator or several site boxes, sized for each site.
+      Frigate runs under a memory cap, 2560 MB by default. To size it, run all cameras for an
+      hour, read Frigate's steady memory use, set the cap to about twice that and at least 1 GB
+      above it, and leave at least 1.5 GB for the operating system, the site agent and the
+      console.
+
+  - title: Where data is kept, and for how long
+    table:
+      columns: [Data, Where, How long]
+      rows:
+        - [Recordings with motion, Site box, "3 days[^frigate]"]
+        - [Recordings without motion, Site box, "Not kept[^frigate]"]
+        - [Frigate snapshots, Site box, "14 days[^frigate]"]
+        - ["Incident snapshot, clip, audit trail", Console, No automatic expiry in this release]
+        - [Phone alert snapshot, Push server, "At most 1 hour[^push]"]
+    notes: >-
+      Recorded video stays on site; only each incident's short clip goes to the console. The
+      console holds what an operator needs to handle an incident: its snapshot and that clip.
+      No automatic expiry in this release: incident snapshots, clips and audit entries stay on
+      the console until removed. Retention on the site box is set in the Frigate configuration
+      and can be changed for each deployment. These are the shipped defaults. Alert and
+      detection recordings are also kept for 3 days. Continuous retention is set to 0 days, so
+      recordings without motion are not kept. Live pictures stay in console memory and are
+      never written to disk. {{feature:live_video}} will be relayed through the console and
+      never stored. Audio is not captured at all.
+
+  - title: Resilience and health
+    bullets:
+      - The outbox keeps verdicts, snapshots and heartbeats until the link returns
+      - "Tested with synthetic events: console down for 10 minutes, nothing dropped[^runbook_stack]"
+      - A heartbeat for the site and each camera every 30 seconds[^spec_poc]
+      - A failed push is retried twice, within 10 minutes of the alert[^push]
+    small_print: >-
+      The outage test does not cover events that happen while the site box itself is down or
+      restarting.
+    notes: >-
+      The site agent writes every verdict, snapshot and heartbeat to a local outbox before
+      sending it. If the console or the link is down, the outbox keeps them and sends them when
+      the link returns. In a test with synthetic events on our reference stack, an alert raised
+      while the console was down for 10 minutes arrived after the console restarted; the outbox
+      emptied and nothing was dropped. It does not cover events that happen while the site box
+      itself is down or restarting. Each site box sends a heartbeat for the site and each camera
+      every 30 seconds, and the console shows a site as Online, Offline, or Partly online when
+      one of its cameras is down. Each service has a health check, and Docker restarts a service
+      that stops. For phone alerts, each incident sends at most one push, and a send that fails
+      before it reaches the push server is retried twice, after 15 seconds and after 1 minute,
+      and never later than 10 minutes after the alert. Every attempt is in the audit trail.
+
+  - title: Security controls
+    bullets:
+      - One API key per site; the console keeps only its hash[^spec_poc]
+      - Operator sign-in on every page, with argon2 password hashes[^env]
+      - "Audit trail: the time and the signed-in account for every action[^enrich]"
+      - "Content-Security-Policy default-src 'self', with no third-party scripts[^readme_ui]"
+    notes: >-
+      Each site has its own API key, and the console keeps only a hash of each key and accepts a
+      site's submissions only with that key. Every operator page and operator API call needs a
+      signed-in session; the password is stored as an argon2 hash and sessions are signed with a
+      secret from the secrets file. Every incident and every operator action is recorded with
+      its time and the signed-in account, along with rule changes, push delivery and AI
+      descriptions. Today each console has one operator sign-in; separate accounts come with
+      {{feature:user_management}}. The pages load no third-party scripts or stylesheets, use no
+      CDN and serve their own fonts. Camera credentials, keys and passwords live only in a local
+      secrets file, and a test on the running stack checks that no secret appears in any
+      container log. Containers run as non-root users where the image allows it; Frigate's image
+      runs as root, an accepted exception. The AI description service has its own key, which
+      operator routes refuse.
+
+  - title: Three packages, self-monitored or fully monitored
+    block: packages
+    notes: >-
+      Wardline Alert and Wardline Pro are self-monitored: alerts go to the customer's own staff.
+      Wardline Guarded is fully monitored. Operators at our monitoring center watch the console
+      around the clock and call the customer or the police, following a call list agreed at
+      onboarding. The call list is an operating procedure of our monitoring center, not a screen
+      in the product. Wardline Alert uses the starting rules for your site type, set up by our
+      team. Wardline Pro and Guarded add custom zones and rules, also configured by our team.
+      Contact us for pricing for each package.
+
+  - title: Coming soon
+    features:
+      - live_video
+      - admin_setup
+      - user_management
+      - camera_discovery
+      - alert_routing_editor
+      - self_service_zones_rules
+    screenshot: next-phase-rules-navy.png
+    crop: [258, 438, 1162, 196]
+    caption: >-
+      Next phase (design preview): the rules for a site, with who, where, how long and when.
+      Coming soon.
+    notes: >-
+      These features are designed and shown as a clickable mockup on the console's Next phase
+      page, which is labeled not live. Nothing on that page is saved or sent. They are
+      {{feature:live_video}}, {{feature:admin_setup}}, {{feature:user_management}},
+      {{feature:camera_discovery}}, the {{feature:alert_routing_editor}} and
+      {{feature:self_service_zones_rules}}. Until they ship, our team makes these changes for
+      you. The screenshot shows the rules preview for one site.
+
+  - title: Pilot checklist for IT
+    bullets:
+      - RTSP access to one or two cameras through a dedicated read-only account
+      - "For each camera: make, model, codec and whether a sub-stream is available[^customer]"
+      - A small always-on computer on the camera network that can run Tailscale
+      - No port forwarding and no inbound firewall rule[^customer]
+    small_print: >-
+      Results are available after your pilot, as a written summary marked as a short test on
+      one or two cameras.
+    notes: >-
+      For a pilot we need RTSP access to one or two cameras through a dedicated read-only
+      account. Please send the password separately from the camera details. For each camera,
+      tell us the make and model, the codec, H.264 or H.265, and whether a sub-stream such as
+      640 by 360 is available. We also need a small always-on computer on the camera network
+      that can run Tailscale, ideally as a subnet router for the camera subnet only. Nothing
+      changes on your recorder or firewall. The pilot needs no port forwarding and no inbound
+      firewall rule.
+
+  - title: Talk to us
+    layout: closing
+    statement: "{{pricing}}, or to plan a pilot at one of your sites."
+    bullets:
+      - "**{{legal_name}}**"
+      - "{{address}}"
+      - "Email {{email}} · Phone {{phone}} · {{website}}"
+    notes: >-
+      Thanks for the questions. If anything here needs a closer look, the technical catalogue
+      has the full tables, and every source file named on these slides is in the Wardline
+      repository. Contact us for pricing. The simplest next step is a pilot on one or two of
+      your cameras, and the checklist on the previous slide is everything we need from your
+      side to start.

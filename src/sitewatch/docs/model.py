@@ -11,8 +11,9 @@ DocKind = Literal["catalogue", "deck", "guide"]
 Edition = Literal["business", "technical"]
 Format = Literal["pdf", "pptx", "docx"]
 BrandBlock = Literal["packages", "privacy"]
-# Vector diagrams in docs/wardline/templates/diagrams/<name>.svg (PDF only).
+# Vector diagrams: docs/wardline/templates/diagrams/<name>.svg in PDFs, python-pptx shapes in decks.
 Diagram = Literal["site-flow", "architecture"]
+SlideLayout = Literal["content", "closing"]
 
 
 class BuildError(Exception):
@@ -91,7 +92,7 @@ class Brand(_Model):
 
 
 class Table(_Model):
-    """A simple table (PDF only). Cells use the inline markdown subset: **bold**, [^key], tokens."""
+    """A simple table (PDF sections, slides). Cells: inline markdown, **bold**, [^key], tokens."""
 
     columns: list[str] = Field(min_length=1)
     rows: list[list[str]] = Field(min_length=1)
@@ -104,6 +105,15 @@ class Table(_Model):
                 n = len(self.columns)
                 raise ValueError(f"table row {i} has {len(row)} cells, expected {n}")
         return self
+
+
+def _check_crop(crop: list[int] | None, screenshot: str | None) -> None:
+    if crop is not None:
+        x, y, w, h = crop
+        if x < 0 or y < 0 or w <= 0 or h <= 0:
+            raise ValueError(f"crop {crop}: need x, y >= 0 and width, height > 0")
+        if not screenshot:
+            raise ValueError("crop needs a screenshot")
 
 
 class Section(_Model):
@@ -121,22 +131,36 @@ class Section(_Model):
 
     @model_validator(mode="after")
     def _crop_is_a_box(self) -> "Section":
-        if self.crop is not None:
-            x, y, w, h = self.crop
-            if x < 0 or y < 0 or w <= 0 or h <= 0:
-                raise ValueError(f"crop {self.crop}: need x, y >= 0 and width, height > 0")
-            if not self.screenshot:
-                raise ValueError("crop needs a screenshot")
+        _check_crop(self.crop, self.screenshot)
         return self
 
 
 class Slide(_Model):
+    """One deck slide. Body parts stack under the title: statement, then one of cards (packages),
+    diagram, table or feature tiles, or bullets; a screenshot sits right of the bullets, or below
+    them when it is wide. ``layout: closing`` is the navy contact slide (bullets as plain lines).
+    """
+
     title: str
+    statement: str = ""  # one large lead sentence under the title
     bullets: list[str] = Field(default_factory=list[str])
+    columns: Literal[1, 2] = 1
     screenshot: str | None = None
     caption: str | None = None
+    # Show part of the screenshot, [x, y, width, height] in source pixels (a PowerPoint crop).
+    crop: list[int] | None = Field(default=None, min_length=4, max_length=4)
+    diagram: Diagram | None = None
+    table: Table | None = None
+    features: list[str] = Field(default_factory=list[str])  # tiles: name + Coming soon label
+    small_print: str = ""  # a short line above the sources, e.g. a caveat
     notes: str = ""
     block: BrandBlock | None = None
+    layout: SlideLayout = "content"
+
+    @model_validator(mode="after")
+    def _crop_is_a_box(self) -> "Slide":
+        _check_crop(self.crop, self.screenshot)
+        return self
 
 
 class DocContent(_Model):
@@ -148,6 +172,7 @@ class DocContent(_Model):
     formats: list[Format]
     target_pages: int | None = None
     footnotes: dict[str, str] = Field(default_factory=dict[str, str])
+    title_notes: str = ""  # speaker notes for the title slide (PPTX)
     sections: list[Section] = Field(default_factory=list[Section])
     slides: list[Slide] = Field(default_factory=list[Slide])
 

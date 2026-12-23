@@ -224,15 +224,54 @@ def _font_pt(run: _Run) -> float | None:
     return None if size is None else size.pt
 
 
+def _text_need(tf: TextFrame, width: float) -> float:
+    """Estimated text height in points for a frame (or table cell) ``width`` points wide."""
+    need = 0.0
+    for para in tf.paragraphs:
+        sizes = [pt for pt in (_font_pt(r) for r in para.runs) if pt is not None]
+        size = max(sizes) if sizes else (para.font.size or Pt(DEFAULT_PPTX_PT)).pt
+        per_line = max(1, int(width / (size * AVG_CHAR_EM)))
+        lines = max(1, math.ceil(len(para.text) / per_line))
+        need += lines * size * LINE_SPACING
+        for spacing in (para.space_before, para.space_after):
+            if spacing is not None:
+                need += spacing.pt
+    return need
+
+
+def _table_problems(path: Path, index: int, shape: GraphicFrame) -> list[str]:
+    """A table grows row by row to fit its text: flag one that would outgrow its frame."""
+    table = shape.table
+    widths = [int(col.width) for col in table.columns]
+    total = 0.0
+    for row in table.rows:
+        need = 0.0
+        for i, cell in enumerate(row.cells):
+            width = Emu(widths[i] - cell.margin_left - cell.margin_right).pt
+            pad = Emu(cell.margin_top + cell.margin_bottom).pt
+            need = max(need, _text_need(cell.text_frame, width) + pad)
+        total += max(Emu(int(row.height)).pt, need)
+    height = Emu(int(shape.height or 0)).pt
+    if total <= height + 0.5:  # rounding: row heights are whole EMUs
+        return []
+    return [
+        f"{path.name}: slide {index}: table {shape.name!r} needs about {total / 72:.2f} in"
+        f" but the frame is {height / 72:.2f} in"
+    ]
+
+
 def check_pptx_fit(path: Path) -> list[str]:
-    """Problems for text frames whose estimated text height exceeds the frame.
+    """Problems for text frames, and tables, whose estimated text height exceeds the frame.
 
     Frames with auto-size (shrink text or grow shape) are skipped. The estimate wraps each
     paragraph at frame width / (font size x AVG_CHAR_EM) characters and stacks lines at
-    font size x LINE_SPACING plus paragraph spacing.
+    font size x LINE_SPACING plus paragraph spacing. Table rows are sized the same way.
     """
     problems: list[str] = []
     for index, slide in enumerate(open_pptx(str(path)).slides, 1):
+        for shape in _shapes(slide.shapes):
+            if isinstance(shape, GraphicFrame) and shape.has_table:
+                problems += _table_problems(path, index, shape)
         for shape, tf in _text_frames(slide):
             if tf.auto_size in (MSO_AUTO_SIZE.SHAPE_TO_FIT_TEXT, MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE):
                 continue
@@ -240,16 +279,7 @@ def check_pptx_fit(path: Path) -> list[str]:
                 continue
             width = Emu(int(shape.width or 0) - tf.margin_left - tf.margin_right).pt
             height = Emu(int(shape.height or 0) - tf.margin_top - tf.margin_bottom).pt
-            need = 0.0
-            for para in tf.paragraphs:
-                sizes = [pt for pt in (_font_pt(r) for r in para.runs) if pt is not None]
-                size = max(sizes) if sizes else (para.font.size or Pt(DEFAULT_PPTX_PT)).pt
-                per_line = max(1, int(width / (size * AVG_CHAR_EM)))
-                lines = max(1, math.ceil(len(para.text) / per_line))
-                need += lines * size * LINE_SPACING
-                for spacing in (para.space_before, para.space_after):
-                    if spacing is not None:
-                        need += spacing.pt
+            need = _text_need(tf, width)
             if need > height:
                 problems.append(
                     f"{path.name}: slide {index}: text in {shape.name!r} needs about"
