@@ -107,6 +107,7 @@
     stopVideo(tile);
     tile.mode = "fallback";
     tile.retryAt = Date.now() + RETRY_MS;
+    tile.notBefore = tile.retryAt; // survives an offline/online flap of the camera
     tile.lastPic = 0;
     tile.img.hidden = false;
     paint(tile);
@@ -212,7 +213,7 @@
       root, video, img, play, badge, close, statusEl: status,
       site, siteName, camera,
       status: "unknown", verdict: null, incidentId: null,
-      mode: "idle", auto: true, retryAt: 0, lastPic: 0, picPending: false, picTimer: null,
+      mode: "idle", auto: true, retryAt: 0, notBefore: 0, lastPic: 0, picPending: false, picTimer: null,
       startedAt: 0, playedAt: 0, connectTimer: null, stallTimer: null,
     };
     wireVideo(tile);
@@ -289,7 +290,15 @@
         tile.mode = "idle";
       }
     } else if (wasOffline) {
-      tile.mode = "idle";
+      if (Date.now() < tile.notBefore) {
+        // The relay failed a moment ago: keep the 30 s gate, show the live picture meanwhile.
+        tile.mode = "fallback";
+        tile.retryAt = tile.notBefore;
+        tile.lastPic = 0;
+        tile.img.hidden = false;
+      } else {
+        tile.mode = "idle";
+      }
     }
     paint(tile);
   }
@@ -394,6 +403,7 @@
         signal: ctl.signal,
       });
       if (r.status === 401) {
+        stopAll(); // signed out: no stream may keep running
         window.location.assign("/login");
         return null;
       }
