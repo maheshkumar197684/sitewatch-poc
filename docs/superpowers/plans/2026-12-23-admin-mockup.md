@@ -170,3 +170,17 @@ Tasks 5 and 6 run before Task 4 (Task 4 waits for the soak). All Global Constrai
   - `test_mockup_camera_search_many` — mocked seed site with 25 cameras: `Search cameras` with `dock` shows only matching rows in both the edit form and the site card; no sideways page scroll at 1920 px.
   - Validation: empty or duplicate camera name → inline message, not added.
 - [ ] Step 2: implement; full `uv run pytest -q` + ruff/format/pyright clean; commit `feat(console): mockup camera list with add, rename, remove and search`.
+
+### Task 8: Find cameras (spec addendum 3)
+
+**Files:** Modify `static/js/mockup/sites.js` (or create `static/js/mockup/find_cameras.js` loaded after `sites.js` if sites.js would grow past ~600 lines; then add it to `next_phase.html` and the scripts-served test), `static/css/app.css`; Test `tests/e2e/test_console_ui.py`.
+
+**Interfaces — Consumes:** `state.sites`, `adminOnly`, `invalidate`, the camera-name validation from Task 7 (reuse it, do not duplicate).
+
+- [ ] Step 1: failing e2e tests:
+  - `test_mockup_find_cameras_flow` — on `Warehouse A` press `Find cameras` → `Scanning the site network… (mockup)` then a results table with at least 4 devices and `Already added` on the existing camera's row; tick two, set names, enter a login, `Test login` → both `Reachable — 2 streams found (mockup)`; `Add selected` → `2 cameras added (mockup)`; the Zones tab camera select now lists them; the password input is empty; reload → gone.
+  - `test_mockup_find_cameras_login_failed` — ticking the fixed failing example → `Login failed (mockup)`; `Add selected` does not add it.
+  - `test_mockup_find_cameras_names_validated` — a duplicate or invalid name shows an inline message and blocks adding.
+  - `test_mockup_find_cameras_hidden_for_supervisor` — no `Find cameras` button as Supervisor.
+  - The page text contains `Mockup: no network scan happens.` and the "do not answer a scan" note; no real brand names (assert none of `Hikvision`, `Dahua`, `Axis`, `Hanwha`, `Reolink` appear).
+- [ ] Step 2: implement; full `uv run pytest -q` + ruff/format/pyright clean; commit `feat(console): mockup find cameras flow`.
