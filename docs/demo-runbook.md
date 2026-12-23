@@ -129,9 +129,11 @@ filter at the top. Each tile shows the newest picture and "updated N s ago"; a c
 open ALERT gets a red frame and an ALERT badge linking to the incident (REVIEW is amber). Click a
 tile, or Tab to it and press Enter, to see it large; Escape closes. Say it plainly: these are
 pictures, not video, refreshed about every 2 seconds (about 0.5 frames per second). The
-console keeps no live pictures (memory only, never stored); incident clips and recordings are
-kept by the site box (Frigate) under its own retention, not by this page. Tile states: "No live picture yet", "No recent picture" (older than 10 s,
-greyed) and "Camera offline". Opening the page is written to the audit log. A site box only sends
+console stores only each incident's snapshot and short clip; live pictures are memory only and
+never stored; continuous recordings stay on the site box (Frigate) under its own retention, not
+on this page. Tile states: "No live picture yet", "No recent picture" (older than 10 s, greyed),
+"Picture unavailable" (the last picture request failed) and "Camera offline" (also shown for every
+camera of a site box that has stopped reporting). Opening the page is written to the audit log. A site box only sends
 fast pictures while someone has the page open; otherwise one per camera every 30 s, so the first
 pictures can take a couple of seconds to speed up.
 
@@ -152,6 +154,8 @@ changes and push delivery. "Who saw what, when, and what they did."
 **Next phase (`/next-phase`)** — a clickable mockup, clearly labelled "not live": site setup by
 site type, schedule and sensitivity. In the PoC, rules are YAML files the agent hot-reloads.
 Use it to ask what their site types and schedules look like.
+The **Find cameras** screen is a demo flow ("Mockup: no network scan happens"). Real discovery
+(ONVIF on the site box) is a later build; cameras that do not answer a scan are added by hand.
 
 *Who does what, by role* (switch the role selector at the top of the page): **Admin** sees every
 tab and sets everything up: an Admin can add, change and remove users, sites, zones, rules and
