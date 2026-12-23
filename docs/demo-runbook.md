@@ -156,8 +156,10 @@ and sensitivity, and cannot add users, zones or rules (Users and Zones show "Adm
   REVIEW to the Console, then escalates to a supervisor if nobody acknowledges (default 5
   minutes). Tick different people and the summary sentence changes.
 
-Everything on these tabs is a mockup: nothing is saved and nothing is sent. The sites, cameras and
-rules shown are the real configuration, read-only.
+Everything on these tabs is a mockup: nothing is saved and nothing is sent. The sites, cameras
+and rules come from the real configuration (read-only). The users, the alert routing defaults
+and the recipients are example data for the mockup, not configuration; do not present them as
+what is set up today. Zone drawing in the mockup is mouse-only.
 
 **AI descriptions (optional)** — `docs/demo-enrich.md`. A local vision model
 (`qwen3-vl:2b-instruct`) writes one sentence per ALERT/REVIEW snapshot, labelled "AI
