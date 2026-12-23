@@ -152,12 +152,13 @@ services:
         required: false
     healthcheck:
       # Frigate answers /api/version even in "safe mode" (invalid config, no cameras), so the
-      # check reads the loaded config. It also restarts the container when a camera's capture
-      # process is gone (e.g. OOM-killed at mem_limit): Frigate 0.18.4 does not restart it and
-      # keeps reporting the last fps (config/frigate/healthcheck.py).
+      # check reads the loaded config. It also restarts the container when a camera's capture or
+      # detection process is gone (e.g. OOM-killed at mem_limit): Frigate 0.18.4 restarts
+      # neither and keeps reporting fps (config/frigate/healthcheck.py). Two API calls of up to
+      # 4 s each, hence 10 s.
       test: ["CMD", "python3", "/opt/sitewatch/healthcheck.py"]
       interval: 15s
-      timeout: 5s
+      timeout: 10s
       retries: 3
       start_period: 180s
 

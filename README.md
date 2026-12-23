@@ -82,20 +82,33 @@ container only, and the container comes back by itself:
 
 - If the main process is killed, the container exits and Docker restarts it
   (`restart: unless-stopped`). Measured: about 15 s to restart.
-- If only one camera's capture process is killed, Frigate 0.18.4 does not restart it. It also
-  keeps reporting that camera's last fps, so the camera would look online while blind. The
-  healthcheck (`config/frigate/healthcheck.py`) sees the dead process on two checks in a row and
+- If only one camera's capture process (`frigate.capture:<cam>`) or detection process
+  (`frigate.process:<cam>`) is killed, Frigate 0.18.4 does not restart it. It also keeps
+  reporting fps for that camera, so the camera would look online while blind. The healthcheck (`config/frigate/healthcheck.py`) sees the dead process on two checks in a row and
   stops the container, and Docker restarts it. Measured: about 2.5 min from kill to healthy,
   most of it Frigate's slow shutdown. The cameras show offline meanwhile.
 
-The cap counts Frigate's `/tmp/cache` tmpfs and `/dev/shm` as well.
+The cap also counts Frigate's tmpfs pages: `/dev/shm` (256 MB) and the `/tmp/cache` tmpfs, which
+is sized at **1 GB**. Recording segments normally use only tens of MB of the cache. If recording
+falls behind, for example on a slow disk, the cache can grow to 1 GB, all charged to the cap.
 
 Sizing: run all cameras for an hour, read `docker stats --no-stream sitewatch-frigate-1`, and
-set the cap to about twice the steady figure. Leave at least 1.5 GB for the OS, the agent and the
+set the cap to about twice the steady figure. Keep the cap at least 1 GB above the steady figure,
+so a full `/tmp/cache` alone cannot hit it. Leave at least 1.5 GB for the OS, the agent and the
 console. On a **Raspberry Pi 5 (8 GB)** with the Hailo detector, start with
-`FRIGATE_MEM_LIMIT=2g`; on a 4 GB Pi, use `1536m` and at most 2-3 sub-streams. Raise the cap for
+`FRIGATE_MEM_LIMIT=2g`. On a 4 GB Pi, use `1536m` and at most 2-3 sub-streams, and lower the
+`/tmp/cache` tmpfs in a compose override (e.g. 256 MB) so the cache cannot eat the cap. Raise the cap for
 more cameras or higher-resolution detect streams. A cap that is too low shows up as repeated
 Frigate restarts (`docker inspect -f '{{.RestartCount}}' sitewatch-frigate-1`).
+
+Troubleshooting: if RestartCount climbs by one about every 3 minutes, a capture or detection
+process dies each time it starts, and the healthcheck restarts the container each time. Check:
+- the health log: `docker inspect -f '{{json .State.Health.Log}}' sitewatch-frigate-1`
+  names the camera and the process;
+- `docker compose logs frigate` for that camera's ffmpeg or detector errors (a bad stream
+  URL or codec);
+- `docker events --filter container=sitewatch-frigate-1` for `oom` events. If they appear,
+  raise the cap.
 Mosquitto (128 MB), MediaMTX (256 MB) and ntfy (256 MB) have small fixed caps. The console, the
 site agent and the simulator have no cap. An outbox replay after an outage can hold a batch of
 clip bodies in memory, so a cap could kill the agent in a loop and stop the drain. Ollama's
