@@ -16,6 +16,19 @@
     return name.toLowerCase().indexOf(q.trim().toLowerCase()) !== -1;
   }
 
+  // Shared camera-name rules (camera list and Find cameras): "" when fine, else a problem code.
+  // others are the names already taken; compared exactly, like the saved names.
+  const NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
+  function nameProblem(name, others) {
+    if (!name) return "empty";
+    if (!NAME_RE.test(name)) return "format";
+    if (others.indexOf(name) !== -1) return "duplicate";
+    return "";
+  }
+  const NAME_FORMAT_MSG = "Use letters, numbers, - and _ only, up to 64 characters.";
+  M.nameProblem = nameProblem;
+  M.nameFormatMsg = NAME_FORMAT_MSG;
+
   // Camera list for the site forms. Works on a draft; nothing touches the site until apply().
   // Each row is {cam, input, li}: cam is the existing camera object, or null for a new one.
   function cameraEditor(p, site, st) {
@@ -86,13 +99,9 @@
 
     function add() {
       const name = addIn.value.trim();
-      if (!name) {
-        say("Enter a camera name to add.");
-        addIn.focus();
-        return;
-      }
-      if (names().indexOf(name) !== -1) {
-        say("A camera named " + name + " is already in this list.");
+      const bad = nameProblem(name, names());
+      if (bad) {
+        say(bad === "empty" ? "Enter a camera name to add." : bad === "format" ? NAME_FORMAT_MSG : "A camera named " + name + " is already in this list.");
         addIn.focus();
         return;
       }
@@ -131,6 +140,11 @@
         const all = names();
         if (all.some(function (n) { return !n; })) {
           say("Every camera needs a name.");
+          return false;
+        }
+        const badFmt = all.filter(function (n) { return nameProblem(n, []) === "format"; })[0];
+        if (badFmt) {
+          say(badFmt + ": " + NAME_FORMAT_MSG);
           return false;
         }
         const dup = all.filter(function (n, i) { return all.indexOf(n) !== i; })[0];
@@ -239,7 +253,8 @@
       ]);
       const edit = adminOnly(el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "Edit", "aria-label": "Edit " + site.name }));
       const del = adminOnly(el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "Delete", "aria-label": "Delete " + site.name }));
-      const head = el("div", { class: "mock-card-head" }, [el("h2", { text: site.name }), el("div", { class: "mock-actions" }, [edit, del])]);
+      const find = adminOnly(el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "Find cameras", "aria-label": "Find cameras on " + site.name }));
+      const head = el("div", { class: "mock-card-head" }, [el("h2", { text: site.name }), el("div", { class: "mock-actions" }, [find, edit, del])]);
       const body = el("div", null, [
         facts,
         field("mock-cardsearch-" + site.site_id, "Search cameras", camSearch),
@@ -248,6 +263,16 @@
       ]);
       filterCams();
       const card = el("section", { class: "card", "data-testid": "mock-site" }, [head, body]);
+
+      find.addEventListener("click", function () {
+        M.findCameras(site, st, card, function (n) {
+          live.textContent = n + (n === 1 ? " camera" : " cameras") + " added (mockup)";
+          st.usersStale = true;
+          invalidate("Zones", "Rules", "Alert routing");
+          fill();
+          focusCard(site, "Find cameras");
+        });
+      });
 
       edit.addEventListener("click", function () {
         seq += 1;

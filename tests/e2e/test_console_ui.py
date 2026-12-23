@@ -1219,3 +1219,120 @@ def test_mockup_camera_search_many(page: Page, console_url: str) -> None:
     expect(items).to_have_count(25)
     card.get_by_role("button", name="Cancel").click()
     expect(card.locator("tbody tr:visible")).to_have_count(25)
+
+
+# --- next-phase mockup: find cameras -----------------------------------------------------------
+
+
+def wh_card(page: Page) -> Locator:
+    tab(page, "Sites").click()
+    return page.locator("#panel-sites").get_by_test_id("mock-site").filter(has_text="Warehouse A")
+
+
+def scan_warehouse(page: Page) -> Locator:
+    card = wh_card(page)
+    card.get_by_role("button", name="Find cameras").click()
+    expect(card.get_by_text("Scanning the site network… (mockup)")).to_be_visible()
+    expect(card.get_by_role("table", name="Devices found")).to_be_visible()
+    return card
+
+
+def device_row(card: Locator, address: str) -> Locator:
+    return card.get_by_role("row").filter(has_text=address)
+
+
+def login_to_devices(card: Locator) -> None:
+    card.get_by_label("Camera login user").fill("viewer")
+    card.get_by_label("Camera login password").fill("not-a-real-password")
+    card.get_by_role("button", name="Test login").click()
+
+
+def test_mockup_find_cameras_flow(page: Page, console_url: str) -> None:
+    open_mockup(page, console_url)
+    card = scan_warehouse(page)
+    expect(card).to_contain_text("Mockup: no network scan happens.")
+    expect(card).to_contain_text(
+        "Some cameras do not answer a scan (older models, or the standard switched off). "
+        "Add those by hand in the camera list."
+    )
+    expect(card.get_by_role("row")).not_to_have_count(0)
+    assert card.get_by_role("row").count() >= 5  # header + at least 4 devices
+    expect(device_row(card, "192.168.10.11")).to_contain_text("Already added")
+    for text in ("IP camera (bullet)", "IP camera (dome)", "Recorder, 16 channels"):
+        expect(card).to_contain_text(text)
+    card.get_by_label("Select 192.168.10.12").check()
+    card.get_by_label("Select 192.168.10.13").check()
+    card.get_by_label("Name for 192.168.10.12").fill("dock_door_2")
+    card.get_by_label("Name for 192.168.10.13").fill("aisle_dome_1")
+    login_to_devices(card)
+    expect(card.get_by_label("Camera login password")).to_have_value("")
+    expect(device_row(card, "192.168.10.12")).to_contain_text(
+        "Reachable — 2 streams found (mockup)"
+    )
+    expect(device_row(card, "192.168.10.13")).to_contain_text(
+        "Reachable — 2 streams found (mockup)"
+    )
+    card.get_by_role("button", name="Add selected").click()
+    expect(page.get_by_text("2 cameras added (mockup)")).to_be_visible()
+    card = wh_card(page)
+    expect(card).to_contain_text("dock_door_2")
+    expect(card).to_contain_text("aisle_dome_1")
+    assert "not-a-real-password" not in page.content()
+    tab(page, "Zones").click()
+    zones = page.locator("#panel-zones")
+    zones.get_by_label("Site", exact=True).select_option(label="Warehouse A")
+    expect(zones.get_by_label("Camera", exact=True).locator("option")).to_have_text(
+        ["wh_dock", "dock_door_2", "aisle_dome_1"]
+    )
+    page.reload()
+    tab(page, "Sites").click()
+    expect(wh_card(page)).not_to_contain_text("dock_door_2")
+
+
+def test_mockup_find_cameras_login_failed(page: Page, console_url: str) -> None:
+    open_mockup(page, console_url)
+    card = scan_warehouse(page)
+    card.get_by_label("Select 192.168.10.14").check()
+    login_to_devices(card)
+    expect(device_row(card, "192.168.10.14")).to_contain_text("Login failed (mockup)")
+    card.get_by_role("button", name="Add selected").click()
+    expect(card.get_by_role("alert").filter(has_text="No reachable")).to_be_visible()
+    expect(wh_card(page).get_by_label(re.compile("^Name for"))).not_to_have_count(0)
+    expect(page.get_by_text("added (mockup)")).to_have_count(0)
+
+
+def test_mockup_find_cameras_names_validated(page: Page, console_url: str) -> None:
+    open_mockup(page, console_url)
+    card = scan_warehouse(page)
+    card.get_by_label("Select 192.168.10.12").check()
+    card.get_by_label("Select 192.168.10.13").check()
+    login_to_devices(card)
+    expect(device_row(card, "192.168.10.13")).to_contain_text("Reachable")
+    card.get_by_label("Name for 192.168.10.12").fill("wh_dock")
+    card.get_by_role("button", name="Add selected").click()
+    expect(card.get_by_role("alert").filter(has_text="already")).to_be_visible()
+    card.get_by_label("Name for 192.168.10.12").fill("bad name!")
+    card.get_by_role("button", name="Add selected").click()
+    expect(card.get_by_role("alert").filter(has_text="letters, numbers")).to_be_visible()
+    card.get_by_label("Name for 192.168.10.12").fill("same_name")
+    card.get_by_label("Name for 192.168.10.13").fill("same_name")
+    card.get_by_role("button", name="Add selected").click()
+    expect(card.get_by_role("alert").filter(has_text="already")).to_be_visible()
+    expect(page.get_by_text("added (mockup)")).to_have_count(0)
+    expect(card.locator(".cam-scroll").get_by_text("same_name")).to_have_count(0)
+
+
+def test_mockup_find_cameras_hidden_for_supervisor(page: Page, console_url: str) -> None:
+    open_mockup(page, console_url)
+    tab(page, "Sites").click()
+    expect(page.get_by_role("button", name="Find cameras").first).to_be_visible()
+    page.get_by_label("Viewing as").select_option("Supervisor")
+    expect(page.get_by_role("button", name="Find cameras")).to_have_count(0)
+
+
+def test_mockup_find_cameras_no_brand_names(page: Page, console_url: str) -> None:
+    open_mockup(page, console_url)
+    scan_warehouse(page)
+    text = page.locator("body").inner_text()
+    for brand in ("Hikvision", "Dahua", "Axis", "Hanwha", "Reolink"):
+        assert brand.lower() not in text.lower()

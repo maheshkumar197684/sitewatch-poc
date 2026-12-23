@@ -132,6 +132,7 @@ MOCKUP_SCRIPTS = (
     "mockup/login",
     "mockup/users",
     "mockup/sites",
+    "mockup/find_cameras",
     "mockup/zones",
     "mockup/rules",
     "mockup/routing",
