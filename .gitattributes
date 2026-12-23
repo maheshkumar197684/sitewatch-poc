@@ -1,3 +1,5 @@
 # Shell scripts run inside Linux containers: always LF, whatever core.autocrlf says.
 *.sh text eol=lf
 Dockerfile text eol=lf
+# Self-hosted fonts: never touch line endings.
+*.woff2 binary

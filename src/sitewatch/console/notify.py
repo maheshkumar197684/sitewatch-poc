@@ -145,7 +145,7 @@ def alert_message(
     if inc.clock_skew:
         lines.append("Site clock was off: times approximate")
     return PushMessage(
-        title=f"ALERT · {site_name} · {inc.camera}",
+        title=f"Wardline · ALERT · {site_name} · {inc.camera}",
         body="\n".join(lines),
         click=f"{public_url}/#incident={inc.incident_id}" if public_url else None,
         attachment=attachment,
@@ -154,8 +154,8 @@ def alert_message(
 
 def push_test_message() -> PushMessage:
     return PushMessage(
-        title="SiteWatch test",
-        body="Test notification from SiteWatch. If you can read this, phone push works.",
+        title="Wardline test",
+        body="Test notification from Wardline. If you can read this, phone push works.",
         priority="default",
         tags=("white_check_mark",),
     )

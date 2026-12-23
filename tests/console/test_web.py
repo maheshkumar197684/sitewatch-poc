@@ -255,7 +255,7 @@ def test_live_page_requires_login_and_audits(client: TestClient, authed: TestCli
     assert "Live pictures, refreshed about every 2 seconds. Not recorded here." in r.text
     link = re.search(r'<a href="/live"[^>]*>Live cameras</a>', r.text)
     assert link is not None and 'aria-current="page"' in link.group(0)
-    assert r.text.index(">Console</a>") < r.text.index(">Live cameras</a>")
+    assert r.text.index(">Alerts</a>") < r.text.index(">Live cameras</a>")
     assert r.text.index(">Live cameras</a>") < r.text.index(">Noise vs alerts</a>")
     assert "/static/js/live.js" in r.text
     entries = opened()

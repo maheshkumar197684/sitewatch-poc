@@ -25,6 +25,7 @@ from sitewatch.console.notify import (
     PushMessage,
     alert_message,
     build_request,
+    push_test_message,
     send_test_push,
 )
 from sitewatch.console.settings import ConsoleSettings, NotifySettings, url_class
@@ -154,7 +155,7 @@ def test_new_alert_pushes_once(pclient: TestClient, hdr: Any, fake: FakeNtfy) ->
     req = fake.requests[0]
     assert req.method == "PUT"
     assert str(req.url) == "http://ntfy/" + TOPIC  # httpx drops the default :80
-    assert header_text(req.headers["Title"]) == "ALERT · construction-b · front"
+    assert header_text(req.headers["Title"]) == "Wardline · ALERT · construction-b · front"
     assert req.headers["Priority"] == "high"
     assert req.headers["Tags"] == "rotating_light"
     assert req.headers["Click"] == "http://127.0.0.1:8080/#incident=inc-1"
@@ -273,7 +274,7 @@ def test_body_shows_demo_time_and_site_local_time(repo: Repository) -> None:
     inc = repo.get_incident("inc-1")
     assert inc is not None
     msg = alert_message(inc, "Construction B", "America/Chicago", "")
-    assert msg.title == "ALERT · Construction B · front"
+    assert msg.title == "Wardline · ALERT · Construction B · front"
     assert "DEMO TIME" in msg.body
     assert "17:00 CST" in msg.body  # 23:00 UTC in the site's zone
     assert msg.click is None
@@ -848,7 +849,9 @@ def test_send_test_push(fake: FakeNtfy) -> None:
     assert status == 200
     req = fake.requests[0]
     assert str(req.url) == "http://127.0.0.1:2586/" + TOPIC
-    assert header_text(req.headers["Title"]) == "SiteWatch test"
+    assert header_text(req.headers["Title"]) == "Wardline test"
+    assert "SiteWatch" not in push_test_message().body
+    assert "Wardline" in push_test_message().body
 
 
 def test_cli_push_test_requires_config(

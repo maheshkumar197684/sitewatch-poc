@@ -3,34 +3,34 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark">
-<title>Sign in · SiteWatch</title>
+<meta name="color-scheme" content="light dark">
+<title>Sign in · Wardline</title>
 <link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
+<script src="/static/js/theme.js"></script>
 <link rel="stylesheet" href="/static/css/app.css">
 <script src="/static/js/login.js" defer></script>
 </head>
 <body class="page-login">
-<main class="login-wrap">
-  <section class="login-card" aria-labelledby="login-title">
-    <div class="login-brand">
-      <svg class="brand-mark brand-mark-lg" viewBox="0 0 32 32" aria-hidden="true">
-        <path d="M16 3 4 8v8c0 7 5.2 11.6 12 13 6.8-1.4 12-6 12-13V8z" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/>
-        <circle cx="16" cy="15.5" r="4.2" fill="currentColor"/>
-      </svg>
-      <span>SiteWatch</span>
-    </div>
-    <h1 id="login-title">Operator sign-in</h1>
-    <p class="muted">Central monitoring console</p>
-    <form method="post" action="/login" id="login-form" class="stack" novalidate>
-      <label for="login-user">User</label>
-      <input id="login-user" name="user" autocomplete="username" required autofocus>
-      <label for="login-password">Password</label>
-      <input id="login-password" name="password" type="password" autocomplete="current-password" required>
-      <p class="form-error" id="login-error" role="alert" hidden></p>
-      <button type="submit" class="btn btn-primary btn-block">Sign in</button>
-    </form>
-  </section>
-  <p class="login-foot muted">Authorised operators only. Every action is recorded in the audit trail.</p>
-</main>
+<div class="login-shell">
+  <aside class="login-side">
+    <span class="wordmark">Wardline</span>
+    <p class="login-side-text">Monitoring console</p>
+  </aside>
+  <main class="login-wrap">
+    <section class="login-card" aria-labelledby="login-title">
+      <h1 id="login-title">Operator sign-in</h1>
+      <p class="muted login-intro">Sign in with the operator account for this monitoring center.</p>
+      <form method="post" action="/login" id="login-form" class="stack" novalidate>
+        <label for="login-user">User</label>
+        <input id="login-user" name="user" autocomplete="username" required autofocus>
+        <label for="login-password">Password</label>
+        <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+        <p class="form-error" id="login-error" role="alert" hidden></p>
+        <button type="submit" class="btn btn-primary btn-block">Sign in</button>
+      </form>
+      <p class="login-foot muted">Authorized operators only. Every action is recorded in the audit trail.</p>
+    </section>
+  </main>
+</div>
 </body>
 </html>

@@ -1,0 +1,270 @@
+"""Wardline brand, the two console looks (Navy frame, Control room) and the side-menu shell."""
+
+import re
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from playwright.sync_api import Page, Request, expect
+
+from tests.e2e import support
+from tests.e2e.support import Ingest, LiveServer, live_server
+from tests.e2e.test_console_ui import login
+
+pytestmark = pytest.mark.e2e
+
+KEY = "wardline.look"
+PAGES = ["/", "/live", "/video", "/noise", "/audit", "/results", "/next-phase"]
+NAV = ["Alerts", "Live cameras", "Live video", "Noise vs alerts", "Audit", "Results", "Next phase"]
+LONG = "Northwest Regional Distribution Center, Loading Yard Gate 7 East"  # 64 chars
+LONG_CAM = "loading_dock_north_gate_seven_overhead_ptz_camera_with_long_name"  # 64 chars
+
+# Runs before any page script: records the look the moment <body> is parsed, so a look applied
+# late (deferred script, DOMContentLoaded handler) is caught. That is what causes a light flash.
+RECORD_LOOK_AT_BODY = """
+(() => {
+  window.__lookAtBody = "unset";
+  const mo = new MutationObserver(() => {
+    if (document.body && window.__lookAtBody === "unset") {
+      window.__lookAtBody = document.documentElement.getAttribute("data-look");
+      mo.disconnect();
+    }
+  });
+  mo.observe(document, { childList: true, subtree: true });
+})();
+"""
+
+BLOCK_STORAGE = """
+Object.defineProperty(window, "localStorage", {
+  configurable: true,
+  get() { throw new DOMException("The operation is insecure.", "SecurityError"); },
+});
+"""
+
+
+def look_attr(page: Page) -> str | None:
+    return page.evaluate("document.documentElement.getAttribute('data-look')")
+
+
+def switch(page: Page):  # type: ignore[no-untyped-def]
+    return page.get_by_test_id("look-switch")
+
+
+def collect_problems(page: Page) -> list[str]:
+    problems: list[str] = []
+    page.on(
+        "console", lambda m: problems.append(m.text) if m.type in ("error", "warning") else None
+    )
+    page.on("pageerror", lambda e: problems.append(str(e)))
+    return problems
+
+
+def test_default_is_navy_frame(page: Page, console_url: str) -> None:
+    login(page, console_url)
+    assert look_attr(page) is None
+    sw = switch(page)
+    expect(sw).to_have_text("Look: Navy frame")
+    expect(sw).to_have_attribute("aria-pressed", "false")
+    assert page.evaluate("window.Wardline.look.get()") == "navy"
+
+
+def test_switch_to_control_room_survives_reload(page: Page, console_url: str) -> None:
+    login(page, console_url)
+    switch(page).click()
+    assert look_attr(page) == "control-room"
+    expect(switch(page)).to_have_attribute("aria-pressed", "true")
+    expect(switch(page)).to_have_text("Look: Control room")
+    assert page.evaluate(f"localStorage.getItem('{KEY}')") == "control-room"
+    page.reload()
+    assert look_attr(page) == "control-room"
+    expect(switch(page)).to_have_text("Look: Control room")
+    assert page.evaluate("window.Wardline.look.get()") == "control-room"
+    switch(page).click()
+    assert look_attr(page) is None
+    expect(switch(page)).to_have_text("Look: Navy frame")
+    expect(switch(page)).to_have_attribute("aria-pressed", "false")
+    page.evaluate("window.Wardline.look.set('control-room')")
+    assert look_attr(page) == "control-room"
+    expect(switch(page)).to_have_text("Look: Control room")
+
+
+def test_invalid_stored_look_falls_back_to_navy(page: Page, console_url: str) -> None:
+    login(page, console_url)
+    page.evaluate(f"localStorage.setItem('{KEY}', 'purple<script>')")
+    problems = collect_problems(page)
+    page.reload()
+    assert look_attr(page) is None
+    expect(switch(page)).to_have_text("Look: Navy frame")
+    assert page.evaluate("window.Wardline.look.get()") == "navy"
+    assert problems == []
+
+
+def test_storage_that_throws_still_renders_and_switches(page: Page, console_url: str) -> None:
+    login(page, console_url)
+    page.add_init_script(BLOCK_STORAGE)
+    problems = collect_problems(page)
+    page.reload()
+    expect(page.locator("main")).to_be_visible()
+    assert look_attr(page) is None
+    switch(page).click()  # works for this page view even though nothing can be stored
+    assert look_attr(page) == "control-room"
+    expect(switch(page)).to_have_text("Look: Control room")
+    assert problems == []
+
+
+def test_look_is_applied_before_body_is_parsed(page: Page, console_url: str) -> None:
+    login(page, console_url)
+    page.evaluate(f"localStorage.setItem('{KEY}', 'control-room')")
+    page.add_init_script(RECORD_LOOK_AT_BODY)
+    for path in ["/", "/login"]:
+        page.goto(f"{console_url}{path}")
+        assert page.evaluate("window.__lookAtBody") == "control-room", path
+    # theme.js is a blocking script ahead of the stylesheet, on every page.
+    for path in ["/", "/live", "/login"]:
+        html = page.request.get(f"{console_url}{path}").text()
+        head = html[: html.index("</head>")]
+        tag = re.search(r'<script src="/static/js/theme\.js"[^>]*>', head)
+        assert tag is not None, path
+        assert "defer" not in tag.group(0) and "async" not in tag.group(0)
+        assert head.index("/static/js/theme.js") < head.index("/static/css/app.css")
+
+
+def test_login_page_honors_stored_look(page: Page, console_url: str) -> None:
+    page.goto(f"{console_url}/login")
+    assert look_attr(page) is None
+    page.evaluate(f"localStorage.setItem('{KEY}', 'control-room')")
+    page.reload()
+    assert look_attr(page) == "control-room"
+    bg = page.evaluate("getComputedStyle(document.body).backgroundColor")
+    assert bg == "rgb(14, 17, 20)"  # Control room graphite #0e1114
+
+
+def test_tokens_per_look(page: Page, console_url: str) -> None:
+    login(page, console_url)
+
+    def tokens() -> dict[str, str]:
+        return page.evaluate(
+            """() => { const s = getComputedStyle(document.documentElement);
+            const o = {}; for (const k of ["--bg","--panel","--line","--text","--muted","--accent",
+              "--focus","--alert","--review","--ok","--radius"])
+              o[k] = s.getPropertyValue(k).trim();
+            return o; }"""
+        )
+
+    navy = tokens()
+    assert navy["--bg"] == "#eef1f5" and navy["--panel"] == "#ffffff"
+    assert navy["--text"] == "#1b2430" and navy["--muted"] == "#5d6978"
+    assert navy["--accent"] == "#1f5fbf" and navy["--focus"] == "#1f5fbf"
+    assert navy["--alert"] == "#c62828" and navy["--review"] == "#d98e04"
+    assert navy["--ok"] == "#2e7d32"
+    assert int(navy["--radius"].removesuffix("px")) <= 4
+    side = page.evaluate("getComputedStyle(document.querySelector('.side')).backgroundColor")
+    assert side == "rgb(15, 34, 56)"  # #0f2238
+    switch(page).click()
+    room = tokens()
+    assert room["--bg"] == "#0e1114" and room["--panel"] == "#161b20"
+    assert room["--line"] == "#22282e" and room["--text"] == "#e6e9ec"
+    assert room["--review"] == "#e8a33c" and room["--focus"] == "#f1f3f5"
+    assert room["--alert"] == "#c8372d" and room["--radius"] in ("0", "0px")
+
+
+def test_nav_order_and_text(page: Page, console_url: str) -> None:
+    login(page, console_url)
+    links = page.get_by_role("navigation", name="Main").get_by_role("link")
+    expect(links).to_have_text(NAV)
+    hrefs = links.evaluate_all("els => els.map(e => e.getAttribute('href'))")
+    assert hrefs == ["/", "/live", "/video", "/noise", "/audit", "/results", "/next-phase"]
+    expect(links.first).to_have_attribute("aria-current", "page")
+
+
+def test_status_strip_holds_header_items(page: Page, console_url: str) -> None:
+    login(page, console_url)
+    strip = page.locator("#status-strip")
+    expect(strip.get_by_test_id("noise-header")).to_be_visible()
+    expect(strip.get_by_test_id("push-state")).to_be_visible()
+    assert strip.locator("#demo-time").count() == 1
+    expect(strip.get_by_role("heading", level=1)).to_have_text("Alerts")
+    side = page.locator(".side")
+    expect(side.get_by_role("button", name="Sign out")).to_be_visible()
+    expect(side.get_by_text("guard", exact=True)).to_be_visible()
+
+
+def test_brand_is_wardline_everywhere(page: Page, console_url: str) -> None:
+    page.goto(f"{console_url}/login")
+    assert page.title().endswith("· Wardline")
+    assert "SiteWatch" not in page.locator("body").inner_text()
+    expect(page.locator(".wordmark")).to_have_text("Wardline")
+    login(page, console_url)
+    for path in PAGES:
+        page.goto(f"{console_url}{path}")
+        assert page.title().endswith("· Wardline"), path
+        text = page.locator("html").evaluate(
+            """root => root.innerText + " " + [...root.querySelectorAll("*")].flatMap(e =>
+              ["aria-label", "title", "alt", "placeholder"].map(a => e.getAttribute(a) || ""))
+              .join(" ")"""
+        )
+        assert "SiteWatch" not in text, path
+        expect(page.locator(".side .wordmark")).to_have_text("Wardline")
+
+
+def test_fonts_are_self_hosted(page: Page, console_url: str) -> None:
+    requests: list[str] = []
+
+    def on_request(r: Request) -> None:
+        requests.append(r.url)
+
+    page.on("request", on_request)
+    login(page, console_url)
+    page.evaluate("document.fonts.ready.then(() => true)")
+    assert page.evaluate("document.fonts.check('16px \"IBM Plex Sans\"')")
+    family = page.evaluate("getComputedStyle(document.body).fontFamily")
+    assert family.startswith('"IBM Plex Sans"')
+    fonts = [u for u in requests if u.endswith(".woff2")]
+    assert fonts and all(u.startswith(f"{console_url}/static/fonts/") for u in fonts)
+    assert all(u.startswith(console_url) for u in requests if u.startswith("http"))
+    licence = page.request.get(f"{console_url}/static/fonts/OFL.txt")
+    assert licence.ok and "SIL OPEN FONT LICENSE" in licence.text()
+
+
+@pytest.fixture
+def long_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[LiveServer]:
+    sites = [(s, LONG if s == "construction-b" else n, t, z) for s, n, t, z in support.SITES]
+    monkeypatch.setattr(support, "SITES", sites)
+    with live_server(tmp_path) as srv:
+        yield srv
+
+
+@pytest.mark.parametrize("look", ["navy", "control-room"])
+def test_long_names_do_not_break_shell_at_1366(
+    page: Page, long_server: LiveServer, look: str
+) -> None:
+    assert len(LONG) == 64 and len(LONG_CAM) == 64
+    url = long_server.url
+    ingest = Ingest(url, long_server.clock)
+    try:
+        ingest.incident(verdict="ALERT", camera=LONG_CAM)
+        ingest.heartbeat("construction-b", {LONG_CAM: "online"})
+    finally:
+        ingest.close()
+    page.set_viewport_size({"width": 1366, "height": 768})
+    login(page, url)
+    page.evaluate(f"window.Wardline.look.set('{look}')")
+    expect(page.get_by_test_id("queue-row").first).to_contain_text(LONG)
+    page.get_by_test_id("queue-row").first.click()
+    expect(page.get_by_test_id("detail")).to_contain_text(LONG_CAM)
+    for path in ["/", "/live", "/video"]:
+        if path != "/":
+            page.goto(f"{url}{path}")
+        m = page.evaluate(
+            """() => { const r = s => document.querySelector(s).getBoundingClientRect();
+            const side = document.querySelector('.side');
+            const strip = document.querySelector('#status-strip');
+            return { doc: document.documentElement.scrollWidth, vw: innerWidth,
+              side: r('.side').width, sideOver: side.scrollWidth - side.clientWidth,
+              strip: r('#status-strip').height, stripOver: strip.scrollWidth - strip.clientWidth,
+              stripRight: r('#status-strip').right }; }"""
+        )
+        assert m["doc"] <= m["vw"], (path, m)
+        assert m["sideOver"] <= 0 and m["stripOver"] <= 0, (path, m)
+        assert m["stripRight"] <= m["vw"] and m["strip"] <= 64, (path, m)
+        assert 200 <= m["side"] <= 260, (path, m)

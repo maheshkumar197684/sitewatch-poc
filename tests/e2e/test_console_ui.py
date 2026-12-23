@@ -266,7 +266,7 @@ def test_detail_shows_rule_reasons_and_clip_pending(
 
 def test_logout_ends_session(page: Page, console_url: str) -> None:
     login(page, console_url)
-    page.get_by_role("button", name="Log out").click()
+    page.get_by_role("button", name="Sign out").click()
     expect(page).to_have_url(f"{console_url}/login")
     page.goto(f"{console_url}/")
     expect(page).to_have_url(f"{console_url}/login")
