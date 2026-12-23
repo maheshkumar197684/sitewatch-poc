@@ -87,7 +87,7 @@ packages:
     summary: Everything in Wardline Alert, plus live views, an audit trail and multiple sites.
     includes:
       - Everything in Wardline Alert
-      - "{{feature:live_cameras}} and {{feature:live_video}}"
+      - "{{feature:live_cameras}} today; {{feature:live_video}}"
       - Audit trail
       - Custom zones and rules, configured for you
       - Multiple sites

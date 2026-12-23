@@ -12,27 +12,66 @@ subtitle: >-
 formats: [pdf]
 target_pages: 10
 footnotes:
-  spec_poc: "docs/superpowers/specs/2026-12-21-ai-cctv-monitoring-poc-design.md (architecture, verdict logic, security baseline)"
-  frigate: "config/frigate/live.yml (detect, record, snapshots, audio and recognition settings)"
-  enrich: "docs/demo-enrich.md (AI descriptions: prompt, service key, local model)"
-  push: "docs/demo-push.md (delivery, retries, privacy, attachment expiry)"
-  compose: "docker-compose.yml (published ports, internal services, video relay address)"
-  versions: "README.md, Pinned versions and Licences"
-  runbook_hours: "docs/demo-runbook.md, DEMO_SITE_TIME (monitoring windows of the reference sites)"
-  tpl_construction: "config/rules/templates/construction.yaml"
-  tpl_warehouse: "config/rules/templates/warehouse.yaml"
-  tpl_retail: "config/rules/templates/retail.yaml"
-  tpl_care: "config/rules/templates/care.yaml"
-  runbook_live: "docs/demo-runbook.md, Switching to the customer's cameras"
-  customer: "docs/customer-request.md"
-  spec_video: "docs/superpowers/specs/2026-12-23-live-video-design.md"
-  readme_setup: "README.md, Setup"
-  readme_memory: "README.md, Memory caps"
-  spec_docs: "docs/superpowers/specs/2026-12-24-wardline-documents-design.md (hardware sizing)"
-  env: ".env.example (console and site agent settings)"
-  readme_ui: "README.md, Guard console UI"
-  runbook_screens: "docs/demo-runbook.md, What to say on each screen (Audit, Live cameras)"
-  runbook_stack: "docs/demo-runbook.md, Scoring status (measured on the stack, 2026-12-22/23)"
+  spec_poc:
+    title: "Wardline system design"
+    path: docs/superpowers/specs/2026-12-21-ai-cctv-monitoring-poc-design.md
+  frigate:
+    title: "Wardline reference configuration, detection and recording settings"
+    path: config/frigate/live.yml
+  enrich:
+    title: "Wardline AI descriptions guide"
+    path: docs/demo-enrich.md
+  push:
+    title: "Wardline phone alerts guide"
+    path: docs/demo-push.md
+  compose:
+    title: "Wardline reference configuration, services and ports"
+    path: docker-compose.yml
+  versions:
+    title: "Wardline installation notes, pinned versions and licenses"
+    path: README.md
+  runbook_hours:
+    title: "Wardline operations runbook, site monitoring windows"
+    path: docs/demo-runbook.md
+  tpl_construction:
+    title: "Wardline rule template, construction"
+    path: config/rules/templates/construction.yaml
+  tpl_warehouse:
+    title: "Wardline rule template, warehouse"
+    path: config/rules/templates/warehouse.yaml
+  tpl_retail:
+    title: "Wardline rule template, retail"
+    path: config/rules/templates/retail.yaml
+  tpl_care:
+    title: "Wardline rule template, care home"
+    path: config/rules/templates/care.yaml
+  runbook_live:
+    title: "Wardline operations runbook, switching to the customer's cameras"
+    path: docs/demo-runbook.md
+  customer:
+    title: "Wardline pilot request checklist"
+    path: docs/customer-request.md
+  spec_video:
+    title: "Wardline video relay design"
+    path: docs/superpowers/specs/2026-12-23-live-video-design.md
+  readme_setup:
+    title: "Wardline installation notes, setup"
+    path: README.md
+  readme_memory:
+    title: "Wardline installation notes, memory caps"
+    path: README.md
+  env:
+    title: "Wardline settings template"
+    path: .env.example
+  readme_ui:
+    title: "Wardline installation notes, console user interface"
+    path: README.md
+  runbook_screens:
+    title: "Wardline operations runbook, console screens"
+    path: docs/demo-runbook.md
+  runbook_stack:
+    title: "Wardline test results on the reference stack, 2026-12-22/23"
+    path: docs/demo-runbook.md
 sections:
   - heading: About this document
     body: |
@@ -173,7 +212,7 @@ sections:
         - ["Laptop-class x86 box (tested: Intel Core i7-8550U, 4 cores, 16 GB RAM)[^spec_poc]", "Up to 4 sub-streams at 640 x 360 and 5 frames per second, detected on the processor[^frigate][^runbook_live]", The configuration we test on]
         - ["Raspberry Pi 5, 8 GB, with the Hailo‑8L accelerator[^readme_memory]", "Target hardware, not yet tested", Start with a Frigate memory cap of 2 GB]
         - ["Raspberry Pi, 4 GB[^readme_memory]", "Guidance only, not yet tested: at most 2 to 3 sub-streams", "Memory cap of 1536 MB and a smaller recording cache"]
-        - ["Sites with 20 or more cameras[^spec_docs]", "Guidance: a detection accelerator or several site boxes", Sized for each site]
+        - ["Larger sites", "Guidance, not tested: a detection accelerator or several site boxes", Sized for each site]
 
   - heading: Software components
     body: |
@@ -187,7 +226,7 @@ sections:
         - ["ntfy", "2.38.4", Apache-2.0 or GPLv2, "Push server, run as its own container"]
         - ["Ollama, model qwen3-vl:2b-instruct", "0.40.25", MIT and Apache-2.0, Optional AI descriptions]
         - ["Wardline site agent and console", "Python 3.12", Our own code, "Rules, verdicts, outbox, console pages"]
-      source: "Source: README.md, Pinned versions and Licences.[^versions]"
+      source: "Source: the pinned versions and licenses of the installation.[^versions]"
 
   - heading: Data retention
     new_page: true
@@ -254,7 +293,7 @@ sections:
         and requires a login. Its photo attachment links are unguessable links served without
         a login and deleted within 1 hour.[^push]
       - **Secrets.** Camera credentials, keys and passwords live only in a local secrets file,
-        never in code or chat. Logs leave out credentials and camera URLs with passwords. A
+        never in code or messages. Logs leave out credentials and camera URLs with passwords. A
         test on the running stack checks that no secret value appears in any container
         log.[^runbook_stack]
       - **Containers.** Containers run as non-root users where the image allows it. Frigate's
@@ -265,6 +304,7 @@ sections:
         the console accepts on four routes only. Operator routes refuse it.[^enrich]
 
   - heading: Packages
+    new_page: true
     body: |
       Wardline Alert and Wardline Pro are self-monitored: alerts go to the customer's own
       staff. Wardline Guarded is fully monitored. Operators at our monitoring center watch the
@@ -303,10 +343,10 @@ sections:
       - alert_routing_editor
       - self_service_zones_rules
     screenshot: next-phase-rules-navy.png
-    crop: [248, 72, 1648, 480]
+    crop: [240, 62, 1656, 274]
     caption: >-
-      Next phase (design preview): the rules for a site, with who, where, how long and when.
-      Coming soon.
+      Next phase (design preview): the mockup's tabs and the top of its Rules page. Coming
+      soon.
 
   - heading: Talk to us
     body: |

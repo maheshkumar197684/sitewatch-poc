@@ -1,5 +1,7 @@
-"""Pre-render checks on content: screenshots exist and follow the brand's screenshot rules."""
+"""Pre-render checks on content: screenshots exist and follow the brand's screenshot rules;
+source notes point at files that exist and print no internal file names."""
 
+import re
 from fnmatch import fnmatch
 from pathlib import Path
 
@@ -19,6 +21,24 @@ def _figures(doc: DocContent) -> list[tuple[str, str, str | None]]:
         if s.screenshot:
             found.append((f"{doc.id} slide {i}", s.screenshot, s.caption))
     return found
+
+
+# What a customer must never read in a source note (Ruling D5-2): repo paths of internal poc,
+# demo or planning documents.
+INTERNAL_NAME = re.compile(r"\bpoc\b|demo-|\.md\b|docs/superpowers", re.IGNORECASE)
+
+
+def validate_sources(doc: DocContent, repo: Path) -> None:
+    """Raise BuildError if a source note's repo path does not exist, or its printed title
+    names an internal file."""
+    for key, source in doc.footnotes.items():
+        where = f"{doc.id} footnote [^{key}]"
+        if not (repo / source.path).exists():
+            raise BuildError(f"{where}: source path {source.path} not found in the repository")
+        if INTERNAL_NAME.search(source.title):
+            raise BuildError(
+                f"{where}: title {source.title!r} names an internal file; use a neutral title"
+            )
 
 
 def validate_screens(doc: DocContent, brand: Brand, screens_dir: Path) -> None:

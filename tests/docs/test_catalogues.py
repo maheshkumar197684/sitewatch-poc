@@ -266,17 +266,12 @@ def test_every_number_in_technical_has_a_footnote(docs: dict[str, Prepared]) -> 
 
 
 def test_technical_footnotes_name_existing_repo_files(docs: dict[str, Prepared]) -> None:
-    notes = docs["technical"].footnotes
-    assert len(notes) >= 8
-    path = re.compile(
-        r"(?:README\.md|\.env\.example|docker-compose\.yml|(?:docs|config)/[\w./*-]+)"
-    )
-    for note in notes:
-        found = path.findall(note)
-        assert found, f"footnote names no repo file: {note}"
-        for rel in found:
-            rel = rel.rstrip(".,;)")
-            assert list(REPO.glob(rel)) or (REPO / rel).exists(), f"{rel} (in: {note})"
+    """Each note prints a neutral title; its repo path stays in the content (Ruling D5-2)."""
+    sources = docs["technical"].doc.footnotes
+    assert len(docs["technical"].footnotes) >= 8
+    for key, source in sources.items():
+        assert (REPO / source.path).exists(), f"{key}: {source.path}"
+        assert source.title.startswith("Wardline"), f"{key}: {source.title}"
 
 
 def test_technical_rule_waits_match_the_templates(docs: dict[str, Prepared]) -> None:
@@ -360,11 +355,16 @@ def test_catalogue_kind_uses_catalogue_template(ws: Workspace) -> None:
 def test_section_table_renders_with_footnotes(ws: Workspace) -> None:
     table = {"columns": ["Port", "Use"], "rows": [["8080[^c]", "Console"]]}
     doc = DocContent.model_validate(
-        {**_catalogue(table=table), "footnotes": {"c": "docker-compose.yml"}}
+        {
+            **_catalogue(table=table),
+            "footnotes": {
+                "c": {"title": "Wardline reference configuration", "path": "docker-compose.yml"}
+            },
+        }
     )
     p = prepare(doc, load_brand(ws.brand), ws.screens)
     assert p.sections[0].table is not None
-    assert p.footnotes == ["docker-compose.yml"]
+    assert p.footnotes == ["Wardline reference configuration"]
     html = build_html(p)
     assert "<table" in html and "<th>Port</th>" in html and "<sup>1</sup>" in html
 
@@ -492,7 +492,9 @@ def test_sizing_guidance_rows(docs: dict[str, Prepared]) -> None:
     rows = [_norm(" ".join(plain(c) for c in row)) for row in s.table.rows]
     pi4 = next(r for r in rows if "4 GB" in r and "Pi 5" not in r)
     assert "Guidance only, not yet tested: at most 2 to 3 sub-streams" in pi4
-    assert "Guidance:" in next(r for r in rows if "20 or more cameras" in r)
+    # no engineering source sizes sites by camera count: guidance, no number, no cite
+    larger = next(r for r in rows if r.startswith("Larger sites"))
+    assert "Guidance, not tested:" in larger and not re.search(r"\d", larger)
 
 
 def test_console_retention_has_no_expiry(docs: dict[str, Prepared]) -> None:

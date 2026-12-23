@@ -43,6 +43,31 @@ def css_string(value: str) -> str:
     return '"' + "".join(out) + '"'
 
 
+TocEntry = tuple[int, int, str]  # section index (-1 for Sources), level, heading
+TOC_CHAPTER_LINES = 1.3  # a chapter line has a gap above it
+
+
+def contents_columns(entries: list[TocEntry]) -> tuple[list[TocEntry], list[TocEntry]]:
+    """Split the contents list into two columns at the chapter that best balances them. The
+    right column opens on a chapter, never on an indented section."""
+
+    def lines(part: list[TocEntry]) -> float:
+        return sum(TOC_CHAPTER_LINES if level == 1 else 1.0 for _, level, _ in part)
+
+    cuts = [i for i, (_, level, _) in enumerate(entries) if level == 1 and i > 0]
+    if not cuts:
+        return entries, []
+    cut = min(cuts, key=lambda i: (abs(lines(entries[:i]) - lines(entries[i:])), -i))
+    return entries[:cut], entries[cut:]
+
+
+def _toc_entries(prepared: Prepared) -> list[TocEntry]:
+    entries = [(i, s.level, s.heading) for i, s in enumerate(prepared.sections) if s.level <= 2]
+    if prepared.footnotes:
+        entries.append((-1, 1, "Sources"))
+    return entries
+
+
 def build_html(
     prepared: Prepared,
     templates_dir: Path = TEMPLATES_DIR,
@@ -71,7 +96,11 @@ def build_html(
     footer = f"@page {{ @bottom-left {{ content: {css_string(prepared.footer)}; }} }}"
     style = Markup("\n".join([font_face_css(brand.font.family), variables, css, footer]))
     return env.get_template(template_name(prepared, templates_dir)).render(
-        p=prepared, brand=brand, style=style, toc_pages=toc_pages or {}
+        p=prepared,
+        brand=brand,
+        style=style,
+        toc_pages=toc_pages or {},
+        toc_columns=contents_columns(_toc_entries(prepared)),
     )
 
 

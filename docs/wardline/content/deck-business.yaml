@@ -85,13 +85,13 @@ slides:
       that time.
     panels:
       - heading: Construction
-        bullets: [Person or vehicle in the yard]
+        bullets: [Person or vehicle after hours]
       - heading: Warehouse
-        bullets: ["Person on site, lingering at a door"]
+        bullets: ["Person after hours; lingering at doors"]
       - heading: Retail
-        bullets: ["Person inside, lingering at the entrance"]
+        bullets: ["Person after closing; lingering at entrance"]
       - heading: Care home
-        bullets: [The exit door overnight]
+        bullets: [Person at the exit overnight]
     notes: >-
       Wardline starts from a set of rules for each type of site. On a construction site, the
       starting rules look for a person in the perimeter or the equipment yard after hours, and
@@ -175,8 +175,8 @@ slides:
           - Your monitoring hours and what counts as an alarm
       - heading: You get
         bullets:
-          - A written summary of what Wardline caught and filtered
-          - Marked as a short test on your cameras
+          - A live console session with your camera
+          - A written summary of what was caught and filtered
     notes: >-
       A pilot shows what Wardline does on your own cameras, before you choose a package. It
       takes little from your side. We need one or two cameras at one site, and an outdoor
@@ -185,14 +185,16 @@ slides:
       administrator account. We need a small always-on computer on your camera network for
       remote access. We use Tailscale, an encrypted connection that you can switch off at any
       time. And we need your monitoring hours, and what counts as an alarm at each type of site.
-      At the end you receive a written summary of what Wardline caught and what it filtered on
-      your cameras, marked clearly as a short test on one or two cameras.
+      During the pilot, your camera appears as a site in the Wardline console, with its alerts
+      and the reason for each decision. At the end you receive a written summary of what
+      Wardline caught and what it filtered on your cameras, marked clearly as a short test on
+      one or two cameras.
 
   - title: What comes next
     bullets:
       - "{{feature:self_service_zones_rules}}: draw zones and change rules yourself"
     screenshot: next-phase-zones-navy.png
-    crop: [262, 386, 1328, 526]
+    crop: [262, 386, 1623, 526]
     caption: >-
       Next phase (design preview): drawing a zone on a camera view. Coming soon.
     notes: >-

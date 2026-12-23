@@ -384,10 +384,11 @@ sections:
       - camera_discovery
       - alert_routing_editor
       - self_service_zones_rules
-    screenshot: next-phase-sites-navy.png
-    crop: [248, 72, 980, 160]
+    screenshot: next-phase-rules-navy.png
+    crop: [240, 62, 830, 490]
     caption: >-
-      Next phase (design preview): the mockup banner and its tabs. Coming soon.
+      Next phase (design preview): the Rules tab, with each rule, who, where and how long.
+      Coming soon.
 
   - heading: Troubleshooting
     new_page: true

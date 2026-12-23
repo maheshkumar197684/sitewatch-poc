@@ -130,6 +130,14 @@ class Shot(_Model):
         return self
 
 
+class Source(_Model):
+    """A numbered source note: the neutral title customers read, and the repo path it stands
+    for (kept for traceability; the build checks that it exists, it is never printed)."""
+
+    title: str = Field(min_length=1)
+    path: str = Field(min_length=1)
+
+
 class Section(_Model):
     heading: str
     level: Literal[1, 2, 3] = 1  # Heading 1/2/3 (PDF h2/h3/h4; the title is h1)
@@ -198,7 +206,7 @@ class DocContent(_Model):
     subtitle: str = ""
     formats: list[Format]
     target_pages: int | None = None
-    footnotes: dict[str, str] = Field(default_factory=dict[str, str])
+    footnotes: dict[str, Source] = Field(default_factory=dict[str, Source])
     title_notes: str = ""  # speaker notes for the title slide (PPTX)
     contents: bool = False  # a contents list after the cover (PDF page numbers, DOCX TOC field)
     sections: list[Section] = Field(default_factory=list[Section])

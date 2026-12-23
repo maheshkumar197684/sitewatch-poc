@@ -78,7 +78,7 @@ sections:
       Every incident and every action goes into the audit trail with its time and the
       signed-in account. The audit trail is part of Wardline Pro and Wardline Guarded.
     screenshot: audit-navy.png
-    crop: [268, 270, 990, 310]
+    crop: [256, 274, 1002, 306]
     caption: >-
       The audit trail: each entry with its time, the account or site that acted, the action and
       the incident. Sample data from test footage.
@@ -101,7 +101,7 @@ sections:
       all sites. Sample data from test footage.
     figures:
       - screenshot: noise-navy.png
-        crop: [258, 664, 980, 345]
+        crop: [256, 672, 1310, 334]
         caption: >-
           Dismissed events on the same page, each with the reason it was set aside. They are
           kept for inspection, not shown to the person on watch. Sample data from test footage.
@@ -150,8 +150,8 @@ sections:
         an encrypted connection that you can switch off at any time.
       - Your monitoring hours, and what counts as an alarm at each type of site.
 
-      At the end you receive a written summary of what Wardline caught and what it filtered on
-      your cameras, marked clearly as a short test on one or two cameras. Results are available
+      At the end you receive a written summary of what
+      Wardline caught and what it filtered on your cameras, marked clearly as a short test on one or two cameras. Results are available
       after your pilot.
 
   - heading: What comes next

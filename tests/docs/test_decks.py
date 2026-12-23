@@ -465,17 +465,12 @@ def test_every_number_on_a_technical_slide_has_a_source(decks: dict[str, Prepare
 
 
 def test_technical_sources_name_existing_repo_files(decks: dict[str, Prepared]) -> None:
-    path = re.compile(
-        r"(?:README\.md|\.env\.example|docker-compose\.yml|(?:docs|config)/[\w./*-]+)"
-    )
+    """Slides print neutral titles; each note's repo path exists (Ruling D5-2)."""
     sources = {src for s in decks["technical"].slides for src in s.sources}
     assert len(sources) >= 6
-    for src in sources:
-        found = path.findall(src)
-        assert found, src
-        for rel in found:
-            rel = rel.rstrip(".,;)")
-            assert list(REPO.glob(rel)) or (REPO / rel).exists(), rel
+    assert all(src.split(". ", 1)[1].startswith("Wardline") for src in sources), sources
+    for key, source in decks["technical"].doc.footnotes.items():
+        assert (REPO / source.path).exists(), f"{key}: {source.path}"
 
 
 def test_sources_line_is_on_the_slide(
@@ -784,7 +779,7 @@ def test_technical_network_and_push_wording(decks: dict[str, Prepared]) -> None:
     assert "Outbound only; HTTPS required on separate hosts, set up at installation" in on_slides
     assert "HTTP 8080, loopback only in the reference stack" in on_slides
     assert "A push that fails before reaching the push server is retried twice" in on_slides
-    assert "in the test nothing was dropped" in on_slides
+    assert "console down for 10 minutes and nothing was dropped" in on_slides
     assert "A failed push is retried" not in on_slides
     assert any(s.title == "What crosses your network" for s in p.slides)
     for s in p.slides:  # small print never repeats the slide title

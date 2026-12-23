@@ -23,7 +23,7 @@ from pypdf import PdfReader
 from sitewatch.docs.checks import docx_text, pdf_text
 from sitewatch.docs.model import Brand, BuildError, DocContent, load_brand, load_content
 from sitewatch.docs.prepare import Figure, Prepared, PSection, prepare
-from sitewatch.docs.render_pdf import build_html, outline_pages
+from sitewatch.docs.render_pdf import build_html, contents_columns, outline_pages
 from sitewatch.docs.text import Bullets, Code, Note, Para, Runs, Steps
 from tests.docs.conftest import REAL_BRAND, REPO, Workspace, tiny_content
 from tests.docs.test_catalogues import HYPE, PERFORMANCE
@@ -326,14 +326,8 @@ def test_every_number_in_admin_prose_has_a_footnote(guides: dict[str, Prepared])
         if kind != "caption" and NUMBER.search(_prose(runs)) and not any(r.sup for r in runs)
     ]
     assert missing == []
-    path = re.compile(
-        r"(?:README\.md|\.env\.example|docker-compose\.yml|(?:docs|config|src)/[\w./*-]+)"
-    )
-    for note in p.footnotes:
-        found = path.findall(note)
-        assert found, note
-        for rel in found:
-            assert (REPO / rel.rstrip(".,;)")).exists(), rel
+    for key, source in p.doc.footnotes.items():  # Ruling D5-2: the path stays in the YAML
+        assert (REPO / source.path).exists(), f"{key}: {source.path}"
 
 
 @pytest.mark.parametrize("which", ["user", "admin"])
@@ -765,3 +759,60 @@ def test_docx_footer_page_number_sits_at_a_right_tab(ws: Workspace) -> None:
     assert [(s.alignment, s.position) for s in stops] == [(WD_TAB_ALIGNMENT.RIGHT, CONTENT_W)]
     assert footer.text.count("\t") == 1
     assert footer.text.split("\t")[1].startswith("Page ")
+
+
+# --- D5 fix round 1 -------------------------------------------------------------------------
+
+
+def test_every_sitewatch_command_is_given_in_a_form_that_runs(guides: dict[str, Prepared]) -> None:
+    """``sitewatch`` is run through uv from the installation folder; check-rtsp also needs the
+    settings file and the setting that holds the stream URL."""
+    p = guides["admin"]
+    spans = [b.text for s in p.sections for b in s.blocks if isinstance(b, Code)]
+    for s in p.sections:
+        spans += [r.text for _, runs in _units(s) for r in runs if r.code]
+        if s.table is not None:
+            spans += [r.text for row in s.table.rows for cell in row for r in cell if r.code]
+    for span in spans:
+        for m in re.finditer(r"(?<![\w-])sitewatch ([a-z][a-z-]*)( \S)?", span):
+            before = span[: m.start()]
+            if m.group(1) == "check-rtsp":  # every mention: it cannot run without its setting
+                assert before.endswith("uv run --env-file .env ") and "--env " in span, span
+            elif m.group(2):  # a command given with its arguments is given in full
+                assert re.search(r"uv run (?:--env-file \.env )?$", before), span
+
+
+def test_push_on_note_matches_its_picture(guides: dict[str, Prepared]) -> None:
+    """A section that says the strip reads Push on does not show a Push off picture."""
+    for s in guides["admin"].sections:
+        text = " ".join("".join(r.text for r in runs) for _, runs in _units(s))
+        if "reads Push on" in text:
+            assert not any("Push off" in f.caption for f in s.all_figures), s.heading
+
+
+def test_customer_wording_fixes(guides: dict[str, Prepared]) -> None:
+    admin = _all_text(guides["admin"])
+    assert "agrees on the backup method" in admin
+    assert not re.search(r"\bchat\b", admin)
+
+
+def test_contents_columns_each_open_on_a_chapter() -> None:
+    """The contents list is split into two columns by the build, at a chapter, so the right
+    column never opens on an indented section and both columns start at the same height."""
+    entries = [(0, 1, "A"), (1, 2, "a1"), (2, 2, "a2"), (3, 1, "B"), (4, 2, "b1"), (5, 1, "C")]
+    entries += [(6, 2, "c1"), (7, 2, "c2"), (8, 2, "c3"), (-1, 1, "Sources")]
+    left, right = contents_columns(entries)
+    assert left + right == entries
+    assert left[0][1] == 1 and right[0][1] == 1
+    assert right[0][2] == "C"  # 5 lines and 5 lines
+    assert contents_columns([(0, 1, "Only")]) == ([(0, 1, "Only")], [])
+
+
+def test_contents_renders_as_two_lists(guides: dict[str, Prepared]) -> None:
+    html = build_html(guides["user"])
+    nav = html[html.index('<nav class="contents"') : html.index("</nav>")]
+    assert nav.count('<ol class="toc-col">') == 2
+    # the columns are the two lists, not CSS columns
+    assert ".contents ol { list-style: none; margin: 0; padding: 0; flex: 1 1 0; }" in html
+    second = nav.split('<ol class="toc-col">')[2]
+    assert second.lstrip().startswith('<li class="toc-1">')

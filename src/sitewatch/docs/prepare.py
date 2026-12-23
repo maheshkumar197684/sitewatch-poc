@@ -22,10 +22,11 @@ from sitewatch.docs.text import (
     resolve_tokens,
     unresolved_placeholders,
 )
-from sitewatch.docs.validate import validate_screens
+from sitewatch.docs.validate import validate_screens, validate_sources
 
 # Guide pictures (PDF and DOCX): the text column, the tallest a picture may be, and the scale
 # that keeps console text readable in print (125 px per inch: 13 px text prints at 7.5 pt).
+REPO = Path(__file__).resolve().parents[3]
 CONTENT_W_IN = 7.0
 FIGURE_MAX_H_IN = 3.8
 FIGURE_PX_PER_IN = 125
@@ -190,6 +191,11 @@ def _figure(
     return Figure(path, text, (x, y, w, h), size)
 
 
+def _titles(doc: DocContent) -> dict[str, str]:
+    """Footnote key -> the title printed in the document's sources."""
+    return {key: source.title for key, source in doc.footnotes.items()}
+
+
 def is_draft(doc: DocContent, brand: Brand) -> bool:
     """True while brand.yaml or the document's own content still holds a known placeholder."""
     return bool(unresolved_placeholders(brand) or placeholders_in_text(doc.model_dump_json()))
@@ -205,7 +211,8 @@ def footer_text(brand: Brand, draft: bool) -> str:
 def prepare(doc: DocContent, brand: Brand, screens_dir: Path) -> Prepared:
     """Validate the document (raising BuildError) and resolve its text for rendering."""
     validate_screens(doc, brand, screens_dir)
-    notes = Footnotes(doc.footnotes)
+    validate_sources(doc, REPO)
+    notes = Footnotes(_titles(doc))
     sections: list[PSection] = []
     for i, s in enumerate(doc.sections, 1):
         where = f"{doc.id} section {i}"
@@ -272,7 +279,7 @@ def _table(table: Table, brand: Brand, notes: Footnotes, where: str) -> PTable:
 def _slide(doc: DocContent, s: Slide, i: int, brand: Brand, screens_dir: Path) -> PSlide:
     """One slide; footnotes are numbered per slide and listed in its sources line."""
     where = f"{doc.id} slide {i}"
-    notes = Footnotes(doc.footnotes)
+    notes = Footnotes(_titles(doc))
     # Parse in reading order, so footnote numbers run top to bottom on the slide.
     statement = parse_inline(s.statement, brand, notes, where) if s.statement else None
     bullets = [parse_inline(b, brand, notes, where) for b in s.bullets]

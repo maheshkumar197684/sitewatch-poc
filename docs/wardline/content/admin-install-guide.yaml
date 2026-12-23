@@ -14,31 +14,78 @@ subtitle: >-
 formats: [pdf, docx]
 contents: true
 footnotes:
-  readme_setup: "README.md, Setup"
-  readme_stack: "README.md, Demo stack (Docker Compose)"
-  readme_memory: "README.md, Memory caps"
-  readme_ui: "README.md, Guard console UI"
-  readme_versions: "README.md, Pinned versions"
-  runbook_check: "docs/demo-runbook.md, Pre-call checklist"
-  runbook_start: "docs/demo-runbook.md, Start sequence"
-  runbook_time: "docs/demo-runbook.md, DEMO_SITE_TIME"
-  runbook_live: "docs/demo-runbook.md, Switching to the customer's cameras"
-  runbook_shutdown: "docs/demo-runbook.md, Shutdown"
-  push: "docs/demo-push.md (settings, phone app, test, delivery, privacy, troubleshooting)"
-  iphone: "docs/demo-iphone.md (RTSP URL rules, zone drawing)"
-  enrich: "docs/demo-enrich.md (AI descriptions)"
-  env: ".env.example (setting names and meanings)"
-  compose: "docker-compose.yml (services, profiles, published ports, health checks)"
-  cli: "src/sitewatch/cli.py (the sitewatch commands)"
-  site_file: "config/sites/construction-b.yaml (site file structure)"
-  rule_file: "config/rules/templates/construction.yaml (rule template structure)"
-  console_sites: "config/console/sites.example.yaml (the console's site list)"
-  frigate: "config/frigate/live.yml (cameras, zones, detection and retention)"
-  agent: "src/sitewatch/site_agent/agent.py (settings reload keeps the last good settings)"
-  spec_poc: "docs/superpowers/specs/2026-12-21-ai-cctv-monitoring-poc-design.md (architecture, tested hardware)"
-  spec_docs: "docs/superpowers/specs/2026-12-24-wardline-documents-design.md (hardware sizing)"
-  customer: "docs/customer-request.md (what to ask the customer for)"
-  health: "config/frigate/healthcheck.py (when Frigate counts as healthy)"
+  readme_setup:
+    title: "Wardline installation notes, setup"
+    path: README.md
+  readme_stack:
+    title: "Wardline installation notes, running the stack (Docker Compose)"
+    path: README.md
+  readme_memory:
+    title: "Wardline installation notes, memory caps"
+    path: README.md
+  readme_ui:
+    title: "Wardline installation notes, console user interface"
+    path: README.md
+  readme_versions:
+    title: "Wardline installation notes, pinned versions"
+    path: README.md
+  runbook_check:
+    title: "Wardline operations runbook, pre-start checklist"
+    path: docs/demo-runbook.md
+  runbook_start:
+    title: "Wardline operations runbook, start sequence"
+    path: docs/demo-runbook.md
+  runbook_time:
+    title: "Wardline operations runbook, site clock setting"
+    path: docs/demo-runbook.md
+  runbook_live:
+    title: "Wardline operations runbook, switching to the customer's cameras"
+    path: docs/demo-runbook.md
+  runbook_shutdown:
+    title: "Wardline operations runbook, shutdown"
+    path: docs/demo-runbook.md
+  push:
+    title: "Wardline phone alerts guide (settings, phone app, test, delivery, privacy, troubleshooting)"
+    path: docs/demo-push.md
+  iphone:
+    title: "Wardline camera connection notes (RTSP URL rules, zone drawing)"
+    path: docs/demo-iphone.md
+  enrich:
+    title: "Wardline AI descriptions guide"
+    path: docs/demo-enrich.md
+  env:
+    title: "Wardline settings template (setting names and meanings)"
+    path: .env.example
+  compose:
+    title: "Wardline reference configuration, services (profiles, published ports, health checks)"
+    path: docker-compose.yml
+  cli:
+    title: "Wardline console software, the sitewatch commands"
+    path: src/sitewatch/cli.py
+  site_file:
+    title: "Wardline reference configuration, example site file"
+    path: config/sites/construction-b.yaml
+  rule_file:
+    title: "Wardline rule template, construction (structure)"
+    path: config/rules/templates/construction.yaml
+  console_sites:
+    title: "Wardline reference configuration, the console's site list"
+    path: config/console/sites.example.yaml
+  frigate:
+    title: "Wardline reference configuration, cameras, zones, detection and retention"
+    path: config/frigate/live.yml
+  agent:
+    title: "Wardline site agent software (a settings reload keeps the last good settings)"
+    path: src/sitewatch/site_agent/agent.py
+  spec_poc:
+    title: "Wardline system design (architecture, tested hardware)"
+    path: docs/superpowers/specs/2026-12-21-ai-cctv-monitoring-poc-design.md
+  customer:
+    title: "Wardline pilot request checklist (what to ask the customer for)"
+    path: docs/customer-request.md
+  health:
+    title: "Wardline reference configuration, Frigate health check (when Frigate counts as healthy)"
+    path: config/frigate/healthcheck.py
 sections:
   - heading: About this guide
     body: |
@@ -54,7 +101,7 @@ sections:
       - Wardline is the product name that customers and operators see. The code, the commands,
         the settings and the services keep the internal name `sitewatch`.
       - Secrets live only in the settings file, `.env`. Never paste a password, key or camera
-        URL into chat, a commit, a ticket or a shared screen.
+        URL into a message, an email, a commit, a ticket or a shared screen.
 
       The user guide covers the console pages and the operator's actions.
 
@@ -98,7 +145,7 @@ sections:
         - ["Laptop-class x86 box (tested: Intel Core i7-8550U, 4 cores, 16 GB RAM)[^spec_poc]", "Up to 4 sub-streams, detected on the processor[^runbook_live]", The configuration we test on]
         - ["Raspberry Pi 5, 8 GB, with the Hailo‑8L accelerator[^readme_memory]", "Target hardware, not yet tested", "Start with `FRIGATE_MEM_LIMIT=2g`"]
         - ["Raspberry Pi, 4 GB[^readme_memory]", "Guidance only, not yet tested: at most 2 to 3 sub-streams", "`FRIGATE_MEM_LIMIT=1536m` and a smaller recording cache"]
-        - ["Sites with 20 or more cameras[^spec_docs]", "Guidance: a detection accelerator or several site boxes", Sized with Wardline support]
+        - ["Larger sites", "Guidance, not tested: a detection accelerator or several site boxes", Sized with Wardline support]
 
   - heading: Cameras
     level: 2
@@ -251,11 +298,12 @@ sections:
     level: 2
     body: |
       For each camera, ask for the make and model, the codec and the sub-stream URL, with a
-      read-only account. Typical sub-stream paths are below. Confirm them for the make and
-      model.[^runbook_live]
+      read-only account.
 
       A full URL starts with `rtsp://`, then the read-only account as `<user>:<password>`,
       then the `@` sign, then the camera address, the port and the path.
+
+      Typical sub-stream paths are below. Confirm them for the make and model.[^runbook_live]
     table:
       columns: [Make, Port and typical sub-stream path]
       rows:
@@ -488,6 +536,11 @@ sections:
       > addresses from the same 100.x.y.z range to the Wi-Fi adapter. Take the address from
       > `tailscale ip -4` or from the Tailscale adapter, never from the Wi-Fi adapter.[^push]
 
+      Until phone alerts are set up, the console's top strip reads **Push off**.
+    screenshot: alerts-navy.png
+    crop: [1630, 0, 290, 56]
+    caption: Before setup, the top strip shows Push off. Sample data from test footage.
+
   - heading: Phone alert settings
     level: 2
     body: |
@@ -524,9 +577,6 @@ sections:
       > **What you'll see.** The console's top strip reads **Push on**. The push server and
       > the console refuse to start when `NTFY_BIND` is neither loopback nor a Tailscale
       > address, and always refuse `0.0.0.0`.
-    screenshot: alerts-navy.png
-    crop: [1630, 0, 290, 56]
-    caption: The top strip shows Push off until phone alerts are set up. Sample data from test footage.
 
   - heading: Set up the guard phone
     level: 2
@@ -672,7 +722,7 @@ sections:
 
   - heading: Backups and data
     body: |
-      This release has no backup command. Wardline support agrees the backup method and
+      This release has no backup command. Wardline support agrees on the backup method and
       schedule with you. This section lists what holds data.
 
   - heading: Where data is kept
@@ -734,7 +784,7 @@ sections:
       columns: [Symptom, Cause, Fix]
       rows:
         - ["A site reads **Offline**", "Its site box has stopped reporting.", "`docker compose ps`: check that `site-agent` and `frigate` are healthy."]
-        - ["A site reads **Partly online**, or a tile reads \"Camera offline\"", "A camera stream is down.", "Run `sitewatch check-rtsp` for that camera, then read `docker compose logs frigate` for a bad stream URL or codec."]
+        - ["A site reads **Partly online**, or a tile reads \"Camera offline\"", "A camera stream is down.", "Run `uv run --env-file .env sitewatch check-rtsp --env <SETTING>` with that camera's setting, then read `docker compose logs frigate` for a bad stream URL or codec."]
         - ["`check-rtsp` says the camera is unreachable", "The camera, the network path or the credentials.", "Check the network or Tailscale route, the port, the path and the read-only account."]
         - ["**Config error** next to a site", "A site or rule file has an error. The site keeps its last good settings.[^agent]", "Correct the file named in the error. The badge clears at the next reload."]
         - ["A new site does not appear", "Sites added or removed need a restart of the site agent.[^agent]", "`docker compose restart site-agent`."]
