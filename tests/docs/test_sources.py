@@ -7,6 +7,7 @@ import unicodedata
 from pathlib import Path
 
 import pytest
+import yaml
 
 from sitewatch.docs.checks import docx_text, pdf_text, pptx_text
 from sitewatch.docs.model import BuildError, DocContent, Source, load_brand, load_content
@@ -18,6 +19,20 @@ from tests.docs.conftest import REAL_BRAND, REPO, Workspace, tiny_content
 CONTENT = REPO / "docs" / "wardline" / "content"
 SCREENS = REPO / "docs" / "wardline" / "screens"
 BANNED = re.compile(r"\bpoc\b|demo-|\.md\b|docs/superpowers", re.IGNORECASE)
+# Since D5-2 notes name a Wardline document or configuration, so no prose or speaker note may
+# send a customer to a repository, a repo or a "source file" (they have no access to either).
+REPO_TALK = re.compile(r"\brepo(sitor(y|ies))?\b|\bsource files?\b", re.IGNORECASE)
+
+
+def _strings(node: object, where: str = "") -> list[tuple[str, str]]:
+    """Every customer-facing string in a content file: all prose and notes, not source paths."""
+    if isinstance(node, str):
+        return [(where, node)]
+    if isinstance(node, dict):
+        return [s for k, v in node.items() if k != "path" for s in _strings(v, f"{where}.{k}")]
+    if isinstance(node, list):
+        return [s for i, v in enumerate(node) for s in _strings(v, f"{where}[{i}]")]
+    return []
 
 
 def _doc(footnotes: dict[str, object]) -> DocContent:
@@ -32,6 +47,23 @@ def test_banned_pattern_matches_what_the_ruling_names() -> None:
         assert INTERNAL_NAME.search(bad), bad
     for ok in ("Wardline reference configuration", "Demo profile", "simulated cameras (demo)"):
         assert not INTERNAL_NAME.search(ok), ok
+
+
+def test_repo_talk_pattern() -> None:
+    for bad in ("the file in the Wardline repository", "our repo", "Repositories", "source file"):
+        assert REPO_TALK.search(bad), bad
+    for ok in ("reports", "repost", "Wardline reference configuration", "the source of"):
+        assert not REPO_TALK.search(ok), ok
+
+
+@pytest.mark.parametrize("path", sorted(CONTENT.glob("*.yaml")), ids=lambda p: p.stem)
+def test_no_prose_or_note_points_customers_at_a_repository(path: Path) -> None:
+    found = [
+        f"{where}: {m.group(0)!r}"
+        for where, text in _strings(yaml.safe_load(path.read_text(encoding="utf-8")))
+        for m in REPO_TALK.finditer(text)
+    ]
+    assert not found, f"{path.name}: {found}"
 
 
 def test_a_source_path_must_exist(tmp_path: Path) -> None:
@@ -104,6 +136,8 @@ def test_no_output_shows_internal_file_names(outputs: Path) -> None:
     for name, text in texts.items():
         found = BANNED.findall(text)
         assert not found, f"{name}: {found}"
+        talk = [m.group(0) for m in REPO_TALK.finditer(text)]
+        assert not talk, f"{name}: {talk}"
 
 
 def test_sources_still_print_numbered_notes(outputs: Path) -> None:

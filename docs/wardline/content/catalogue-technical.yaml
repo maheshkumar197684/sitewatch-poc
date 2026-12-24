@@ -80,10 +80,10 @@ sections:
       also states where data is kept and lists what is not built yet.
 
       Each number in this document is a configuration value, a documented setting or a
-      recorded test result, with a note naming the file in the Wardline repository that it
-      comes from. We do not quote detection rates or timing figures here. Those depend on your
-      cameras and your sites, so we measure them on your own cameras. Results are available
-      after your pilot.
+      recorded test result, with a numbered note naming the Wardline document, configuration
+      or software that it comes from. We do not quote detection rates or timing figures here.
+      Those depend on your cameras and your sites, so we measure them on your own cameras.
+      Results are available after your pilot.
     screenshot: alerts-control-room.png
     caption: >-
       The Alerts page in the Control room look, for a wall screen in a monitoring room. Sample
@@ -293,9 +293,11 @@ sections:
         and requires a login. Its photo attachment links are unguessable links served without
         a login and deleted within 1 hour.[^push]
       - **Secrets.** Camera credentials, keys and passwords live only in a local secrets file,
-        never in code or messages. Logs leave out credentials and camera URLs with passwords. A
-        test on the running stack checks that no secret value appears in any container
-        log.[^runbook_stack]
+        never in code or messages. Wardline's own logs leave out credentials and camera URLs
+        with passwords. A test on the running stack checks that no secret value from the
+        secrets file appears in any container log.[^runbook_stack] Frigate is the exception:
+        on its first start it creates its own admin password and prints it in its log, so treat
+        Frigate's log as confidential.
       - **Containers.** Containers run as non-root users where the image allows it. Frigate's
         image runs as root, an accepted exception. Every image version is pinned.[^versions]
       - **Camera access.** We ask for a dedicated read-only camera account and reach cameras

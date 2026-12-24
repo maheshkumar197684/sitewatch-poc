@@ -44,6 +44,9 @@ footnotes:
   runbook_shutdown:
     title: "Wardline operations runbook, shutdown"
     path: docs/demo-runbook.md
+  runbook_stack:
+    title: "Wardline test results on the reference stack, 2026-12-22/23"
+    path: docs/demo-runbook.md
   push:
     title: "Wardline phone alerts guide (settings, phone app, test, delivery, privacy, troubleshooting)"
     path: docs/demo-push.md
@@ -413,7 +416,9 @@ sections:
       ```
 
       4. Open Frigate at `https://127.0.0.1:8971` and sign in as `admin`. The first start
-         prints the password in `docker compose logs frigate`.
+         prints the password in `docker compose logs frigate`.[^readme_stack] No secret value
+         from `.env` appears in any container log; this password is the one exception, so treat
+         Frigate's log as confidential.[^runbook_stack] To change the Frigate admin password, contact Wardline support.
       5. In **Settings**, open **Masks / Zones**, draw each zone on the camera view and save.
       6. Copy only the `zones:` coordinates of each camera from the editable copy, under
          `SITEWATCH_DATA_DIR` in `frigate-edit/config.yml`, into `config/frigate/live.yml`.
@@ -700,7 +705,7 @@ sections:
     level: 2
     body: |
       - Frigate, for camera, stream and detector errors: `docker compose logs frigate`.
-        Frigate hides credentials in its logs.[^iphone]
+        It hides camera credentials but shows its first-start admin password.[^iphone]
       - The site agent, for settings errors: `docker compose logs site-agent`.
       - AI descriptions: `docker compose logs -f enricher`.
 

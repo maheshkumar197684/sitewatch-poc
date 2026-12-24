@@ -52,7 +52,7 @@ title_notes: >-
   cover the architecture, what crosses your network, the hardware, where data is kept, and the
   security controls, and I'll be clear about what isn't built yet. Each number on these slides
   is a configuration value, a documented setting or a recorded test result, and the line at the
-  bottom of the slide names the file in the Wardline repository it comes from. We don't quote
+  bottom of the slide names the Wardline document or configuration it comes from. We don't quote
   detection rates or timing figures. Those depend on your cameras and your sites, so we measure
   them on your own cameras. Results are available after your pilot.
 slides:
@@ -246,8 +246,9 @@ slides:
       descriptions. Today each console has one operator sign-in; separate accounts come with
       {{feature:user_management}}. The pages load no third-party scripts or stylesheets, use no
       CDN and serve their own fonts. Camera credentials, keys and passwords live only in a local
-      secrets file, and a test on the running stack checks that no secret appears in any
-      container log. Containers run as non-root users where the image allows it; Frigate's image
+      secrets file, and a test on the running stack checks that no secret value from that file
+      appears in any container log. Frigate is the exception: on its first start it creates its
+      own admin password and prints it in its log, so that log stays confidential. Containers run as non-root users where the image allows it; Frigate's image
       runs as root, an accepted exception. The AI description service has its own key, which
       operator routes refuse.
 
@@ -310,7 +311,7 @@ slides:
       - "Email {{email}} · Phone {{phone}} · {{website}}"
     notes: >-
       Thanks for the questions. If anything here needs a closer look, the technical catalogue
-      has the full tables, and every source file named on these slides is in the Wardline
-      repository. Contact us for pricing. The simplest next step is a pilot on one or two of
-      your cameras, and the checklist on the previous slide is everything we need from your
-      side to start.
+      has the full tables, with the same numbered notes naming the Wardline document or
+      configuration behind each number. Contact us for pricing. The simplest next step is a
+      pilot on one or two of your cameras, and the checklist on the previous slide is
+      everything we need from your side to start.
