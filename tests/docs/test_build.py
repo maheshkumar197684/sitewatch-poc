@@ -212,14 +212,37 @@ def test_other_brackets_are_not_placeholders(ws: Workspace) -> None:
     assert "DRAFT" not in pdf_text(ws.out / "fixture.pdf")
 
 
-def test_stale_outputs_are_cleared(ws: Workspace) -> None:
+def test_stale_outputs_of_the_built_documents_are_cleared(ws: Workspace) -> None:
     ws.out.mkdir(parents=True)
-    for name in ("old.pdf", "old.pptx", "old.docx", "old.pdf.failed", "keep.txt"):
+    stale = ("fixture.pdf", "fixture.pptx", "fixture.pdf.failed", "fixture.pptx.failed")
+    for name in stale:
         (ws.out / name).write_text("x", encoding="utf-8")
     ws.write_content(tiny_content(formats=["docx"]))
     assert main(ws.argv()) == 0
     left = sorted(p.name for p in ws.out.iterdir() if p.is_file())
-    assert left == ["fixture.docx", "keep.txt"]
+    assert left == ["fixture.docx"]
+
+
+def test_unrelated_files_in_out_survive_a_build(ws: Workspace) -> None:
+    ws.out.mkdir(parents=True)
+    foreign = ("x.pdf", "report.pptx", "letter.docx", "x.pdf.failed", "notes.failed", "keep.txt",
+               "fixture.txt", "fixture-old.pdf")  # fmt: skip
+    for name in foreign:
+        (ws.out / name).write_text("mine", encoding="utf-8")
+    ws.write_content(tiny_content(formats=["pdf"]))
+    assert main(ws.argv()) == 0
+    for name in foreign:
+        assert (ws.out / name).read_text(encoding="utf-8") == "mine", name
+    assert (ws.out / "fixture.pdf").read_bytes()[:5] == b"%PDF-"
+
+
+def test_build_that_stops_on_content_errors_deletes_nothing_foreign(ws: Workspace) -> None:
+    ws.out.mkdir(parents=True)
+    (ws.out / "x.pdf").write_text("mine", encoding="utf-8")
+    section = {"heading": "A", "body": "{{feature:teleport}}"}
+    ws.write_content(tiny_content(sections=[section], slides=[], formats=["pdf"]))
+    assert main(ws.argv()) != 0
+    assert (ws.out / "x.pdf").read_text(encoding="utf-8") == "mine"
 
 
 def test_output_failing_its_checks_is_renamed_failed(ws: Workspace) -> None:

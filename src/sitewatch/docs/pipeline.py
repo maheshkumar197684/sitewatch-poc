@@ -1,8 +1,9 @@
 """The Wardline documents build (needs the dev dependencies); ``build.main`` is the entry point.
 
-Order: clear old outputs -> load brand -> list unresolved placeholders (footer stamped DRAFT) ->
-validate every content file (missing screenshots, screenshot rules, unknown tokens/features/
-footnotes stop the build before anything is rendered) -> write fonts -> render -> check each
+Order: load brand -> list unresolved placeholders (footer stamped DRAFT) -> load content ->
+clear this build's old outputs (only ``<id>.<fmt>`` and ``<id>.<fmt>.failed``) -> validate
+every content file (missing screenshots, screenshot rules, unknown tokens/features/footnotes
+stop the build before anything is rendered) -> write fonts -> render -> check each
 output (coming-soon labels, embedded IBM Plex, page/slide count, slide text fit). An output that
 fails a check is renamed ``<name>.failed`` and reported.
 """
@@ -45,18 +46,20 @@ def check_output(path: Path, fmt: str, doc: DocContent, brand: Brand) -> list[st
     return problems
 
 
-def clear_outputs(out: Path) -> None:
-    """Remove documents (and .failed leftovers) from an earlier build; fonts are rewritten."""
-    if not out.is_dir():
-        return
-    for pattern in ("*.pdf", "*.pptx", "*.docx", f"*{FAILED_SUFFIX}"):
-        for old in out.glob(pattern):
-            old.unlink()
+def clear_outputs(out: Path, ids: list[str]) -> None:
+    """Remove an earlier build's outputs of these documents: ``<id>.<fmt>`` and
+    ``<id>.<fmt>.failed`` for every build format. Nothing else in ``out`` is touched, so
+    ``--out`` may name a folder that holds the user's own files. Fonts are rewritten."""
+    for doc_id in ids:
+        for fmt in RENDERERS:
+            for name in (f"{doc_id}.{fmt}", f"{doc_id}.{fmt}{FAILED_SUFFIX}"):
+                old = out / name
+                if old.is_file():
+                    old.unlink()
 
 
 def build(brand_path: Path, content_dir: Path, screens: Path, out: Path) -> list[str]:
     """Build everything; return check problems. Raises BuildError for content errors."""
-    clear_outputs(out)
     brand = load_brand(brand_path)
     placeholders = unresolved_placeholders(brand)
     if placeholders:
@@ -68,6 +71,7 @@ def build(brand_path: Path, content_dir: Path, screens: Path, out: Path) -> list
     duplicates = sorted({i for i in ids if ids.count(i) > 1})
     if duplicates:
         raise BuildError(f"duplicate document id(s): {', '.join(duplicates)}")
+    clear_outputs(out, ids)
     for doc in docs:
         prepare(doc, brand, screens)
     write_fonts(out / "fonts")
