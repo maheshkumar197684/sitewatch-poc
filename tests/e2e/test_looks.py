@@ -694,7 +694,7 @@ TOKENS = [
     "bg-2", "panel-2", "panel-3", "line-2", "text-2", "dim", "accent-2", "accent-hover",
     "accent-bg", "on-accent", "alert-strong", "alert-bg", "alert-line", "alert-row",
     "alert-flash", "review-ink", "review-bg", "review-line", "ok-bg", "ok-line", "warn",
-    "warn-line", "off", "demo", "field-bg", "media-bg", "media-text",
+    "warn-line", "off", "demo", "field-bg", "field-line", "media-bg", "media-text",
 ]  # fmt: skip
 
 # Computed colors of the mockup's controls, tables, badges and notes, each checked against the

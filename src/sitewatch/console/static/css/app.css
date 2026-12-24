@@ -82,6 +82,7 @@
   --off: #344052;
   --demo: #344052;
   --field-bg: #ffffff;
+  --field-line: #7d8896; /* field border: 3.18:1 or more on every surface (WCAG 1.4.11) */
   --media-bg: #1b2430;
   --media-text: #b8c2ce;
   /* Zone outlines on night snapshots: a derived near-white, the same value as --accent-bg
@@ -151,6 +152,7 @@
   --off: #c4cad0;
   --demo: #c4cad0;
   --field-bg: #0e1114;
+  --field-line: #646d78; /* 3.13:1 or more on field, bg and panels */
   --media-bg: #0a0c0e;
   --media-text: #9aa3ac;
   --zone-ink: #e6e9ec; /* derived near-white, = --text (see the Navy frame note) */
@@ -308,7 +310,7 @@ textarea {
   width: 100%;
   min-height: 36px;
   padding: 6px 10px;
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--field-line);
   border-radius: var(--radius);
   background: var(--field-bg);
   color: var(--text);
@@ -2458,7 +2460,7 @@ legend {
   padding: 4px 8px;
   color: var(--text);
   background: var(--field-bg);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--field-line);
   border-radius: var(--radius);
   font: inherit;
   font-size: 0.9375rem;
