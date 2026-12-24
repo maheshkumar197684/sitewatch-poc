@@ -38,7 +38,7 @@ FALSE_ALARM_REASONS = (
     "weather",
     "lights/shadows",
     "vegetation",
-    "authorised person",
+    "authorized person",
     "other",
 )
 _STATUS_FOR_ACTION = {

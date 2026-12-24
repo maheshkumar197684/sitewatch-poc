@@ -258,7 +258,7 @@ def test_openapi_title_is_the_product_name(client: TestClient) -> None:
 
 def test_false_alarm_reasons_come_from_the_api_list(authed: TestClient) -> None:
     text = authed.get("/").text
-    for reason in ("insect/spider", "authorised person", "other"):
+    for reason in ("insect/spider", "authorized person", "other"):
         assert f'<option value="{reason}">' in text
 
 

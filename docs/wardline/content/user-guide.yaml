@@ -244,7 +244,7 @@ sections:
       1. Select the incident in the **Incident queue**.
       2. Click **False alarm**.
       3. In **Reason**, choose the reason. The choices are **insect/spider**, **animal**,
-         **weather**, **lights/shadows**, **vegetation**, **authorised person** and **other**.
+         **weather**, **lights/shadows**, **vegetation**, **authorized person** and **other**.
       4. Optional: in **Details (optional)**, write anything the next shift should know.
       5. Click **Confirm**. To go back without saving, click **Cancel**.
 

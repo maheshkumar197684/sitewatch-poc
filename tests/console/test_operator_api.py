@@ -25,7 +25,7 @@ REASONS = [
     "weather",
     "lights/shadows",
     "vegetation",
-    "authorised person",
+    "authorized person",
     "other",
 ]
 
