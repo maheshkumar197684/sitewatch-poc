@@ -23,7 +23,7 @@ from pypdf import PdfReader
 from sitewatch.docs.checks import docx_text, pdf_text
 from sitewatch.docs.model import Brand, BuildError, DocContent, load_brand, load_content
 from sitewatch.docs.prepare import Figure, Prepared, PSection, prepare
-from sitewatch.docs.render_pdf import build_html, contents_columns, outline_pages
+from sitewatch.docs.render_pdf import build_html, contents_groups, outline_pages
 from sitewatch.docs.text import Bullets, Code, Note, Para, Runs, Steps
 from tests.docs.conftest import REAL_BRAND, REPO, Workspace, tiny_content
 from tests.docs.test_catalogues import HYPE, PERFORMANCE
@@ -685,6 +685,44 @@ def test_contents_check_reports_a_title_left_off_the_contents_page(
     ]
 
 
+def _contents_reading_order(pdf: Path) -> list[list[str]]:
+    """Per page, the contents entries (their link targets, ``s<index>`` or ``sources``) as a
+    reader takes them: the left column top to bottom, then the right column."""
+    reader = PdfReader(str(pdf))
+    order: list[list[str]] = []
+    for page in reader.pages:
+        mid = float(page.mediabox.width) / 2
+        links: list[tuple[int, float, str]] = []
+        for ref in page.get("/Annots") or []:
+            annot = ref.get_object()
+            dest = str(annot.get("/Dest", ""))
+            if annot.get("/Subtype") != "/Link" or not re.fullmatch(r"/(s\d+|sources)", dest):
+                continue
+            x0, _, _, y1 = (float(v) for v in annot["/Rect"])
+            links.append((0 if x0 < mid else 1, -y1, dest[1:]))
+        if links:
+            order.append([dest for _, _, dest in sorted(links)])
+    return order
+
+
+def _expected_contents(p: Prepared) -> list[str]:
+    entries = [f"s{i}" for i, s in enumerate(p.sections) if s.level <= 2]
+    return entries + (["sources"] if p.footnotes else [])
+
+
+@pytest.mark.parametrize(
+    ("which", "stem"), [("user", "user-guide"), ("admin", "admin-install-guide")]
+)
+def test_contents_read_in_chapter_order_on_every_page(
+    built: tuple[list[str], Path], guides: dict[str, Prepared], which: str, stem: str
+) -> None:
+    """Left column then right column, page by page, gives the chapters in order (final review
+    D-I1: the admin guide's two columns each ran onto page 2, so page 1 skipped chapters)."""
+    _, out = built
+    pages = _contents_reading_order(out / f"{stem}.pdf")
+    assert [dest for page in pages for dest in page] == _expected_contents(guides[which])
+
+
 @pytest.mark.parametrize("stem", ["user-guide", "admin-install-guide"])
 def test_rendered_text_has_labels_and_no_placeholder_leaks(
     built: tuple[list[str], Path], stem: str
@@ -796,23 +834,37 @@ def test_customer_wording_fixes(guides: dict[str, Prepared]) -> None:
     assert not re.search(r"\bchat\b", admin)
 
 
-def test_contents_columns_each_open_on_a_chapter() -> None:
-    """The contents list is split into two columns by the build, at a chapter, so the right
-    column never opens on an indented section and both columns start at the same height."""
+def test_contents_groups_each_open_on_a_chapter() -> None:
+    """The contents list is grouped by chapter, in order: a group (kept in one column by the
+    template) opens on a chapter line, so a column never opens on an indented section."""
     entries = [(0, 1, "A"), (1, 2, "a1"), (2, 2, "a2"), (3, 1, "B"), (4, 2, "b1"), (5, 1, "C")]
-    entries += [(6, 2, "c1"), (7, 2, "c2"), (8, 2, "c3"), (-1, 1, "Sources")]
-    left, right = contents_columns(entries)
-    assert left + right == entries
-    assert left[0][1] == 1 and right[0][1] == 1
-    assert right[0][2] == "C"  # 5 lines and 5 lines
-    assert contents_columns([(0, 1, "Only")]) == ([(0, 1, "Only")], [])
+    entries += [(6, 2, "c1"), (-1, 1, "Sources")]
+    groups = contents_groups(entries)
+    assert [head for head, _ in groups] == [
+        (0, 1, "A"),
+        (3, 1, "B"),
+        (5, 1, "C"),
+        (-1, 1, "Sources"),
+    ]
+    assert [e for head, children in groups for e in [head, *children]] == entries
+    assert contents_groups([(0, 1, "Only")]) == [((0, 1, "Only"), [])]
+    assert contents_groups([(0, 2, "x"), (1, 1, "A")]) == [(None, [(0, 2, "x")]), ((1, 1, "A"), [])]
 
 
-def test_contents_renders_as_two_lists(guides: dict[str, Prepared]) -> None:
-    html = build_html(guides["user"])
+def test_contents_renders_as_one_list_in_css_columns(guides: dict[str, Prepared]) -> None:
+    """One list in two CSS columns reads left column then right column on each page, and a
+    list longer than a page carries on in order on the next (final review D-I1)."""
+    html = build_html(guides["admin"])
     nav = html[html.index('<nav class="contents"') : html.index("</nav>")]
-    assert nav.count('<ol class="toc-col">') == 2
-    # the columns are the two lists, not CSS columns
-    assert ".contents ol { list-style: none; margin: 0; padding: 0; flex: 1 1 0; }" in html
-    second = nav.split('<ol class="toc-col">')[2]
-    assert second.lstrip().startswith('<li class="toc-1">')
+    assert nav.count('<ol class="toc">') == 1
+    groups = nav.split('<li class="toc-group">')[1:]
+    assert (
+        len(groups)
+        == len(
+            contents_groups([(0, 1, s.heading) for s in guides["admin"].sections if s.level == 1])
+        )
+        + 1
+    )  # + Sources
+    assert all(g.lstrip().startswith('<div class="toc-1">') for g in groups)
+    assert ".contents ol.toc { columns: 2; column-gap: 0.4in; }" in html
+    assert ".contents li.toc-group { break-inside: avoid;" in html

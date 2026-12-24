@@ -44,21 +44,22 @@ def css_string(value: str) -> str:
 
 
 TocEntry = tuple[int, int, str]  # section index (-1 for Sources), level, heading
-TOC_CHAPTER_LINES = 1.3  # a chapter line has a gap above it
+TocGroup = tuple[TocEntry | None, list[TocEntry]]  # a chapter line and its indented sections
 
 
-def contents_columns(entries: list[TocEntry]) -> tuple[list[TocEntry], list[TocEntry]]:
-    """Split the contents list into two columns at the chapter that best balances them. The
-    right column opens on a chapter, never on an indented section."""
-
-    def lines(part: list[TocEntry]) -> float:
-        return sum(TOC_CHAPTER_LINES if level == 1 else 1.0 for _, level, _ in part)
-
-    cuts = [i for i, (_, level, _) in enumerate(entries) if level == 1 and i > 0]
-    if not cuts:
-        return entries, []
-    cut = min(cuts, key=lambda i: (abs(lines(entries[:i]) - lines(entries[i:])), -i))
-    return entries[:cut], entries[cut:]
+def contents_groups(entries: list[TocEntry]) -> list[TocGroup]:
+    """The contents list as chapter groups, in order: each chapter line with the indented
+    sections under it. The template keeps a group in one column; indented sections before
+    the first chapter form a group with no chapter line."""
+    groups: list[TocGroup] = []
+    for entry in entries:
+        if entry[1] == 1:
+            groups.append((entry, []))
+        elif groups:
+            groups[-1][1].append(entry)
+        else:
+            groups.append((None, [entry]))
+    return groups
 
 
 def _toc_entries(prepared: Prepared) -> list[TocEntry]:
@@ -100,7 +101,7 @@ def build_html(
         brand=brand,
         style=style,
         toc_pages=toc_pages or {},
-        toc_columns=contents_columns(_toc_entries(prepared)),
+        toc_groups=contents_groups(_toc_entries(prepared)),
     )
 
 

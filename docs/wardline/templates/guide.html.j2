@@ -43,18 +43,21 @@ body.guide { font-size: 10.5pt; line-height: 1.5; }
 .guide-cover .edition { margin: 0.26in 0 0; padding-top: 0.1in; border-top: 1px solid #3a4c63;
   font-size: 8.5pt; color: #c9d1db; letter-spacing: 0.1em; text-transform: uppercase; }
 /* Two columns, and the first chapter follows straight on: a long contents list ends part way
-   down a page instead of leaving that page nearly empty. The build splits the list at a
-   chapter (contents_columns), so both columns open on a chapter at the same height. */
+   down a page instead of leaving that page nearly empty. One list in CSS columns, so it reads
+   left column then right column on each page, and a list longer than a page carries on, in
+   order, on the next. Each chapter is one group that is not split, so a column opens on a
+   chapter, never on an indented section. */
 .contents { margin: 0 0 0.1in; }
 .contents h2 { font-size: 13pt; margin: 0 0 0.1in; padding-bottom: 0.06in;
   border-bottom: 2px solid var(--navy); }
-.contents .toc-cols { display: flex; gap: 0.4in; align-items: flex-start; }
-.contents ol { list-style: none; margin: 0; padding: 0; flex: 1 1 0; }
-.contents li { display: flex; align-items: baseline; margin: 0; padding: 0.025in 0;
-  break-inside: avoid; }
-.contents li.toc-1 { font-weight: 600; color: var(--navy); margin-top: 0.07in; }
-.contents li:first-child { margin-top: 0; }
-.contents li.toc-2 { padding-left: 0.25in; font-size: 9.5pt; color: var(--ink-2); }
+.contents ol { list-style: none; margin: 0; padding: 0; }
+.contents ol.toc { columns: 2; column-gap: 0.4in; }
+.contents li.toc-group { break-inside: avoid; margin-top: 0.07in; }
+.contents li.toc-group:first-child { margin-top: 0; }
+.contents .toc-1, .contents .toc-2 { display: flex; align-items: baseline; margin: 0;
+  padding: 0.025in 0; break-inside: avoid; }
+.contents .toc-1 { font-weight: 600; color: var(--navy); }
+.contents .toc-2 { padding-left: 0.25in; font-size: 9.5pt; color: var(--ink-2); }
 .contents a { color: inherit; text-decoration: none; }
 .contents .leader { flex: 1; border-bottom: 1px dotted var(--line); margin: 0 0.08in;
   transform: translateY(-0.04in); }
@@ -113,18 +116,25 @@ figure.shot img { display: block; height: auto; max-width: 100%; border: 1px sol
   {% if p.subtitle %}<p class="subtitle">{{ p.subtitle }}</p>{% endif %}
   <p class="edition">{{ label }}</p>
 </header>
+{% macro toc_line(entry, tag) %}
+{% set index, level, heading = entry %}
+<{{ tag }} class="toc-{{ level }}"><a href="{{ '#sources' if index < 0 else '#s' ~ index }}">{{ heading }}</a><span class="leader"></span><span class="pg">{{ toc_pages.get(index, "") }}</span></{{ tag }}>
+{% endmacro %}
 {% if p.doc.contents %}
 <nav class="contents" aria-label="Contents">
   <h2>Contents</h2>
-  <div class="toc-cols">
-  {% for column in toc_columns %}
-  <ol class="toc-col">
-    {% for index, level, heading in column %}
-    <li class="toc-{{ level }}"><a href="{{ '#sources' if index < 0 else '#s' ~ index }}">{{ heading }}</a><span class="leader"></span><span class="pg">{{ toc_pages.get(index, "") }}</span></li>
-    {% endfor %}
-  </ol>
+  <ol class="toc">
+  {% for head, children in toc_groups %}
+  <li class="toc-group">
+    {% if head %}{{ toc_line(head, "div") }}{% endif %}
+    {% if children %}
+    <ol>
+      {% for entry in children %}{{ toc_line(entry, "li") }}{% endfor %}
+    </ol>
+    {% endif %}
+  </li>
   {% endfor %}
-  </div>
+  </ol>
 </nav>
 {% endif %}
 {% for s in p.sections %}
