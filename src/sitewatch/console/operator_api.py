@@ -19,7 +19,7 @@ from sitewatch.console.db import Outcome, Repository, StoredIncident
 from sitewatch.console.events import EventBus
 from sitewatch.console.media import validate_incident_id
 from sitewatch.console.session import COOKIE_NAME, SessionManager, csrf_guard, require_operator
-from sitewatch.console.settings import ConsoleSettings
+from sitewatch.console.settings import DEFAULT_WINDOW_HOURS, ConsoleSettings, SiteRecord
 from sitewatch.console.setup_mockup import build_setup_seed
 from sitewatch.contracts import Verdict
 
@@ -110,9 +110,11 @@ def _parse_verdicts(raw: str | None) -> list[Verdict] | None:
 def list_sites(request: Request) -> list[dict[str, Any]]:
     repo, now = _repo(request), _clock(request).now()
     counts = repo.open_incident_counts()
+    records: dict[str, SiteRecord] = getattr(request.app.state, "site_records", {})
     out: list[dict[str, Any]] = []
     for s in repo.list_sites():
         beat: datetime | None = s["last_heartbeat_at"]
+        record = records.get(s["site_id"])
         out.append(
             {
                 "site_id": s["site_id"],
@@ -128,6 +130,12 @@ def list_sites(request: Request) -> list[dict[str, Any]]:
                 "clock_skew": s["clock_skew_s"] is not None
                 and abs(s["clock_skew_s"]) > CLOCK_SKEW_LIMIT_S,
                 "open_incidents": counts.get(s["site_id"], 0),
+                # A site no longer in sites.yaml keeps the 24-hour default.
+                "live_window_hours": (
+                    record.live_window_hours if record is not None else DEFAULT_WINDOW_HOURS
+                ),
+                "package": record.package if record is not None else None,
+                "window_error": record.window_error if record is not None else None,
             }
         )
     return out

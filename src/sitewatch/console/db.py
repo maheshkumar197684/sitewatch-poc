@@ -3,12 +3,13 @@
 import json
 import sqlite3
 import threading
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sitewatch.clock import Clock
 from sitewatch.console.settings import SiteRecord
@@ -32,7 +33,8 @@ CREATE TABLE IF NOT EXISTS incidents (
         ('open','acknowledged','escalated','false_alarm','auto_closed')),
     description TEXT,
     clock_skew INTEGER NOT NULL DEFAULT 0,
-    enrich_attempts INTEGER NOT NULL DEFAULT 0
+    enrich_attempts INTEGER NOT NULL DEFAULT 0,
+    first_received_at TEXT, handled_at TEXT, archived_at TEXT, local_day TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_incidents_started ON incidents(started_at);
 CREATE INDEX IF NOT EXISTS idx_incidents_site ON incidents(site_id, camera, started_at);
@@ -67,7 +69,21 @@ _MIGRATIONS = (
     ("incidents", "clock_skew", "INTEGER NOT NULL DEFAULT 0"),
     ("sites", "clock_skew_s", "REAL"),
     ("incidents", "enrich_attempts", "INTEGER NOT NULL DEFAULT 0"),
+    # Incident archive (A1): first_received_at is set once on insert and never overwritten;
+    # handled_at is when the incident was last acknowledged, marked false alarm or auto-closed
+    # (cleared on reopen); local_day is the site-local date of first_received_at.
+    ("incidents", "first_received_at", "TEXT"),
+    ("incidents", "handled_at", "TEXT"),
+    ("incidents", "archived_at", "TEXT"),
+    ("incidents", "local_day", "TEXT"),
 )
+# Created after the migrations, so they also work on databases that predate the columns.
+_POST_MIGRATION_SQL = """
+CREATE INDEX IF NOT EXISTS idx_incidents_archive ON incidents(archived_at, handled_at);
+CREATE INDEX IF NOT EXISTS idx_incidents_day ON incidents(local_day, site_id);
+"""
+# Statuses that start an incident's live window (handled_at is set).
+HANDLED_STATUSES = frozenset({"acknowledged", "false_alarm", "auto_closed"})
 # Incidents the optional AI enricher may describe (Task 14).
 _ENRICHABLE = (
     "verdict IN ('ALERT','REVIEW') AND description IS NULL AND EXISTS (SELECT 1 FROM "
@@ -85,6 +101,18 @@ def _dt(value: str) -> datetime:
 
 def _dt_opt(value: str | None) -> datetime | None:
     return None if value is None else _dt(value)
+
+
+def _zone(name: str | None) -> ZoneInfo:
+    try:
+        return ZoneInfo(name or "UTC")
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        return ZoneInfo("UTC")
+
+
+def local_day(at: datetime, timezone: str | None) -> str:
+    """The site-local calendar date (YYYY-MM-DD) of an instant; bad or missing zone -> UTC."""
+    return at.astimezone(_zone(timezone)).date().isoformat()
 
 
 class UpsertResult(StrEnum):
@@ -122,6 +150,10 @@ class StoredIncident:
     demo_time: bool
     status: str
     description: str | None
+    first_received_at: datetime
+    handled_at: datetime | None
+    archived_at: datetime | None
+    local_day: str
     clock_skew: bool = False
 
 
@@ -174,6 +206,10 @@ def _row_to_incident(r: sqlite3.Row) -> StoredIncident:
         demo_time=bool(r["demo_time"]),
         status=r["status"],
         description=r["description"],
+        first_received_at=_dt(r["first_received_at"]),
+        handled_at=_dt_opt(r["handled_at"]),
+        archived_at=_dt_opt(r["archived_at"]),
+        local_day=r["local_day"],
         clock_skew=bool(r["clock_skew"]),
     )
 
@@ -192,8 +228,16 @@ def _push_row(r: sqlite3.Row) -> dict[str, Any]:
 
 
 class Repository:
-    def __init__(self, db_path: Path | str, clock: Clock) -> None:
+    def __init__(
+        self,
+        db_path: Path | str,
+        clock: Clock,
+        site_timezones: Mapping[str, str] | None = None,
+    ) -> None:
+        """`site_timezones` (site_id -> IANA zone) sets each incident's local_day; a site not in
+        it uses the zone stored in the sites table, else UTC."""
         self._clock = clock
+        self._site_timezones: dict[str, str] = dict(site_timezones or {})
         self._audit_listener: Callable[[dict[str, Any]], None] | None = None
         if str(db_path) != ":memory:":
             Path(db_path).parent.mkdir(parents=True, exist_ok=True)
@@ -208,6 +252,34 @@ class Repository:
                 cols = {r["name"] for r in self._conn.execute(f"PRAGMA table_info({table})")}
                 if column not in cols:
                     self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+            self._conn.executescript(_POST_MIGRATION_SQL)
+            with self._conn:
+                self._backfill_archive_columns_locked()
+
+    def _site_timezone_locked(self, site_id: str) -> str:
+        tz = self._site_timezones.get(site_id)
+        if tz is not None:
+            return tz
+        row = self._conn.execute(
+            "SELECT timezone FROM sites WHERE site_id=?", (site_id,)
+        ).fetchone()
+        return row["timezone"] if row is not None else "UTC"
+
+    def _backfill_archive_columns_locked(self) -> None:
+        """One-off backfill for rows stored before the archive columns existed: only rows with
+        no first_received_at. handled_at falls back to updated_at for handled statuses."""
+        rows = self._conn.execute(
+            "SELECT incident_id, site_id, received_at, status, updated_at FROM incidents "
+            "WHERE first_received_at IS NULL"
+        ).fetchall()
+        for r in rows:
+            day = local_day(_dt(r["received_at"]), self._site_timezone_locked(r["site_id"]))
+            handled = r["updated_at"] if r["status"] in HANDLED_STATUSES else None
+            self._conn.execute(
+                "UPDATE incidents SET first_received_at=received_at, local_day=?, "
+                "handled_at=COALESCE(handled_at, ?) WHERE incident_id=?",
+                (day, handled, r["incident_id"]),
+            )
 
     def close(self) -> None:
         with self._lock:
@@ -365,8 +437,12 @@ class Repository:
                 verdict = inc.verdict
                 status = "auto_closed" if verdict is Verdict.DISMISSED else "open"
                 first_alert = _ts(received_at) if verdict is Verdict.ALERT else None
+                day = local_day(received_at, self._site_timezone_locked(inc.site_id))
+                handled = _ts(received_at) if status in HANDLED_STATUSES else None
                 cols = ["incident_id", "verdict", "status", "received_at"]
                 vals: list[Any] = [inc.incident_id, verdict.value, status, _ts(received_at)]
+                cols += ["first_received_at", "local_day", "handled_at"]
+                vals += [_ts(received_at), day, handled]
                 cols += ["first_alert_received_at", *values]
                 vals += [first_alert, *values.values()]
                 self._conn.execute(
@@ -423,6 +499,10 @@ class Repository:
         sets = ["verdict", "status", "received_at", "first_alert_received_at", *values]
         params: list[Any] = [verdict.value, status, _ts(received_at), first_alert]
         params += list(values.values())
+        if status != row["status"]:
+            # The live window restarts on (auto-)close and is cleared on reopen.
+            sets.append("handled_at")
+            params.append(_ts(received_at) if status in HANDLED_STATUSES else None)
         self._conn.execute(
             f"UPDATE incidents SET {', '.join(f'{c}=?' for c in sets)} WHERE incident_id=?",
             [*params, inc.incident_id],
@@ -719,8 +799,10 @@ class Repository:
                 )
                 outcome = Outcome.VERDICT_CHANGED
             else:
+                handled = _ts(at) if new_status in HANDLED_STATUSES else None
                 self._conn.execute(
-                    "UPDATE incidents SET status=? WHERE incident_id=?", (new_status, incident_id)
+                    "UPDATE incidents SET status=?, handled_at=? WHERE incident_id=?",
+                    (new_status, handled, incident_id),
                 )
                 detail = {
                     "note": note,

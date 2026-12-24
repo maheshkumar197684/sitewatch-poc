@@ -1,23 +1,31 @@
 # Copy to sites.yaml (git-ignored) and run `sitewatch new-site-key <site_id>`
 # to fill in each site's key_hash. A site with an empty key_hash cannot authenticate.
+#
+# package sets how long a handled incident stays in the live views before it moves to the
+# archive: alert = 12 hours, pro = 24, guarded = 24 (no package: 24). To override it, add
+# `live_window_hours: 12` or `live_window_hours: 24` to a site; no other value is allowed.
 sites:
   - site_id: warehouse-a
     name: Warehouse A
     site_type: warehouse
     timezone: America/Chicago
+    package: pro
     key_hash: ""
   - site_id: construction-b
     name: Construction B
     site_type: construction
     timezone: America/Denver
+    package: alert
     key_hash: ""
   - site_id: retail-c
     name: Retail C
     site_type: retail
     timezone: America/New_York
+    package: pro
     key_hash: ""
   - site_id: care-d
     name: Care D
     site_type: care
     timezone: America/Los_Angeles
+    package: guarded
     key_hash: ""

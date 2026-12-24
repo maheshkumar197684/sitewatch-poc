@@ -20,6 +20,14 @@ _TRUE = {"1", "true", "yes", "on"}
 # made-up address, so nobody mistakes it for a real support line.
 SUPPORT_CONTACT_PLACEHOLDER = "[Support email]"
 
+# Incident archive: how long a handled incident stays live before it moves to the archive.
+# Live windows are 12 or 24 hours only; the package sets the default, live_window_hours overrides.
+PACKAGE_WINDOWS: dict[str, int] = {"alert": 12, "pro": 24, "guarded": 24}
+DEFAULT_WINDOW_HOURS = 24
+_ALLOWED_WINDOWS = (12, 24)
+# Archived incidents are removed this many days after first_received_at.
+RETENTION_DAYS = 730
+
 
 def _flag(value: str | None, default: bool) -> bool:
     if value is None or not value.strip():
@@ -237,6 +245,10 @@ class ConsoleSettings:
     def media_dir(self) -> Path:
         return self.data_dir / "media"
 
+    @property
+    def archive_dir(self) -> Path:
+        return self.data_dir / "archive"
+
 
 @dataclass(frozen=True)
 class SiteRecord:
@@ -245,6 +257,31 @@ class SiteRecord:
     site_type: str
     timezone: str
     key_hash: str
+    package: str | None = None
+    # The effective live window (hours): live_window_hours if valid, else the package default.
+    live_window_hours: int = DEFAULT_WINDOW_HOURS
+    window_error: str | None = None
+
+
+def site_window(package: Any, hours: Any) -> tuple[str | None, int, str | None]:
+    """(package, effective live window in hours, error) from a sites.yaml entry's raw values.
+
+    An unknown package or a window other than 12 or 24 is reported, never fatal: the site
+    keeps its package default (or 24)."""
+    errors: list[str] = []
+    pkg = str(package).strip().lower() if package is not None and str(package).strip() else None
+    window = DEFAULT_WINDOW_HOURS
+    if pkg is not None:
+        if pkg in PACKAGE_WINDOWS:
+            window = PACKAGE_WINDOWS[pkg]
+        else:
+            errors.append(f"unknown package '{package}'")
+    if hours is not None:
+        if isinstance(hours, int) and not isinstance(hours, bool) and hours in _ALLOWED_WINDOWS:
+            window = hours
+        else:
+            errors.append("live_window_hours must be 12 or 24")
+    return pkg, window, "; ".join(errors) or None
 
 
 def read_sites_doc(path: Path) -> dict[str, Any]:
@@ -256,6 +293,7 @@ def load_sites(path: Path) -> list[SiteRecord]:
     items: Any = read_sites_doc(path).get("sites") or []
     out: list[SiteRecord] = []
     for d in cast("list[dict[str, Any]]", items):
+        package, window, error = site_window(d.get("package"), d.get("live_window_hours"))
         out.append(
             SiteRecord(
                 site_id=str(d["site_id"]),
@@ -263,6 +301,9 @@ def load_sites(path: Path) -> list[SiteRecord]:
                 site_type=str(d.get("site_type", "")),
                 timezone=str(d.get("timezone", "UTC")),
                 key_hash=str(d.get("key_hash") or ""),
+                package=package,
+                live_window_hours=window,
+                window_error=error,
             )
         )
     return out

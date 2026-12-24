@@ -62,7 +62,9 @@ def create_app(
     sessions = SessionManager(settings.session_secret, clock)  # fails fast on a weak secret
     settings.notify.validate()  # fails fast on an incomplete push config
     sites = load_sites(settings.sites_file) if settings.sites_file.exists() else []
-    repo = Repository(settings.db_path, clock)
+    repo = Repository(
+        settings.db_path, clock, site_timezones={s.site_id: s.timezone for s in sites}
+    )
     repo.upsert_sites(sites)
     bus = EventBus()
     repo.set_audit_listener(lambda entry: bus.publish("audit", audit_json(entry)))
@@ -94,6 +96,7 @@ def create_app(
     app.state.video_audit = LiveStore(clock)  # live_video audit marks, apart from live_view
     app.state.video_slots = VideoSlots()
     app.state.video_relay = video_relay
+    app.state.site_records = {s.site_id: s for s in sites}  # live windows (archive)
     app.state.authenticator = SiteAuthenticator({s.site_id: s.key_hash for s in sites})
     app.state.service_auth = ServiceAuthenticator(settings.enricher_key_hash)
     app.state.sessions = sessions

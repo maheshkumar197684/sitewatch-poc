@@ -301,6 +301,7 @@ def test_incident_json_shape(authed: TestClient, seeded: None, ingest: Ingest) -
         "rule_ids", "reasons", "frigate_event_ids", "started_at", "updated_at", "ended_at",
         "condition_met_at", "received_at", "first_alert_received_at", "demo_time", "status",
         "description", "clock_skew", "has_snapshot", "has_clip",
+        "first_received_at", "handled_at", "archived_at", "local_day",
     }  # fmt: skip
     assert set(j) == expected
     assert j["labels"] == ["person"] and j["has_snapshot"] is True and j["has_clip"] is False

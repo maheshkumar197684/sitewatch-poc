@@ -208,6 +208,8 @@ services:
       - ./config/console/sites.yaml:/app/config/console/sites.yaml:ro
       - ${SITEWATCH_DATA_DIR}/db:/data/db
       - ${SITEWATCH_DATA_DIR}/media:/data/media
+      # Handled incidents past their live window (kept 730 days). Back this up too.
+      - ${SITEWATCH_DATA_DIR}/archive:/data/archive
     ports:
       - "127.0.0.1:8080:8080"
     healthcheck:
