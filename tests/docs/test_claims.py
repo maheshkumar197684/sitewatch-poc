@@ -159,3 +159,43 @@ def test_the_sources_say_what_the_hardware_rows_say() -> None:
     assert "not yet tested" in text and "/dev/dri" in text
     config = yaml.safe_load(live)
     assert [d["type"] for d in config["detectors"].values()] == ["cpu"]  # CPU stays active
+
+
+OPENVINO_LINES = {
+    "ov:", "  type: openvino", "  device: GPU", "model:", "  width: 300", "  height: 300",
+    "  input_tensor: nhwc", "  input_pixel_format: bgr",
+    "  path: /openvino-model/ssdlite_mobilenet_v2.xml",
+    "  labelmap_path: /openvino-model/coco_91cl_bkgr.txt",
+}  # fmt: skip
+
+
+def test_uncommented_openvino_block_is_a_valid_frigate_layout() -> None:
+    """Uncommenting the OpenVINO lines as written gives a detector `ov` and a top-level model."""
+    live = (REPO / "config" / "frigate" / "live.yml").read_text(encoding="utf-8")
+    lines = []
+    for line in live.splitlines():
+        m = re.match(r"^(\s*)# (.*)$", line)
+        lines.append(m.group(1) + m.group(2) if m and m.group(2) in OPENVINO_LINES else line)
+    config = yaml.safe_load("\n".join(lines))
+    assert config["detectors"]["ov"]["type"] == "openvino"
+    assert config["detectors"]["ov"]["device"] == "GPU"
+    assert "model" not in config["detectors"]
+    assert config["model"]["path"] == "/openvino-model/ssdlite_mobilenet_v2.xml"
+    assert "0.18.4" in live and re.search(r"re-check[^\n]*upgrade", live)
+
+
+@pytest.mark.parametrize("doc_id", ["catalogue-technical", "deck-technical", "admin-install-guide"])
+def test_intel_graphics_detection_needs_linux(doc_id: str) -> None:
+    text = text_of(doc_id)
+    assert "OpenVINO detector, which needs Linux" in text, doc_id
+    assert "tested on x86 only" not in text, doc_id
+
+
+def test_pi_rows_cite_the_hardware_note_that_names_the_ai_hat() -> None:
+    readme = " ".join((REPO / "README.md").read_text(encoding="utf-8").split())
+    assert "Raspberry Pi 5 (8 GB) with the AI HAT+ (Hailo-8 or Hailo-8L)" in readme
+    assert "OpenVINO detector, which needs Linux" in readme
+    for doc_id in ("catalogue-technical", "admin-install-guide", "deck-technical"):
+        raw = (CONTENT / f"{doc_id}.yaml").read_text(encoding="utf-8")
+        row = next(line for line in raw.splitlines() if "AI HAT+" in line and "- [" in line)
+        assert "AI HAT+" in row.split("[^readme_hardware]")[0], f"{doc_id}: {row}"

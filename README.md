@@ -31,10 +31,10 @@ compose plugin; [uv](https://docs.astral.sh/uv/) 0.14 for the host-side tools an
 
 Hardware: tested only on a laptop-class x86 box (i7-8550U, 16 GB), detecting on the CPU.
 Target site box: an **Intel N100 or N150 mini PC** with 16 GB RAM, an SSD of 512 GB or more and
-wired gigabit Ethernet, detecting on its built-in Intel graphics with Frigate's OpenVINO detector
-(commented block in `config/frigate/live.yml`). Recommended hardware, not yet tested. A
-Raspberry Pi 5 with the AI HAT+ (Hailo-8/8L) is possible for very small sites: guidance only,
-not yet tested.
+wired gigabit Ethernet, detecting on its built-in Intel graphics with Frigate's OpenVINO detector,
+which needs Linux (commented block in `config/frigate/live.yml`). Recommended hardware, not yet
+tested. A Raspberry Pi 5 (8 GB) with the AI HAT+ (Hailo-8 or Hailo-8L) is possible for very small
+sites: guidance only, not yet tested.
 
 ```
 uv sync                       # Python 3.12 venv from uv.lock (dev tools included)

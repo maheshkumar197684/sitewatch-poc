@@ -141,8 +141,8 @@ sections:
       with Docker Desktop (WSL2). The host-side tools and checks need uv 0.14.[^readme_setup]
       We recommend an Intel N100 or N150 mini PC with 16 GB
       RAM, an SSD of 512 GB or more and wired gigabit Ethernet, detecting on its built-in Intel
-      graphics through Frigate's OpenVINO detector: recommended hardware, not yet
-      tested.[^readme_hardware] So far Wardline has been tested only on a
+      graphics through Frigate's OpenVINO detector, which needs Linux: recommended hardware,
+      not yet tested.[^readme_hardware] So far Wardline has been tested only on a
       laptop-class x86 box, detecting on the processor.[^spec_poc] The reference configuration
       keeps the processor detector switched on. Its OpenVINO settings for the mini PC are
       included but commented out, and are not yet tested; Wardline support switches them on with
@@ -156,7 +156,7 @@ sections:
       rows:
         - ["Laptop-class x86 box (tested: Intel Core i7-8550U, 4 cores, 16 GB RAM)[^spec_poc]", "Up to 4 sub-streams, detected on the processor[^runbook_live]", The configuration we test on]
         - ["Intel N100 or N150 mini PC, 16 GB RAM, SSD of 512 GB or more[^readme_hardware]", "Recommended hardware, not yet tested", "Detection on the built-in Intel graphics with OpenVINO[^frigate]"]
-        - ["Raspberry Pi 5, 8 GB, with the AI HAT+ (Hailo‑8 or Hailo‑8L)[^readme_memory]", "Guidance only, not yet tested: possible for very small sites", "Start with `FRIGATE_MEM_LIMIT=2g`"]
+        - ["Raspberry Pi 5, 8 GB, with the AI HAT+ (Hailo‑8 or Hailo‑8L)[^readme_hardware]", "Guidance only, not yet tested: possible for very small sites", "Start with `FRIGATE_MEM_LIMIT=2g`[^readme_memory]"]
         - ["Larger sites", "Guidance, not tested: a detection accelerator or several site boxes", Sized with Wardline support]
 
   - heading: Cameras

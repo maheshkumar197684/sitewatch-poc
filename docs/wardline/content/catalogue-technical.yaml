@@ -203,8 +203,8 @@ sections:
       The site box runs Docker: Linux with Docker Engine and the compose plugin, or Windows 11
       with Docker Desktop.[^readme_setup] We recommend an Intel N100 or N150 mini PC with 16 GB
       RAM, an SSD of 512 GB or more and wired gigabit Ethernet, detecting on its built-in Intel
-      graphics through Frigate's OpenVINO detector: recommended hardware, not yet
-      tested.[^readme_hardware] So far Wardline has been tested only on a
+      graphics through Frigate's OpenVINO detector, which needs Linux: recommended hardware,
+      not yet tested.[^readme_hardware] So far Wardline has been tested only on a
       laptop-class x86 box, detecting on the processor.[^spec_poc]
 
       Frigate runs under a memory cap, 2560 MB by default. To size it, run all cameras for an
@@ -217,7 +217,7 @@ sections:
       rows:
         - ["Laptop-class x86 box (tested: Intel Core i7-8550U, 4 cores, 16 GB RAM)[^spec_poc]", "Up to 4 sub-streams at 640 x 360 and 5 frames per second, detected on the processor[^frigate][^runbook_live]", The configuration we test on]
         - ["Intel N100 or N150 mini PC, 16 GB RAM, SSD of 512 GB or more[^readme_hardware]", "Recommended hardware, not yet tested", "Detection on the built-in Intel graphics with OpenVINO[^frigate]"]
-        - ["Raspberry Pi 5, 8 GB, with the AI HAT+ (Hailo‑8 or Hailo‑8L)[^readme_memory]", "Guidance only, not yet tested: possible for very small sites", Start with a Frigate memory cap of 2 GB]
+        - ["Raspberry Pi 5, 8 GB, with the AI HAT+ (Hailo‑8 or Hailo‑8L)[^readme_hardware]", "Guidance only, not yet tested: possible for very small sites", "Start with a Frigate memory cap of 2 GB[^readme_memory]"]
         - ["Larger sites", "Guidance, not tested: a detection accelerator or several site boxes", Sized for each site]
 
   - heading: Software components

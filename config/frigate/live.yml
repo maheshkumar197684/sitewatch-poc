@@ -29,21 +29,24 @@ detectors:
   #   type: hailo8l
   #   device: PCIe
   # Intel mini PC (N100/N150), the recommended site box: recommended hardware, not yet tested.
-  # Detects on the built-in Intel graphics with the OpenVINO detector instead of the CPU one.
+  # Detects on the built-in Intel graphics with the OpenVINO detector instead of the CPU one;
+  # this needs a Linux host (Intel GPU access under Docker Desktop/WSL2 is unreliable).
   # The frigate service then also needs the GPU passed through (devices: /dev/dri:/dev/dri in
   # a compose override; docker-compose.yml does not do this today).
   # ov:
   #   type: openvino
   #   device: GPU
-  # OpenVINO also needs a top-level model block. This one uses the SSDLite MobileNet v2 model
-  # bundled in the Frigate image (/openvino-model):
-  # model:
-  #   width: 300
-  #   height: 300
-  #   input_tensor: nhwc
-  #   input_pixel_format: bgr
-  #   path: /openvino-model/ssdlite_mobilenet_v2.xml
-  #   labelmap_path: /openvino-model/coco_91cl_bkgr.txt
+
+# The OpenVINO detector above also needs this top-level model block (uncomment both together).
+# It uses the SSDLite MobileNet v2 model bundled in the Frigate image. These paths are those of
+# the Frigate 0.18.4 image: re-check them on any Frigate upgrade.
+# model:
+#   width: 300
+#   height: 300
+#   input_tensor: nhwc
+#   input_pixel_format: bgr
+#   path: /openvino-model/ssdlite_mobilenet_v2.xml
+#   labelmap_path: /openvino-model/coco_91cl_bkgr.txt
 
 audio:
   enabled: false

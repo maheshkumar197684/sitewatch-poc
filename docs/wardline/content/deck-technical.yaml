@@ -174,14 +174,14 @@ slides:
       rows:
         - ["Laptop-class x86, tested[^spec_poc]", "Up to 4 sub-streams[^frigate][^runbook_live]"]
         - ["Intel N100 or N150 mini PC[^readme_hardware]", "Recommended hardware, not yet tested"]
-        - ["Pi 5 with AI HAT+, very small sites[^readme_memory]", "Guidance only, not yet tested"]
+        - ["Pi 5 with AI HAT+, very small sites[^readme_hardware]", "Guidance only, not yet tested"]
         - ["Larger sites", "Guidance, not tested: accelerator or several site boxes"]
     notes: >-
       The site box runs Docker: Linux with Docker Engine and the compose plugin, or Windows 11
       with Docker Desktop. We recommend an Intel N100 or N150 mini PC with 16 GB of RAM, an SSD
       of 512 GB or more and wired gigabit Ethernet, detecting on its built-in Intel graphics
-      through Frigate's OpenVINO detector; this is recommended hardware, not yet tested. So far
-      Wardline has been tested on x86 only. Our test machine is a
+      through Frigate's OpenVINO detector, which needs Linux; this is recommended hardware, not
+      yet tested. So far Wardline has been tested only on a laptop-class x86 box. Our test machine is a
       laptop-class Intel Core i7-8550U with 4 cores and 16 GB of RAM, running up to 4
       sub-streams at 640 by 360 and 5 frames per second, detected on the processor. A Raspberry
       Pi 5 with the AI HAT+ is possible for very small sites: guidance only, not yet tested;
