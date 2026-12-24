@@ -38,6 +38,9 @@ footnotes:
   readme_memory:
     title: "Wardline installation notes, memory caps"
     path: README.md
+  readme_hardware:
+    title: "Wardline installation notes, recommended hardware"
+    path: README.md
   env:
     title: "Wardline settings template (console and site agent settings)"
     path: .env.example
@@ -170,17 +173,19 @@ slides:
       columns: [Site box, Streams]
       rows:
         - ["Laptop-class x86, tested[^spec_poc]", "Up to 4 sub-streams[^frigate][^runbook_live]"]
-        - ["Pi 5, 8 GB, Hailo‑8L[^readme_memory]", "Target hardware, not yet tested"]
-        - ["Raspberry Pi, 4 GB[^readme_memory]", "Guidance only, not yet tested: at most 2 to 3 sub-streams"]
+        - ["Intel N100 or N150 mini PC[^readme_hardware]", "Recommended hardware, not yet tested"]
+        - ["Pi 5 with AI HAT+, very small sites[^readme_memory]", "Guidance only, not yet tested"]
         - ["Larger sites", "Guidance, not tested: accelerator or several site boxes"]
     notes: >-
-      The site box runs Docker: Windows 11 with Docker Desktop, or Linux or a Raspberry Pi 5 with
-      Docker Engine and the compose plugin. Wardline is designed for both x86 machines and the
-      Raspberry Pi 5, but so far it has been tested on x86 only. Our test machine is a
+      The site box runs Docker: Linux with Docker Engine and the compose plugin, or Windows 11
+      with Docker Desktop. We recommend an Intel N100 or N150 mini PC with 16 GB of RAM, an SSD
+      of 512 GB or more and wired gigabit Ethernet, detecting on its built-in Intel graphics
+      through Frigate's OpenVINO detector; this is recommended hardware, not yet tested. So far
+      Wardline has been tested on x86 only. Our test machine is a
       laptop-class Intel Core i7-8550U with 4 cores and 16 GB of RAM, running up to 4
-      sub-streams at 640 by 360 and 5 frames per second, detected on the processor. The Pi 5
-      with the Hailo accelerator is target hardware, not yet tested; start with a Frigate memory
-      cap of 2 GB. For a 4 GB Pi, the figure is guidance only, not yet tested. For larger
+      sub-streams at 640 by 360 and 5 frames per second, detected on the processor. A Raspberry
+      Pi 5 with the AI HAT+ is possible for very small sites: guidance only, not yet tested;
+      start with a Frigate memory cap of 2 GB. For larger
       sites, our guidance, not yet tested, is a detection accelerator or several site boxes,
       sized for each site.
       Frigate runs under a memory cap, 2560 MB by default. To size it, run all cameras for an

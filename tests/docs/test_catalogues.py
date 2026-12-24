@@ -117,6 +117,11 @@ def _norm(text: str) -> str:
     return " ".join(text.split())
 
 
+def _nosup(runs: Runs) -> str:
+    """Text without footnote marks (their numbers move when notes are added)."""
+    return "".join(r.text for r in runs if not r.sup)
+
+
 # --- build ------------------------------------------------------------------------------------
 
 
@@ -486,12 +491,31 @@ def test_outage_test_wording(docs: dict[str, Prepared]) -> None:
     assert OUTAGE in _text(docs, "technical")
 
 
+TESTED_ROW = (
+    "Laptop-class x86 box (tested: Intel Core i7-8550U, 4 cores, 16 GB RAM) Up to 4 sub-streams"
+    " at 640 x 360 and 5 frames per second, detected on the processor"
+    " The configuration we test on"
+)
+
+
+def test_hardware_sizing_text_recommends_the_mini_pc(docs: dict[str, Prepared]) -> None:
+    s = _section(docs["technical"], "Hardware sizing")
+    body = _norm(" ".join(plain(b.runs) for b in s.blocks if isinstance(b, Para)))
+    assert "We recommend an Intel N100 or N150 mini PC" in body
+    assert "Raspberry Pi 5 with Docker Engine" not in body
+
+
 def test_sizing_guidance_rows(docs: dict[str, Prepared]) -> None:
     s = _section(docs["technical"], "Hardware sizing")
     assert s.table is not None
-    rows = [_norm(" ".join(plain(c) for c in row)) for row in s.table.rows]
-    pi4 = next(r for r in rows if "4 GB" in r and "Pi 5" not in r)
-    assert "Guidance only, not yet tested: at most 2 to 3 sub-streams" in pi4
+    rows = [_norm(" ".join(_nosup(c) for c in row)) for row in s.table.rows]
+    assert rows[0] == TESTED_ROW  # the only tested hardware, unchanged
+    assert not any("Raspberry Pi, 4 GB" in r for r in rows)
+    mini = next(r for r in rows if "mini PC" in r)
+    assert mini.startswith("Intel N100 or N150 mini PC, 16 GB RAM, SSD of 512 GB or more")
+    assert "Recommended hardware, not yet tested" in mini and "OpenVINO" in mini
+    pi5 = next(r for r in rows if "Pi 5" in r)
+    assert "AI HAT+" in pi5 and "Guidance only, not yet tested" in pi5 and "very small" in pi5
     # no engineering source sizes sites by camera count: guidance, no number, no cite
     larger = next(r for r in rows if r.startswith("Larger sites"))
     assert "Guidance, not tested:" in larger and not re.search(r"\d", larger)

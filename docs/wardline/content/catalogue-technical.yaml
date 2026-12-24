@@ -60,6 +60,9 @@ footnotes:
   readme_memory:
     title: "Wardline installation notes, memory caps"
     path: README.md
+  readme_hardware:
+    title: "Wardline installation notes, recommended hardware"
+    path: README.md
   env:
     title: "Wardline settings template"
     path: .env.example
@@ -197,9 +200,12 @@ sections:
   - heading: Hardware sizing
     new_page: true
     body: |
-      The site box runs Docker: Windows 11 with Docker Desktop, or Linux or a Raspberry Pi 5
-      with Docker Engine and the compose plugin.[^readme_setup] Wardline is designed for both
-      x86 machines and the Raspberry Pi 5. So far it has been tested on x86 only.[^spec_poc]
+      The site box runs Docker: Linux with Docker Engine and the compose plugin, or Windows 11
+      with Docker Desktop.[^readme_setup] We recommend an Intel N100 or N150 mini PC with 16 GB
+      RAM, an SSD of 512 GB or more and wired gigabit Ethernet, detecting on its built-in Intel
+      graphics through Frigate's OpenVINO detector: recommended hardware, not yet
+      tested.[^readme_hardware] So far Wardline has been tested only on a
+      laptop-class x86 box, detecting on the processor.[^spec_poc]
 
       Frigate runs under a memory cap, 2560 MB by default. To size it, run all cameras for an
       hour and read Frigate's steady memory use. Set the cap to about twice that figure and at
@@ -210,8 +216,8 @@ sections:
       columns: [Site box, Detection streams, Notes]
       rows:
         - ["Laptop-class x86 box (tested: Intel Core i7-8550U, 4 cores, 16 GB RAM)[^spec_poc]", "Up to 4 sub-streams at 640 x 360 and 5 frames per second, detected on the processor[^frigate][^runbook_live]", The configuration we test on]
-        - ["Raspberry Pi 5, 8 GB, with the Hailo‑8L accelerator[^readme_memory]", "Target hardware, not yet tested", Start with a Frigate memory cap of 2 GB]
-        - ["Raspberry Pi, 4 GB[^readme_memory]", "Guidance only, not yet tested: at most 2 to 3 sub-streams", "Memory cap of 1536 MB and a smaller recording cache"]
+        - ["Intel N100 or N150 mini PC, 16 GB RAM, SSD of 512 GB or more[^readme_hardware]", "Recommended hardware, not yet tested", "Detection on the built-in Intel graphics with OpenVINO[^frigate]"]
+        - ["Raspberry Pi 5, 8 GB, with the AI HAT+ (Hailo‑8 or Hailo‑8L)[^readme_memory]", "Guidance only, not yet tested: possible for very small sites", Start with a Frigate memory cap of 2 GB]
         - ["Larger sites", "Guidance, not tested: a detection accelerator or several site boxes", Sized for each site]
 
   - heading: Software components

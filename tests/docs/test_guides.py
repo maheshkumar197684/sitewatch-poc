@@ -195,6 +195,36 @@ def test_admin_guide_covers(guides: dict[str, Prepared], topic: str) -> None:
     assert any(topic in h for h in _headings(guides["admin"])), topic
 
 
+ADMIN_TESTED_ROW = (
+    "Laptop-class x86 box (tested: Intel Core i7-8550U, 4 cores, 16 GB RAM) Up to 4 sub-streams,"
+    " detected on the processor The configuration we test on"
+)
+
+
+def test_admin_guide_site_box_hardware(guides: dict[str, Prepared]) -> None:
+    """Owner decision 2026-12-24: the Intel mini PC is the recommended (untested) site box."""
+    s = next(x for x in guides["admin"].sections if x.heading == "Site box hardware and software")
+    assert s.table is not None
+    rows = [
+        " ".join(" ".join("".join(r.text for r in c if not r.sup) for c in row).split())
+        for row in s.table.rows
+    ]
+    assert rows[0] == ADMIN_TESTED_ROW  # the only tested hardware, unchanged
+    assert not any("Raspberry Pi, 4 GB" in r for r in rows)
+    mini = next(r for r in rows if "mini PC" in r)
+    assert mini.startswith("Intel N100 or N150 mini PC, 16 GB RAM, SSD of 512 GB or more")
+    assert "Recommended hardware, not yet tested" in mini
+    pi5 = next(r for r in rows if "Pi 5" in r)
+    assert "AI HAT+" in pi5 and "Guidance only, not yet tested" in pi5
+    body = " ".join(_prose(b.runs) for b in s.blocks if isinstance(b, Para))
+    body = " ".join(body.split())
+    assert "Linux with Docker Engine and the compose plugin" in body
+    assert "Windows 11 with Docker Desktop" in body
+    assert "Raspberry Pi 5 with Docker Engine" not in body
+    prepare_host = _all_prose(guides["admin"])
+    assert "compose plugin on Linux or a Raspberry Pi 5" not in " ".join(prepare_host.split())
+
+
 def test_admin_guide_states_the_network_and_live_video_rulings(guides: dict[str, Prepared]) -> None:
     text = re.sub(r"\s+", " ", _all_text(guides["admin"]))
     # Ruling D2-4 / D4-1: outbound only; HTTPS on separate hosts, set up with Wardline support.

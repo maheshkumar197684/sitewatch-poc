@@ -71,7 +71,7 @@ built to last, not thrown away.
 |---|---|
 | Dev machine | Windows 11 laptop, i7-8550U (4 cores), 16 GB RAM, Intel UHD 620, no NVIDIA GPU. |
 | Runtime | Docker Desktop on WSL2. Intel GPU acceleration under WSL2 is unreliable, so plan for **CPU detection** at a low detect frame rate (about 5 fps) for 3–4 cameras. |
-| Target hardware | Raspberry Pi 5 (8 GB) + Hailo-8L AI Kit at each site. All images must be multi-arch (amd64 + arm64). |
+| Target hardware | Recommended hardware (owner decision 2026-12-24), not yet tested: an Intel N100 or N150 mini PC (16 GB RAM, SSD of 512 GB or more, wired gigabit Ethernet) at each site, detecting on its built-in Intel graphics with Frigate's OpenVINO detector. A Raspberry Pi 5 + AI HAT+ (Hailo-8/8L) is possible for very small sites, guidance only, not yet tested. All images must be multi-arch (amd64 + arm64). |
 | Storage | Nothing in OneDrive. Code in `C:\Users\User\Documents\poc`. Video, recordings and databases in `C:\cctv-data`. |
 | Privacy / US law | No face recognition or biometrics (Illinois BIPA, Texas, Washington). **Audio recording off**, because of wiretap and consent laws. Short retention by default. Snapshots and clips stay on-site/local. |
 | Camera hardware | Vendor-neutral via RTSP/ONVIF. Note that many US buyers avoid Hikvision/Dahua (NDAA §889). |

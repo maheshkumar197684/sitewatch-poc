@@ -523,6 +523,26 @@ def test_technical_fact_wording(decks: dict[str, Prepared]) -> None:
     assert "outbound https" not in text.casefold()
 
 
+def test_hardware_slide_recommends_the_mini_pc(decks: dict[str, Prepared]) -> None:
+    """Owner decision 2026-12-24: the Intel mini PC is the recommended (untested) site box."""
+    s = next(x for x in decks["technical"].slides if x.title == "Hardware sizing")
+    assert s.table is not None
+    rows = [
+        _norm(" ".join("".join(r.text for r in c if not r.sup) for c in row))
+        for row in s.table.rows
+    ]
+    assert rows[0] == "Laptop-class x86, tested Up to 4 sub-streams"  # unchanged
+    assert not any("Raspberry Pi, 4 GB" in r for r in rows)
+    mini = next(r for r in rows if "mini PC" in r)
+    assert mini == "Intel N100 or N150 mini PC Recommended hardware, not yet tested"
+    pi5 = next(r for r in rows if "Pi 5" in r)
+    assert "AI HAT+" in pi5 and "Guidance only, not yet tested" in pi5
+    notes = _norm(s.notes)
+    assert "We recommend an Intel N100 or N150 mini PC" in notes
+    assert "laptop-class Intel Core i7-8550U with 4 cores and 16 GB of RAM" in notes
+    assert "4 GB Pi" not in notes and "Raspberry Pi 5 with Docker Engine" not in notes
+
+
 def test_technical_deck_lists_every_coming_soon_feature(
     decks: dict[str, Prepared], brand: Brand
 ) -> None:

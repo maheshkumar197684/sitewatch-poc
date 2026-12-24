@@ -29,6 +29,13 @@ The **Live video** page (`/video`) plays smooth live video per site, relayed fro
 Needs Windows 11 + Docker Desktop (WSL2), or Linux / Raspberry Pi 5 with Docker Engine and the
 compose plugin; [uv](https://docs.astral.sh/uv/) 0.14 for the host-side tools and tests.
 
+Hardware: tested only on a laptop-class x86 box (i7-8550U, 16 GB), detecting on the CPU.
+Target site box: an **Intel N100 or N150 mini PC** with 16 GB RAM, an SSD of 512 GB or more and
+wired gigabit Ethernet, detecting on its built-in Intel graphics with Frigate's OpenVINO detector
+(commented block in `config/frigate/live.yml`). Recommended hardware, not yet tested. A
+Raspberry Pi 5 with the AI HAT+ (Hailo-8/8L) is possible for very small sites: guidance only,
+not yet tested.
+
 ```
 uv sync                       # Python 3.12 venv from uv.lock (dev tools included)
 uv run pytest -q              # unit + integration tests (stack tests skip without the stack)
@@ -51,7 +58,7 @@ sudo chown 1000:1000 "$DATA"/ntfy                                # ntfy runs as 
 |---|---|---|
 | Python | 3.12 (image `python:3.12.16-slim-trixie`) | `requires-python >=3.12,<3.13` |
 | uv | 0.14.0 (image `ghcr.io/astral-sh/uv:0.14.0`, build stage only) | dependencies resolved strictly from `uv.lock` |
-| Frigate | `ghcr.io/blakeblackshear/frigate:0.18.4` | detector: CPU (Hailo-8L commented in config) |
+| Frigate | `ghcr.io/blakeblackshear/frigate:0.18.4` | detector: CPU (OpenVINO for the Intel mini PC and Hailo-8L commented in config) |
 | Mosquitto | `eclipse-mosquitto:2.0.23` | |
 | MediaMTX | `bluenviron/mediamtx:1.23.0-ffmpeg` | profile `demo` |
 | ntfy | `binwiederhier/ntfy:v2.38.4` | profile `notify` |
@@ -120,9 +127,9 @@ falls behind, for example on a slow disk, the cache can grow to 1 GB, all charge
 Sizing: run all cameras for an hour, read `docker stats --no-stream sitewatch-frigate-1`, and
 set the cap to about twice the steady figure. Keep the cap at least 1 GB above the steady figure,
 so a full `/tmp/cache` alone cannot hit it. Leave at least 1.5 GB for the OS, the agent and the
-console. On a **Raspberry Pi 5 (8 GB)** with the Hailo detector, start with
-`FRIGATE_MEM_LIMIT=2g`. On a 4 GB Pi, use `1536m` and at most 2-3 sub-streams, and lower the
-`/tmp/cache` tmpfs in a compose override (e.g. 256 MB) so the cache cannot eat the cap. Raise the cap for
+console. On the recommended **Intel N100/N150 mini PC (16 GB)**, keep the default cap and size it
+as above (recommended hardware, not yet tested). On a **Raspberry Pi 5 (8 GB)** with the AI HAT+
+(very small sites only, not yet tested), start with `FRIGATE_MEM_LIMIT=2g`. Raise the cap for
 more cameras or higher-resolution detect streams. A cap that is too low shows up as repeated
 Frigate restarts (`docker inspect -f '{{.RestartCount}}' sitewatch-frigate-1`).
 
