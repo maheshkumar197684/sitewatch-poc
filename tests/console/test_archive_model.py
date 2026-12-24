@@ -139,6 +139,17 @@ def test_handled_at_set_by_acknowledge_and_false_alarm_not_escalate() -> None:
     assert esc.handled_at is None
 
 
+def test_escalate_after_acknowledge_clears_handled_at() -> None:
+    repo = _repo()
+    _upsert(repo, T0)
+    _act(repo, "inc-1", "acknowledge", "acknowledged")
+    acked = repo.get_incident("inc-1")
+    assert acked is not None and acked.handled_at is not None
+    _act(repo, "inc-1", "escalate", "escalated")
+    inc = repo.get_incident("inc-1")
+    assert inc is not None and inc.status == "escalated" and inc.handled_at is None
+
+
 def test_handled_at_set_when_inserted_auto_closed() -> None:
     repo = _repo()
     _upsert(repo, T0, verdict="DISMISSED")
@@ -206,11 +217,11 @@ def test_migration_backfills_existing_rows(tmp_path: Path) -> None:
     acked, open1, auto1 = (repo.get_incident(i) for i in ("acked", "open1", "auto1"))
     assert acked is not None and open1 is not None and auto1 is not None
     received = datetime(2027, 3, 15, 4, 59, tzinfo=UTC)
-    updated = datetime(2027, 3, 15, 4, 0, tzinfo=UTC)
     assert acked.first_received_at == received
     assert acked.local_day == "2027-03-14"
-    assert acked.handled_at == updated
-    assert auto1.handled_at == updated
+    # From received_at (console real time), not updated_at (site clock, 59 minutes earlier).
+    assert acked.handled_at == received
+    assert auto1.handled_at == received
     assert open1.handled_at is None
     assert open1.archived_at is None
     indexes = {r["name"] for r in repo._conn.execute("PRAGMA index_list(incidents)")}  # pyright: ignore[reportPrivateUsage]

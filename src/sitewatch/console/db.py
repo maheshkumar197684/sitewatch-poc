@@ -267,14 +267,15 @@ class Repository:
 
     def _backfill_archive_columns_locked(self) -> None:
         """One-off backfill for rows stored before the archive columns existed: only rows with
-        no first_received_at. handled_at falls back to updated_at for handled statuses."""
+        no first_received_at. handled_at falls back to received_at (console real time, never the
+        site-clock updated_at) for handled statuses."""
         rows = self._conn.execute(
-            "SELECT incident_id, site_id, received_at, status, updated_at FROM incidents "
+            "SELECT incident_id, site_id, received_at, status FROM incidents "
             "WHERE first_received_at IS NULL"
         ).fetchall()
         for r in rows:
             day = local_day(_dt(r["received_at"]), self._site_timezone_locked(r["site_id"]))
-            handled = r["updated_at"] if r["status"] in HANDLED_STATUSES else None
+            handled = r["received_at"] if r["status"] in HANDLED_STATUSES else None
             self._conn.execute(
                 "UPDATE incidents SET first_received_at=received_at, local_day=?, "
                 "handled_at=COALESCE(handled_at, ?) WHERE incident_id=?",
