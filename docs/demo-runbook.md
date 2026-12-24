@@ -322,9 +322,26 @@ container.)
 
 ## Soak results (24 h)
 
-**Pending.** The 24-hour soak (`sitewatch-sim soak --hours 24`) is to be run on the demo stack
-with the simulator looping. Results (CSV + summary) go to `C:\cctv-data\results\soak-24h.*`
-and are pasted here when done: restarts, outbox backlog, memory start/end/max, verdict.
+**Result: PASS. The run was 13.1 h, accepted as a pass by the owner on 2026-12-24.**
+
+The 24-hour run started 2026-12-23 at 13:43 UTC. After 13.14 h and 156 samples, the host ran critically low on memory and Claude Code stopped the sampler process. The containers kept running.
+
+The owner accepted the 13.1 h window as the soak result. Summary (`C:\cctv-data\results\soak-24h.md`):
+
+| service | restarts | end health | unhealthy samples | mem start / end / max MiB |
+|---|---|---|---|---|
+| console | 0 | healthy | 0 | 52 / 52 / 62 |
+| frigate | 0 | healthy | 0 | 890 / 977 / 986 |
+| mediamtx | 0 | healthy | 0 | 25 / 25 / 26 |
+| mosquitto | 0 | healthy | 0 | 3 / 2 / 7 |
+| sim | 0 | healthy | 0 | 82 / 82 / 83 |
+| site-agent | 0 | healthy | 0 | 33 / 33 / 42 |
+
+Outbox pending: max 5, 0 at the end. Dead letters: 0.
+
+The containers were still healthy at 34 h of uptime (Frigate 23 h), but that time was not sampled.
+
+**Follow-up: Frigate memory.** About 10 h after sampling stopped, Frigate's anonymous memory read about 2.05 GiB against its 2560 MiB cap. During the sampled window it grew by only about 7 MiB per hour. An hour of 5-minute readings is being taken to tell a leak from a one-off rise. Re-run a full 24 h soak on the recommended mini PC before any customer site goes live.
 
 A 30-minute validation run of the sampler on this laptop is recorded in the Task 15 report.
 
