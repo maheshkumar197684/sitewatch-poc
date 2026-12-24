@@ -1,6 +1,6 @@
 # Incident archive and calendar: design
 
-Status: approved approach (A); design awaiting approval.
+Status: the owner chose approach A and the "Recently handled" list. The design is awaiting approval.
 Date: 2026-12-24.
 
 ## Intent
@@ -123,6 +123,20 @@ The mover runs at start-up and then every 5 minutes. It follows the same pattern
 
 ### Alerts page
 
+**Owner decision: a new "Recently handled" list.** Today the Alerts page lists only unhandled incidents, so without a new list the window would be invisible.
+
+- The Alerts page gains a "Recently handled" list next to the Escalated / in progress list.
+- It shows every incident handled within its site's window, newest first. Each row shows:
+  - time, site and camera;
+  - verdict;
+  - how it was handled: acknowledged, false alarm with its reason, or auto-closed;
+  - which account handled it, and when.
+- Clicking a row opens the normal incident detail with its photo and clip. The action buttons are not shown, because the incident is already handled.
+- When its window passes, the row leaves the list and the incident appears in the Archive.
+- Dismissed (auto-closed) incidents stay out of this list, as they stay out of the queue today. They remain on the Noise vs alerts page.
+- The Escalated / in progress list drops its fixed 12-hour filter. Escalated incidents always show until they are handled.
+- The header counts ("Tonight …") use each site's window instead of a fixed 12 hours.
+
 - `GET /api/v1/incidents` returns only non-archived incidents.
 - The fixed 12-hour browser window is replaced by the server's per-site window. Each incident carries its site's `live_window_hours`, or the API filters server-side; the planner chooses.
 - Open and escalated incidents always show, as before.
@@ -192,7 +206,7 @@ The Sites tab gains a "Package" select and a "Console window" select (12 h / 24 
 - **Which timestamp.**
   - Migration: add a `first_received_at` column. It is set once, on insert, and never overwritten. Existing rows are backfilled from `received_at`.
   - Driven by `first_received_at`: the calendar day (site-local), the archive folder date, the 2-year age and the live-window start.
-  - Window start rule: the window starts from the later of `first_received_at` and the time the incident was handled. This keeps an incident handled late visible for a full window after handling. (This depends on the open question below.)
+  - Window start rule (the owner chose the "Recently handled" list): an incident's live window starts when it is handled (acknowledged, marked false alarm or auto-closed). It is archived once a full window has passed since then. Dismissed incidents auto-close on arrival, so their window starts at `first_received_at`.
   - Once archived, the folder date never changes.
 - **Dismissed incidents** (DISMISSED verdict, `auto_closed`).
   - They are moved and kept for 2 years like everything else ("nothing is deleted").
