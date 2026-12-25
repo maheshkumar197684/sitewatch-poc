@@ -224,15 +224,17 @@ class ArchiveMover:
                         raise OSError("media path outside the media folders")
                     if self._source_missing(src):
                         # One lost file must not block the incident (or keep the failure banner
-                        # up) forever: archive it, with its row pointing at the expected archive
-                        # path, so the detail page and the evidence sheet report it as missing.
+                        # up) forever: archive it without that file. Its row keeps the original
+                        # live path (Ruling F-4), so the loss is recorded now, the detail page
+                        # and the evidence sheet report it as missing, and no archive row ever
+                        # points at a file that was never copied.
                         logger.warning(
                             "archive move for %s: its %s file is missing; archived without it",
                             inc.incident_id,
                             m.kind,
                         )
-                    else:
-                        _copy_verified(src, dst)
+                        continue
+                    _copy_verified(src, dst)
             paths[m.kind] = str(dst)
         if not self._repo.mark_archived(inc.incident_id, paths, now, handled_at=inc.handled_at):
             # Reopened or handled again meanwhile: drop the unreferenced copies, stay live.
@@ -336,16 +338,10 @@ class ArchiveMover:
             dst = (self._media_dir / inc.site_id / incident_id / src.name).resolve()
             if not dst.is_relative_to(self._media_dir):
                 raise OSError("invalid media path")
-            if self._archived_file_missing(src):
-                # Archived without this file (it was already missing at the move, Ruling F-3):
-                # point the row back at the live location, still missing, so the return finishes.
-                logger.warning(
-                    "archive return for %s: its %s file is missing; returned without it",
-                    incident_id,
-                    m.kind,
-                )
-            else:
-                _copy_verified(src, dst)
+            # A file lost before the move kept its live path (Ruling F-4) and is skipped above.
+            # A missing archive file here is a real fault (an unmounted or emptied volume):
+            # the copy raises, the return fails and is retried, and the row keeps its path.
+            _copy_verified(src, dst)
             if self._repo.set_media_path(incident_id, m.kind, m.path, str(dst)):
                 self._delete_leftover(incident_id, m.path)
             else:
@@ -390,16 +386,6 @@ class ArchiveMover:
             raise OSError("incident media folder is missing")
         names = os.listdir(folder)  # PermissionError (an OSError) if unreadable
         return src.name not in names
-
-    def _archived_file_missing(self, src: Path) -> bool:
-        """For a return: True when the archive file alone is missing. Its incident folder may
-        already be gone (pruned once its other files went back), so then the archive root must
-        be readable; an unreadable folder or root raises, failing the return for a retry."""
-        folder = src.parent
-        if folder.is_dir():
-            return src.name not in os.listdir(folder)
-        os.listdir(self._archive_dir)  # unmounted or unreadable: OSError
-        return True
 
     def _delete_leftovers(self, errors: list[str]) -> int:
         failed = 0

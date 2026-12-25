@@ -551,9 +551,11 @@ def test_missing_photo_still_archives_and_is_recorded_missing(tmp_path: Path) ->
     assert inc is not None and inc.archived_at is not None
     folder = env.folder()
     assert (folder / "clip.mp4").read_bytes() == MP4
-    # The row stays, pointing at where the file would be: the sheet and detail say "missing".
+    # Ruling F-4: the loss is recorded at move time. The row keeps its original live path, so
+    # the sheet and the detail say "missing", and no archive row points at a file that is gone.
     snap = env.repo.get_media(IID, "snapshot")
-    assert snap is not None and Path(snap.path).resolve() == (folder / "snapshot.jpg").resolve()
+    live = (env.media / SITE / IID / "snapshot.jpg").resolve()
+    assert snap is not None and Path(snap.path).resolve() == live
     assert not (folder / "snapshot.jpg").exists()
     assert _files(env.media) == []
     assert env.repo.archived_with_source_left() == []
@@ -849,3 +851,46 @@ def test_reopen_of_incident_archived_without_snapshot_returns_cleanly(
     assert client.get(f"/api/v1/incidents/{IID}/snapshot").status_code == 404
     clip = client.get(f"/api/v1/incidents/{IID}/clip")
     assert clip.status_code == 200 and clip.content == MP4
+
+
+# --- Ruling F-4: loss is recorded at move time, never inferred at return time ----------------
+
+
+def test_vanished_archive_volume_fails_the_return_and_keeps_archive_rows(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    env.add(verdict="REVIEW")
+    env.ack(verdict=Verdict.REVIEW)
+    env.advance(timedelta(hours=13))
+    assert env.mover.run_pass().moved == 1
+    before = {k: env.repo.get_media(IID, k).path for k in ("snapshot", "clip")}  # type: ignore[union-attr]
+    # A wrongly mounted or empty archive volume: the root is there and listable, files are not.
+    shutil.rmtree(env.archive)
+    env.archive.mkdir()
+    kw = valid_incident_kwargs(incident_id=IID, site_id=SITE, verdict="ALERT", seq=2)
+    env.repo.upsert_incident(IncidentUpsert(**kw), env.clock.now())
+    result = env.mover.run_pass()
+    assert result.failed >= 1 and result.error is not None
+    assert env.mover.status().last_error is not None
+    after = {k: env.repo.get_media(IID, k).path for k in ("snapshot", "clip")}  # type: ignore[union-attr]
+    assert after == before  # still the archive paths: nothing is re-pointed to a guess
+    for p in after.values():
+        assert Path(p).resolve().is_relative_to(env.archive.resolve())
+
+
+def test_row_left_on_live_path_is_removed_after_730_days(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    env.add()
+    env.ack()
+    env.advance(timedelta(hours=13))
+    (env.media / SITE / IID / "snapshot.jpg").unlink()
+    assert env.mover.run_pass().moved == 1
+    assert env.repo.archived_with_source_left() == []  # the sweep has nothing to chase
+    assert env.mover.run_pass().failed == 0
+    env.advance(timedelta(days=731))
+    result = env.mover.run_pass()
+    assert (result.removed, result.failed) == (1, 0)
+    assert env.repo.get_incident(IID) is None
+    assert env.repo.get_media(IID, "snapshot") is None
+    assert env.repo.archived_with_source_left() == []  # the live-path leftover was cleared
+    assert _files(env.archive) == [] and _files(env.media) == []
+    assert env.mover.status().last_error is None
