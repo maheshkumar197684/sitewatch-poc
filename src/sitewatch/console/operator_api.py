@@ -66,6 +66,8 @@ _STATUS_FOR_ACTION = {
 }
 _STATUSES = frozenset({"open", "acknowledged", "escalated", "false_alarm", "auto_closed"})
 _CONTROL_CHARS = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]")
+# U+2028 / U+2029 are line breaks: kept as a plain \n, as a typed newline is.
+_UNICODE_BREAKS = re.compile("[\u2028\u2029]")
 # Archive page (A4): calendar days are YYYY-MM-DD only (no timestamps, no short forms).
 _DAY_PATTERN = r"^\d{4}-\d{2}-\d{2}$"
 ARCHIVE_MAX_RANGE_DAYS = 366  # one Year view, leap years included
@@ -448,7 +450,7 @@ def post_action(
         action=body.action,
         new_status=_STATUS_FOR_ACTION[body.action],
         actor=user,
-        note=_CONTROL_CHARS.sub("", body.note),
+        note=_CONTROL_CHARS.sub("", _UNICODE_BREAKS.sub("\n", body.note)),
         reason=reason,
         seen_verdict=body.seen_verdict,
     )

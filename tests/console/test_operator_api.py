@@ -376,6 +376,14 @@ def test_note_limits_and_sanitising(authed: TestClient, seeded: None) -> None:
     assert authed.get("/api/v1/audit").json()[0]["detail"]["note"] == "abc\nde<b>"
 
 
+def test_note_unicode_line_breaks_become_newlines(authed: TestClient, seeded: None) -> None:
+    # U+2028 and U+2029 are line breaks too: normalized to \n like a typed newline; the other
+    # vertical controls (\v \f \x1c-\x1e \x85) are stripped as control characters.
+    note = "a\u2028b\u2029c\vd\fe\x1cf\x1dg\x1eh\x85i"
+    assert act(authed, "escalate", note=note).status_code == 200
+    assert authed.get("/api/v1/audit").json()[0]["detail"]["note"] == "a\nb\ncdefghi"
+
+
 def test_unknown_action_and_incident(authed: TestClient, seeded: None) -> None:
     assert act(authed, "delete").status_code == 422
     assert act(authed, "acknowledge", iid="nope").status_code == 404

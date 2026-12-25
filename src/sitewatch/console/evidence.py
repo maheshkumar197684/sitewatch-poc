@@ -48,7 +48,8 @@ ACTION_LABEL = {
     "ai description added": "AI description added",
 }
 _FILENAME_UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
-_LINE_BREAKS = re.compile(r"\s*[\r\n]+\s*")
+# Every character str.splitlines() treats as a break, not only \r and \n (Ruling A5-2).
+_LINE_BREAKS = re.compile(r"\s*[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]+\s*")
 
 
 def evidence_filename(incident: StoredIncident, timezone: str) -> str:

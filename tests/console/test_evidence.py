@@ -334,3 +334,29 @@ def test_media_path_outside_the_stores_is_not_included(
     assert sorted(files) == ["details.json", "details.txt"]
     assert b"SECRET" not in r.content
     assert "Snapshot: missing" in files["details.txt"].decode("utf-8")
+
+
+# --- line forgery (Ruling A5-2) ---------------------------------------------------------
+
+LINE_BREAKS = ["\r", "\n", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"]
+FORGED = "FORGED 12/21/2026 10:50 PM CST: Acknowledged, by chief"
+
+
+@pytest.mark.parametrize("sep", LINE_BREAKS, ids=[f"U+{ord(c):04X}" for c in LINE_BREAKS])
+def test_no_line_break_can_forge_a_sheet_line(sep: str) -> None:
+    history = [dict(HISTORY[0]), dict(HISTORY[1])]
+    history[1]["detail"] = {**HISTORY[1]["detail"], "note": f"ok{sep}  {FORGED}"}
+    inc = make_incident(
+        camera=f"dock{sep}{FORGED}",
+        reasons=[f"person{sep}{FORGED}"],
+        labels=[f"person{sep}{FORGED}"],
+        description=None,  # multi-line by design: split with splitlines() and indented
+    )
+    text = unzip(build_evidence_zip(inc, "Warehouse A", CHI, history, None, None))[
+        "details.txt"
+    ].decode("utf-8")
+    # str.splitlines() splits on every one of these; no line may start with the forged text.
+    lines = text.splitlines()
+    assert not any(line.lstrip().startswith("FORGED") for line in lines)
+    assert all(ch not in text for ch in LINE_BREAKS if ch != "\n")
+    assert f"ok {FORGED}" in text and f"dock {FORGED}" in text
