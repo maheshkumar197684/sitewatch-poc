@@ -795,3 +795,57 @@ def test_removed_incident_failed_unlink_stays_in_leftovers_and_is_retried(
     assert _files(env.archive) == []
     assert env.repo.archived_with_source_left() == []
     assert [p for p in env.archive.rglob("*")] == []  # empty day folders pruned too
+
+
+# --- a file missing at archive time does not block the return (Ruling F-3) -----------------
+
+
+def test_reopen_of_incident_archived_without_snapshot_returns_cleanly(
+    client: TestClient, app: FastAPI, hdr: Any, clock: FakeClock, settings: Any
+) -> None:
+    def put(kind: str, data: bytes, ctype: str) -> None:
+        r = client.put(
+            f"/api/v1/ingest/incidents/{IID}/{kind}",
+            content=data,
+            headers={**hdr(HSITE), "Content-Type": ctype},
+        )
+        assert r.status_code == 200
+
+    body = _inc_json(verdict="REVIEW")
+    assert client.put(f"/api/v1/ingest/incidents/{IID}", json=body, headers=hdr(HSITE)).is_success
+    put("snapshot", JPEG, "image/jpeg")
+    put("clip", MP4, "video/mp4")
+    repo: Repository = app.state.repo
+    mover: ArchiveMover = app.state.archive
+    repo.apply_guard_action(
+        IID,
+        action="acknowledge",
+        new_status="acknowledged",
+        actor="op",
+        note="",
+        reason=None,
+        seen_verdict=Verdict.REVIEW,
+    )
+    (Path(settings.media_dir) / HSITE / IID / "snapshot.jpg").unlink()  # lost before the move
+    clock.advance(timedelta(hours=25).total_seconds())
+    assert mover.run_pass().moved == 1
+    # A late upsert raises the verdict: the incident is reopened and returns to the live queue.
+    body = _inc_json(verdict="ALERT", seq=2)
+    assert client.put(f"/api/v1/ingest/incidents/{IID}", json=body, headers=hdr(HSITE)).is_success
+    result = mover.run_pass()
+    assert result.failed == 0 and result.error is None
+    assert mover.status().last_error is None  # no "Archive moves are failing" banner
+    inc = repo.get_incident(IID)
+    assert inc is not None and inc.status == "open" and inc.archived_at is None
+    media_root = Path(settings.media_dir).resolve()
+    for kind in ("snapshot", "clip"):
+        m = repo.get_media(IID, kind)
+        assert m is not None and Path(m.path).resolve().is_relative_to(media_root)
+    assert mover.run_pass().failed == 0  # nothing left to return
+    # The detail page lists a snapshot whose file is missing: its route says not found, and
+    # the page shows "Snapshot unavailable"; the clip came back and is served.
+    _login(client)
+    assert client.get(f"/api/v1/incidents/{IID}").json()["has_snapshot"] is True
+    assert client.get(f"/api/v1/incidents/{IID}/snapshot").status_code == 404
+    clip = client.get(f"/api/v1/incidents/{IID}/clip")
+    assert clip.status_code == 200 and clip.content == MP4
