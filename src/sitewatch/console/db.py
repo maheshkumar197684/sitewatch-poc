@@ -1285,16 +1285,17 @@ class Repository:
 
     def remove_incidents(
         self, incident_ids: Collection[str], at: datetime, cutoff: datetime
-    ) -> int:
-        """Delete the incidents' media, push and incident rows, and write one `archive removed`
-        audit row (actor system), in one transaction. Returns rows removed. Inside the
-        transaction it re-checks that each incident is still archived and first received
-        before cutoff, so one a late upsert reopened mid-pass keeps its rows. Leftover rows are
-        kept: the mover clears each one only once its file is deleted (Ruling A2-1), so a
-        failed delete is retried on later passes instead of outliving the retention period."""
+    ) -> list[str]:
+        """Remove the incidents still due, in one transaction, before any file is touched
+        (Ruling F-2). Inside it: re-check each one is still archived and first received before
+        cutoff (a late upsert may have reopened it mid-pass), record its media paths in
+        archive_leftovers, delete its media, push and incident rows, and write one
+        `archive removed` audit row (actor system). Returns the ids removed: only their files
+        may be deleted, each leftover row cleared once its file is gone (Ruling A2-1), so a
+        failed delete is retried on later passes."""
         asked = list(incident_ids)
         if not asked:
-            return 0
+            return []
         with self._lock, self._conn:
             marks = ",".join("?" * len(asked))
             rows = self._conn.execute(
@@ -1305,19 +1306,19 @@ class Repository:
             still = {str(r["incident_id"]) for r in rows}
             ids = [i for i in asked if i in still]
             if not ids:
-                return 0
+                return []
             marks = ",".join("?" * len(ids))
-            for table in ("incident_media", "pushes"):
+            self._conn.execute(
+                "INSERT OR IGNORE INTO archive_leftovers (incident_id, path) "
+                f"SELECT incident_id, path FROM incident_media WHERE incident_id IN ({marks})",
+                ids,
+            )
+            for table in ("incident_media", "pushes", "incidents"):
                 self._conn.execute(f"DELETE FROM {table} WHERE incident_id IN ({marks})", ids)
-            n = self._conn.execute(
-                f"DELETE FROM incidents WHERE incident_id IN ({marks}) "
-                "AND archived_at IS NOT NULL AND first_received_at < ?",
-                [*ids, _ts(cutoff)],
-            ).rowcount
-            detail = {"count": n, "incident_ids": ids}
+            detail = {"count": len(ids), "incident_ids": ids}
             entry = self._audit_locked("system", "archive removed", None, detail, at)
         self._notify([entry])
-        return n
+        return ids
 
     def purge_audit(self, cutoff: datetime) -> int:
         """Delete audit rows older than cutoff. Returns the number deleted."""

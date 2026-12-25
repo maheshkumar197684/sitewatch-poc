@@ -254,11 +254,22 @@ class ArchiveMover:
         return True
 
     def _remove_old(self, now: datetime, errors: list[str]) -> tuple[int, int]:
+        """Ruling F-2: the database decides first. Under the file lock, one transaction
+        re-checks that each incident is still due, records its media paths as leftovers,
+        deletes its rows and writes the audit row; only then are the files of the incidents it
+        removed deleted. A reopen mid-pass keeps rows and files; a failed unlink stays a
+        leftover and is retried (Ruling A2-1)."""
         cutoff = now - timedelta(days=RETENTION_DAYS)
         self._repo.purge_audit(cutoff)
-        ids: list[str] = []
+        due = self._repo.due_for_removal(cutoff, self._batch)
+        if not due:
+            return 0, 0
+        with self._file_lock:
+            removed = set(self._repo.remove_incidents([i.incident_id for i in due], now, cutoff))
         failed = 0
-        for inc in self._repo.due_for_removal(cutoff, self._batch):
+        for inc in due:
+            if inc.incident_id not in removed:
+                continue
             try:
                 with self._file_lock:
                     self._remove_files(inc)
@@ -266,31 +277,28 @@ class ArchiveMover:
                 failed += 1
                 errors.append(describe_error(exc))
                 logger.warning("archive removal failed for %s: %s", inc.incident_id, errors[-1])
-                continue
-            ids.append(inc.incident_id)
-        removed = self._repo.remove_incidents(ids, now, cutoff) if ids else 0
-        return removed, failed
+        return len(removed), failed
 
     def _remove_files(self, inc: StoredIncident) -> None:
+        """Delete a removed incident's files: every leftover recorded for it (its media, and
+        stale files from an earlier failed delete), then its archive folder. A row is cleared
+        only when its file is gone; a failed one stays and later passes retry it."""
         folder = archive_path(self._archive_dir, inc.site_id, inc.local_day, inc.incident_id)
-        # Stale files from an earlier failed delete go too (Ruling A2-1). A row is cleared only
-        # when its file is gone; a failed one stays and later passes retry it.
+        all_gone = True
         for path in self._repo.leftovers_for(inc.incident_id):
             try:
                 self._delete_leftover(inc.incident_id, path)
             except Exception as exc:
+                all_gone = False
                 logger.warning(
                     "archive leftover delete failed for %s (retried next pass): %s",
                     inc.incident_id,
                     describe_error(exc),
                 )
-        for m in self._repo.list_media(inc.incident_id):
-            p = Path(m.path).resolve()
-            if self._inside_roots(p):
-                p.unlink(missing_ok=True)
-                self._prune(p.parent)
+        if not all_gone:
+            return  # keep the folder; the leftover sweep deletes the files and prunes it
         if folder.exists():
-            shutil.rmtree(folder)
+            shutil.rmtree(folder)  # stray files such as a .tmp from an interrupted copy
         self._prune(folder.parent)
 
     # --- returns to the live queue -------------------------------------------------------

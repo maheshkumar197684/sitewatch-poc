@@ -627,7 +627,7 @@ def test_remove_incidents_skips_one_reopened_mid_pass(tmp_path: Path) -> None:
     # A late upsert reopens it between due_for_removal and remove_incidents.
     kw = valid_incident_kwargs(incident_id=IID, site_id=SITE, verdict="ALERT", seq=2)
     env.repo.upsert_incident(IncidentUpsert(**kw), env.clock.now())
-    assert env.repo.remove_incidents([IID], env.clock.now(), cutoff) == 0
+    assert env.repo.remove_incidents([IID], env.clock.now(), cutoff) == []
     inc = env.repo.get_incident(IID)
     assert inc is not None and inc.status == "open"
     assert env.repo.get_media(IID, "snapshot") is not None
@@ -641,7 +641,7 @@ def test_remove_incidents_rechecks_the_age(tmp_path: Path) -> None:
     env.advance(timedelta(hours=13))
     assert env.mover.run_pass().moved == 1
     too_early = env.clock.now() - timedelta(days=730)  # first received after this cutoff
-    assert env.repo.remove_incidents([IID], env.clock.now(), too_early) == 0
+    assert env.repo.remove_incidents([IID], env.clock.now(), too_early) == []
     assert env.repo.get_incident(IID) is not None
     assert env.repo.get_media(IID, "clip") is not None
 
@@ -735,3 +735,63 @@ def test_failed_delete_after_return_is_retried(
     assert _files(env.archive) == []
     assert env.repo.archived_with_source_left() == []
     assert (env.media / SITE / IID / "snapshot.jpg").read_bytes() == JPEG
+
+
+# --- removal decides in the database first (Ruling F-2) -------------------------------------
+
+
+def test_reopen_between_eligibility_and_removal_keeps_rows_and_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = Env(tmp_path)
+    env.add(verdict="REVIEW")
+    env.ack(verdict=Verdict.REVIEW)
+    env.advance(timedelta(hours=13))
+    assert env.mover.run_pass().moved == 1
+    env.advance(timedelta(days=731))
+    real_due = env.repo.due_for_removal
+
+    def due_then_reopen(cutoff: datetime, limit: int = 200) -> list[Any]:
+        due = real_due(cutoff, limit)
+        # A late upsert reopens it after it was found eligible, before it is removed.
+        kw = valid_incident_kwargs(incident_id=IID, site_id=SITE, verdict="ALERT", seq=2)
+        env.repo.upsert_incident(IncidentUpsert(**kw), env.clock.now())
+        return due
+
+    monkeypatch.setattr(env.repo, "due_for_removal", due_then_reopen)
+    result = env.mover.run_pass()
+    assert result.removed == 0
+    inc = env.repo.get_incident(IID)
+    assert inc is not None and inc.status == "open" and inc.archived_at is None
+    for kind, data in (("snapshot", JPEG), ("clip", MP4)):
+        m = env.repo.get_media(IID, kind)
+        assert m is not None and Path(m.path).read_bytes() == data
+    assert env.audits("archive removed") == []
+
+
+def test_removed_incident_failed_unlink_stays_in_leftovers_and_is_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = Env(tmp_path)
+    env.add()
+    env.ack()
+    env.advance(timedelta(hours=13))
+    assert env.mover.run_pass().moved == 1
+    archived = sorted(str(p) for p in _files(env.archive))
+    env.advance(timedelta(days=731))
+    _fail_unlink_under(monkeypatch, env.archive)
+    result = env.mover.run_pass()
+    assert result.removed == 1
+    assert env.repo.get_incident(IID) is None
+    assert env.repo.get_media(IID, "snapshot") is None
+    (row,) = env.audits("archive removed")
+    assert row["detail"]["incident_ids"] == [IID]
+    # The rows are gone and audited; the files that could not be deleted are kept as leftovers.
+    assert len(_files(env.archive)) == 2
+    left = sorted(str(Path(p).resolve()) for _iid, p in env.repo.archived_with_source_left())
+    assert left == sorted(str(Path(p).resolve()) for p in archived)
+    monkeypatch.undo()
+    env.mover.run_pass()
+    assert _files(env.archive) == []
+    assert env.repo.archived_with_source_left() == []
+    assert [p for p in env.archive.rglob("*")] == []  # empty day folders pruned too
