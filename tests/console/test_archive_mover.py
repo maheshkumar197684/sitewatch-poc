@@ -533,3 +533,80 @@ def test_removal_deletes_stale_leftover_files(tmp_path: Path) -> None:
         env.repo.archived_with_source_left = sweep  # type: ignore[method-assign]
     assert not stale.exists()
     assert env.repo.archived_with_source_left() == []
+
+
+# --- a missing file does not block the move (final review I1) -------------------------------
+
+
+def test_missing_photo_still_archives_and_is_recorded_missing(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    env.add()
+    env.ack()
+    env.advance(timedelta(hours=13))
+    (env.media / SITE / IID / "snapshot.jpg").unlink()  # lost; the incident folder remains
+    result = env.mover.run_pass()
+    assert (result.moved, result.failed, result.error) == (1, 0, None)
+    assert env.mover.status().last_error is None  # no "Archive moves are failing" banner
+    inc = env.repo.get_incident(IID)
+    assert inc is not None and inc.archived_at is not None
+    folder = env.folder()
+    assert (folder / "clip.mp4").read_bytes() == MP4
+    # The row stays, pointing at where the file would be: the sheet and detail say "missing".
+    snap = env.repo.get_media(IID, "snapshot")
+    assert snap is not None and Path(snap.path).resolve() == (folder / "snapshot.jpg").resolve()
+    assert not (folder / "snapshot.jpg").exists()
+    assert _files(env.media) == []
+    assert env.repo.archived_with_source_left() == []
+    # A later pass stays clean.
+    env.advance(timedelta(minutes=5))
+    assert env.mover.run_pass().failed == 0
+    assert env.mover.status().last_error is None
+
+
+def test_missing_photo_and_clip_still_archive(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    env.add()
+    env.ack()
+    env.advance(timedelta(hours=13))
+    (env.media / SITE / IID / "snapshot.jpg").unlink()
+    (env.media / SITE / IID / "clip.mp4").unlink()
+    result = env.mover.run_pass()
+    assert (result.moved, result.failed) == (1, 0)
+    assert env.repo.get_media(IID, "clip") is not None
+
+
+def test_gone_incident_folder_fails_the_move(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    env.add()
+    env.ack()
+    env.advance(timedelta(hours=13))
+    shutil.rmtree(env.media / SITE / IID)  # the whole incident folder is gone: not "one file"
+    result = env.mover.run_pass()
+    assert (result.moved, result.failed) == (0, 1)
+    assert result.error is not None and "folder" in result.error
+    assert env.repo.get_incident(IID).archived_at is None  # type: ignore[union-attr]
+    snap = env.repo.get_media(IID, "snapshot")
+    assert snap is not None and Path(snap.path).resolve().is_relative_to(env.media.resolve())
+
+
+def test_unreadable_incident_folder_fails_the_move(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = Env(tmp_path)
+    env.add()
+    env.ack()
+    env.advance(timedelta(hours=13))
+    (env.media / SITE / IID / "snapshot.jpg").unlink()
+    real_listdir = os.listdir
+
+    def denied(path: Any = ".") -> list[str]:
+        if Path(path).resolve() == (env.media / SITE / IID).resolve():
+            raise PermissionError(13, "Permission denied")
+        return real_listdir(path)
+
+    monkeypatch.setattr(archive_mod.os, "listdir", denied)
+    result = env.mover.run_pass()
+    assert (result.moved, result.failed) == (0, 1)
+    assert result.error is not None and "Permission denied" in result.error
+    assert env.repo.get_incident(IID).archived_at is None  # type: ignore[union-attr]
+    assert (env.media / SITE / IID / "clip.mp4").read_bytes() == MP4

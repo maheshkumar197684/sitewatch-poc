@@ -7,6 +7,8 @@ A background task in the console process. Each pass:
 2. deletes leftover files the DB no longer references (a crash between commit and delete);
 3. moves handled incidents whose window has passed: copy (temp name, fsync, rename), verify
    size, one DB transaction (media paths + archived_at), then delete the source;
+   a file missing from a readable incident folder does not block the move: the incident is
+   archived and that file is reported missing (a gone or unreadable folder fails the move);
 4. removes archived incidents first received more than RETENTION_DAYS ago, their files and
    empty day folders, and audit rows older than RETENTION_DAYS.
 
@@ -220,7 +222,17 @@ class ArchiveMover:
                 else:
                     if not self._inside_roots(src):
                         raise OSError("media path outside the media folders")
-                    _copy_verified(src, dst)
+                    if self._source_missing(src):
+                        # One lost file must not block the incident (or keep the failure banner
+                        # up) forever: archive it, with its row pointing at the expected archive
+                        # path, so the detail page and the evidence sheet report it as missing.
+                        logger.warning(
+                            "archive move for %s: its %s file is missing; archived without it",
+                            inc.incident_id,
+                            m.kind,
+                        )
+                    else:
+                        _copy_verified(src, dst)
             paths[m.kind] = str(dst)
         if not self._repo.mark_archived(inc.incident_id, paths, now, handled_at=inc.handled_at):
             # Reopened or handled again meanwhile: drop the unreferenced copies, stay live.
@@ -350,6 +362,17 @@ class ArchiveMover:
         return any(
             p.is_relative_to(root) and p != root for root in (self._media_dir, self._archive_dir)
         )
+
+    @staticmethod
+    def _source_missing(src: Path) -> bool:
+        """True when the file alone is missing from a readable incident folder. Raises when the
+        folder itself is gone or unreadable (an unmounted volume, a permission problem): that
+        fails the move, which is retried next pass."""
+        folder = src.parent
+        if not folder.is_dir():
+            raise OSError("incident media folder is missing")
+        names = os.listdir(folder)  # PermissionError (an OSError) if unreadable
+        return src.name not in names
 
     def _delete_leftovers(self, errors: list[str]) -> int:
         failed = 0
