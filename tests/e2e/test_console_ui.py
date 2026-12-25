@@ -845,6 +845,8 @@ def test_mockup_site_package_and_window(page: Page, console_url: str) -> None:
     expect(depot).to_contain_text("Alert")
     expect(depot).to_contain_text("24 hours")
     depot.get_by_role("button", name="Edit").click()
+    depot.get_by_label("Console window").select_option("12")  # start from 12, so Guarded shows
+    expect(depot.get_by_label("Console window")).to_have_value("12")
     depot.get_by_label("Package").select_option("guarded")
     expect(depot.get_by_label("Console window")).to_have_value("24")
     depot.get_by_label("Package").select_option("alert")

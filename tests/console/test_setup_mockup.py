@@ -1,4 +1,5 @@
 import json
+import re
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
@@ -7,7 +8,12 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from sitewatch.console.db import Repository
-from sitewatch.console.settings import ConsoleSettings, SiteRecord
+from sitewatch.console.settings import (
+    DEFAULT_WINDOW_HOURS,
+    PACKAGE_WINDOWS,
+    ConsoleSettings,
+    SiteRecord,
+)
 from sitewatch.console.setup_mockup import build_setup_seed
 from sitewatch.contracts import IncidentUpsert
 from sitewatch.site_agent.config import load_sites
@@ -118,3 +124,17 @@ def test_seed_package_and_window_from_site_records() -> None:
     )
     assert (by_id["care-d"]["package"], by_id["care-d"]["live_window_hours"]) == (None, 24)
     assert "key_hash" not in json.dumps(seed)
+
+
+SITES_JS = Path("src/sitewatch/console/static/js/mockup/sites.js")
+
+
+def test_mockup_package_windows_match_settings() -> None:
+    # The mockup's Package select fills the window from its own copy of these numbers.
+    js = SITES_JS.read_text(encoding="utf-8")
+    table = re.search(r"const PACKAGE_WINDOWS = \{([^}]*)\};", js)
+    default = re.search(r"const DEFAULT_WINDOW_HOURS = (\d+);", js)
+    assert table is not None and default is not None
+    pairs = re.findall(r"(\w+)\s*:\s*(\d+)", table.group(1))
+    assert {k: int(v) for k, v in pairs} == PACKAGE_WINDOWS
+    assert int(default.group(1)) == DEFAULT_WINDOW_HOURS
