@@ -3130,3 +3130,29 @@ legend {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
+/* A load that failed: what failed, and a Retry button. Never the previous period's data. */
+.load-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-2);
+  border-left: 3px solid var(--alert);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  color: var(--text);
+  font-weight: 600;
+}
+.week-list .load-error {
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 6px 8px;
+  font-size: 0.875rem;
+}
+.cal-loading {
+  padding: 12px 0;
+}
+.archive-tools .check {
+  align-self: center;
+}

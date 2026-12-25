@@ -386,8 +386,7 @@ def test_conflict_on_dismissed_says_already_dismissed(
     page.get_by_test_id("queue-row").first.click()
     expect(page.get_by_test_id("detail")).to_contain_text("ALERT")
     page.route(re.compile(r".*/api/v1/incidents/[^/]+/actions$"), conflict)
-    # The re-fetch of the detail on screen carries ?refresh=1 (not a new "archive viewed").
-    page.route(re.compile(r".*/api/v1/incidents/[^/?]+\?refresh=1$"), as_dismissed)
+    page.route(re.compile(r".*/api/v1/incidents/[^/?]+$"), as_dismissed)
     page.get_by_role("button", name="Acknowledge").click()
     expect(page.get_by_test_id("action-feedback")).to_contain_text("Already dismissed by the site")
 

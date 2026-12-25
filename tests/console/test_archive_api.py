@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from sitewatch.console.archive import ArchiveStatus
 from sitewatch.console.db import Repository
+from sitewatch.console.operator_api import audit_archived_access
 from sitewatch.contracts import Verdict
 from tests.conftest import FakeClock
 from tests.console.test_operator_api import Ingest, login
@@ -52,8 +53,10 @@ class Archived:
         action: str = "acknowledge",
         reason: str | None = None,
         archive: bool = True,
+        existing: bool = False,
     ) -> None:
-        self.ingest.incident(iid, site=site, verdict=verdict, camera=f"cam-{iid}")
+        if not existing:  # existing: already ingested (with media) by the test
+            self.ingest.incident(iid, site=site, verdict=verdict, camera=f"cam-{iid}")
         if verdict != "DISMISSED":  # DISMISSED auto-closes on arrival
             status = {"acknowledge": "acknowledged", "false_alarm": "false_alarm"}[action]
             self.repo.apply_guard_action(
@@ -176,27 +179,87 @@ def test_viewing_archived_incident_is_audited(
     archived.add("live-1", "2026-12-02", archive=False)
 
     assert authed.get("/api/v1/incidents/live-1").status_code == 200
+    assert authed.get("/api/v1/incidents/live-1/history").status_code == 200
     assert viewed(repo) == []  # live incidents are not "archive viewed"
 
     r = authed.get("/api/v1/incidents/a-1")
     assert r.status_code == 200 and r.json()["archived"] is True
     (row,) = viewed(repo)
     assert row["actor"] == "op" and row["incident_id"] == "a-1"
-    # One row per real view: opening it again is another view.
+
+
+def test_one_view_row_for_detail_history_and_media(
+    authed: TestClient, ingest: Ingest, archived: Archived, repo: Repository
+) -> None:
+    """One page view fetches the detail, the history, the snapshot and the clip (in range
+    requests), and the Alerts page reloads the detail on live updates: one row in all."""
+    ingest.incident("a-1", verdict="ALERT")
+    ingest.media("a-1", "snapshot")
+    ingest.media("a-1", "clip")
+    archived.add("a-1", "2026-12-02", existing=True)
+    for path in ("", "/history", "/snapshot", "/clip", "", ""):
+        assert authed.get(f"/api/v1/incidents/a-1{path}").status_code == 200, path
+    r = authed.get("/api/v1/incidents/a-1/clip", headers={"Range": "bytes=0-9"})
+    assert r.status_code == 206
+    assert len(viewed(repo)) == 1
+
+
+@pytest.mark.parametrize("path", ["/history", "/snapshot", "/clip"])
+def test_media_and_history_alone_are_a_view(
+    authed: TestClient, ingest: Ingest, archived: Archived, repo: Repository, path: str
+) -> None:
+    ingest.incident("a-1", verdict="ALERT")
+    ingest.media("a-1", "snapshot")
+    ingest.media("a-1", "clip")
+    archived.add("a-1", "2026-12-02", existing=True)
+    assert authed.get(f"/api/v1/incidents/a-1{path}").status_code == 200
+    (row,) = viewed(repo)
+    assert row["actor"] == "op" and row["incident_id"] == "a-1"
+
+
+def test_view_again_after_ten_minutes_is_a_new_row(
+    authed: TestClient, archived: Archived, repo: Repository, clock: FakeClock
+) -> None:
+    archived.add("a-1", "2026-12-02")
+    assert authed.get("/api/v1/incidents/a-1").status_code == 200
+    clock.advance(9 * 60 + 59)
+    assert authed.get("/api/v1/incidents/a-1").status_code == 200
+    assert len(viewed(repo)) == 1
+    clock.advance(1)  # 10 minutes after the first view
     assert authed.get("/api/v1/incidents/a-1").status_code == 200
     assert len(viewed(repo)) == 2
 
 
-def test_refetch_of_loaded_detail_is_not_audited(
-    authed: TestClient, archived: Archived, repo: Repository
-) -> None:
-    """The Alerts page re-fetches the incident it already shows (live updates, reconnects) with
-    ?refresh=1. That is not a new view of the archive, so no row is written."""
+def test_each_operator_gets_its_own_row(archived: Archived, repo: Repository) -> None:
     archived.add("a-1", "2026-12-02")
-    r = authed.get("/api/v1/incidents/a-1?refresh=1")
-    assert r.status_code == 200 and r.json()["archived"] is True
-    assert viewed(repo) == []
-    assert authed.get("/api/v1/incidents/a-1?refresh=0").status_code == 200
+    archived.add("a-2", "2026-12-02")
+    inc = repo.get_incident("a-1")
+    assert inc is not None
+    now = datetime(2026, 12, 21, 23, 0, tzinfo=UTC)
+    assert audit_archived_access(repo, "op", inc, now) is True
+    assert audit_archived_access(repo, "op", inc, now) is False
+    assert audit_archived_access(repo, "supervisor", inc, now) is True
+    other = repo.get_incident("a-2")
+    assert other is not None
+    assert audit_archived_access(repo, "op", other, now) is True  # per incident too
+    rows = [(r["actor"], r["incident_id"]) for r in viewed(repo)]
+    assert sorted(rows) == [("op", "a-1"), ("op", "a-2"), ("supervisor", "a-1")]
+    live = repo.get_incident  # an incident that is not archived writes nothing
+    archived.add("live-1", "2026-12-02", archive=False)
+    live_inc = live("live-1")
+    assert live_inc is not None
+    assert audit_archived_access(repo, "op", live_inc, now) is False
+
+
+@pytest.mark.parametrize(
+    "query", ["?refresh=1", "?refresh=true", "?view=0", "?audit=0", "?silent=1"]
+)
+def test_client_cannot_suppress_the_view_row(
+    authed: TestClient, archived: Archived, repo: Repository, query: str
+) -> None:
+    archived.add("a-1", "2026-12-02")
+    for path in ("", "/history"):
+        assert authed.get(f"/api/v1/incidents/a-1{path}{query}").status_code == 200
     assert len(viewed(repo)) == 1
 
 

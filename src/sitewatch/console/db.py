@@ -834,6 +834,29 @@ class Repository:
             where += " AND i.verdict != 'DISMISSED'"
         return self._handled_rows(where, params, "i.first_received_at, i.incident_id")
 
+    def record_archive_view(
+        self,
+        actor: str,
+        incident_id: str,
+        detail: dict[str, Any],
+        at: datetime,
+        within: timedelta,
+    ) -> bool:
+        """Write an ``archive viewed`` audit row unless this actor already has one for this
+        incident newer than ``at - within``. Checked and written under one lock and transaction,
+        so concurrent requests of one page view (detail, history, media ranges) write one row."""
+        with self._lock, self._conn:
+            r = self._conn.execute(
+                "SELECT at FROM audit WHERE incident_id=? AND action='archive viewed' AND actor=? "
+                "ORDER BY id DESC LIMIT 1",
+                (incident_id, actor),
+            ).fetchone()
+            if r is not None and _dt(r["at"]) > at - within:
+                return False
+            entry = self._audit_locked(actor, "archive viewed", incident_id, detail, at)
+        self._notify([entry])
+        return True
+
     def incident_history(
         self, incident_id: str, exclude: Collection[str] = ()
     ) -> list[dict[str, Any]]:

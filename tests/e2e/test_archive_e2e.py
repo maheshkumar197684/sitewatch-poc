@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 import pytest
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Page, Response, Route, expect
 
 from sitewatch.console.archive import ArchiveStatus
 from sitewatch.console.db import Repository
@@ -239,8 +239,9 @@ def test_archive_month_week_year_views(
 def test_archive_link_opens_day_and_incident(
     page: Page, server: LiveServer, ingest: Ingest
 ) -> None:
-    """The Alerts page's "Moved to the Archive" link. Its own re-fetches write no view rows;
-    opening the incident on the Archive page writes exactly one."""
+    """The Alerts page's "Moved to the Archive" link. The server audits every look at an
+    archived incident, but once per operator and incident in 10 minutes: the Alerts page's
+    re-fetches, then the Archive page's detail and history, give exactly one row."""
     repo: Repository = server.app.state.repo
     iid = ingest.incident(verdict="ALERT", camera="yard")
     login(page, server.url)
@@ -252,10 +253,16 @@ def test_archive_link_opens_day_and_incident(
     repo.add_audit("system", "archive moved", None, {"count": 1, "incident_ids": [iid]})
     note = page.get_by_test_id("archived-note")
     expect(note).to_contain_text("Moved to the Archive")
-    # More live updates for the same incident: re-fetches of a loaded detail, not views.
-    repo.add_audit("system", "archive moved", None, {"count": 1, "incident_ids": [iid]})
-    page.wait_for_timeout(600)
-    assert repo.list_audit(action="archive viewed") == []
+
+    # More live updates for the same incident: wait for the detail re-fetch itself.
+    def detail_get(r: Response) -> bool:
+        return r.request.method == "GET" and r.url.endswith(f"/api/v1/incidents/{iid}")
+
+    with page.expect_response(detail_get) as refetch:
+        repo.add_audit("system", "archive moved", None, {"count": 1, "incident_ids": [iid]})
+    assert refetch.value.ok
+    rows = repo.list_audit(action="archive viewed")
+    assert [(r["actor"], r["incident_id"]) for r in rows] == [(OPERATOR_USER, iid)]
 
     note.get_by_role("link", name="Open it in the Archive").click()
     expect(page).to_have_url(re.compile(r"/archive\?day=2026-12-21&site=construction-b&"))
@@ -265,6 +272,7 @@ def test_archive_link_opens_day_and_incident(
     expect(page.get_by_test_id("day-row")).to_have_count(1)
     expect(page.get_by_test_id("day-row")).to_have_attribute("aria-current", "true")
     expect(page.get_by_test_id("archive-detail")).to_contain_text("Construction B")
+    expect(page.get_by_test_id("history")).to_contain_text("Acknowledged")
     no_action_buttons(page)
     rows = repo.list_audit(action="archive viewed")
     assert [(r["actor"], r["incident_id"]) for r in rows] == [(OPERATOR_USER, iid)]
@@ -293,3 +301,81 @@ def test_archive_failure_banner(page: Page, server: LiveServer) -> None:
     expect(banner).to_have_text("Archive moves are failing: Permission denied")
     expect(banner).to_have_attribute("role", "alert")
     expect(page.get_by_test_id("space-used")).to_have_text("Space used: 52.4 KB")
+
+
+def fail(route: Route) -> None:
+    route.fulfill(status=503, content_type="application/json", body='{"detail": "busy"}')
+
+
+def test_failed_period_load_shows_error_and_retry(
+    page: Page, server: LiveServer, ingest: Ingest
+) -> None:
+    seed_archive(server, ingest)
+    login(page, server.url)
+    open_archive(page, server.url)
+    expect(cell(page, "2026-12-02")).to_contain_text("1 ALERT")
+
+    days = re.compile(r".*/api/v1/archive/days\?.*")
+    page.route(days, fail)
+    page.locator("#cal-prev").click()
+    expect(page.locator("#cal-title")).to_have_text("November 2026")
+    error = page.get_by_test_id("calendar-error")
+    expect(error).to_have_text(re.compile(r"^Couldn't load this period\.\s*Retry$"))
+    expect(error).to_have_attribute("role", "alert")
+    # The old period's counts never sit under the new title.
+    expect(page.locator("#calendar [data-day]")).to_have_count(0)
+    expect(page.locator("#calendar .vchip")).to_have_count(0)
+    error.get_by_role("button", name="Retry").click()  # still failing: the error stays
+    expect(error).to_be_visible()
+
+    page.unroute(days)
+    page.get_by_test_id("calendar-error").get_by_role("button", name="Retry").click()
+    expect(page.get_by_test_id("calendar-error")).to_have_count(0)
+    expect(cell(page, "2026-11-15")).to_contain_text("1 REVIEW")
+    expect(cell(page, "2026-12-02")).to_have_count(0)
+
+
+def test_failed_week_day_shows_its_own_error(
+    page: Page, server: LiveServer, ingest: Ingest
+) -> None:
+    seed_archive(server, ingest)
+    login(page, server.url)
+    one_day = re.compile(r".*/api/v1/archive/day/2026-12-02\?.*")
+    page.route(one_day, fail)
+    page.goto(f"{server.url}/archive?day=2026-12-02&view=week")
+    expect(page.locator("#cal-title")).to_have_text("Nov 29 – Dec 5, 2026")
+    wed = page.locator('#calendar .week-day[data-day="2026-12-02"]')
+    error = wed.get_by_test_id("day-error")
+    expect(error).to_contain_text("Couldn't load this day.")
+    # The rest of the week is still there.
+    expect(page.locator("#calendar .week-day")).to_have_count(7)
+    expect(page.locator('#calendar .week-day[data-day="2026-12-03"]')).to_contain_text(
+        "No incidents"
+    )
+    expect(wed).to_contain_text("1 ALERT")  # the day's badges came from the counts
+    page.unroute(one_day)
+    error.get_by_role("button", name="Retry").click()
+    expect(wed.get_by_test_id("day-row")).to_have_count(2)
+    expect(wed.get_by_test_id("day-error")).to_have_count(0)
+
+
+@pytest.mark.parametrize("view", ["week", "month", "year"])
+def test_show_dismissed_works_in_every_view(
+    page: Page, server: LiveServer, ingest: Ingest, view: str
+) -> None:
+    seed_archive(server, ingest)
+    login(page, server.url)
+    open_archive(page, server.url, f"?day=2026-12-02&view={view}")
+    toggle = page.get_by_label("Show dismissed")
+    expect(toggle).to_be_visible()
+    rows = (
+        page.locator('#calendar .week-day[data-day="2026-12-02"]').get_by_test_id("day-row")
+        if view == "week"
+        else page.get_by_test_id("day-list").get_by_test_id("day-row")
+    )
+    expect(rows).to_have_count(2)
+    toggle.check()
+    expect(rows).to_have_count(3)
+    expect(rows.filter(has_text="Auto-closed")).to_have_count(1)
+    toggle.uncheck()
+    expect(rows).to_have_count(2)

@@ -296,20 +296,51 @@
     renderLegend();
     $("day-card").hidden = state.view === "week";
 
+    // The grid never sits under another period's title: until this period's counts arrive it
+    // shows "Loading…", and a failed load shows an error with Retry (never the old counts).
+    const cal = $("calendar");
+    const key = [state.view, start, state.site, state.showDismissed].join("|");
+    if (cal.dataset.period !== key) {
+      cal.dataset.period = key;
+      state.counts = new Map();
+      cal.replaceChildren(el("p", { cls: "muted cal-loading", text: "Loading…" }));
+    }
+    cal.setAttribute("aria-busy", "true");
     const from = start < state.oldest ? state.oldest : start;
     const to = end > state.today ? state.today : end;
     let rows = [];
-    if (from <= to) {
-      const j = await getJSON("/archive/days?from=" + from + "&to=" + to + siteQuery("&"));
-      rows = j.days || [];
+    try {
+      if (from <= to) {
+        const j = await getJSON("/archive/days?from=" + from + "&to=" + to + siteQuery("&"));
+        rows = j.days || [];
+      }
+    } catch (e) {
+      if (seq !== state.renderSeq) return;
+      state.counts = new Map();
+      cal.dataset.period = ""; // nothing of this period is on screen
+      cal.removeAttribute("aria-busy");
+      cal.replaceChildren(loadError("Couldn't load this period.", "calendar-error", () => render()));
+      return;
     }
     if (seq !== state.renderSeq) return;
+    cal.removeAttribute("aria-busy");
     state.counts = new Map(rows.map((r) => [r.day, r]));
-    const cal = $("calendar");
     cal.dataset.view = state.view;
     if (state.view === "month") cal.replaceChildren(monthGrid(start, end));
     else if (state.view === "year") cal.replaceChildren(yearGrid(start.slice(0, 4)));
     else cal.replaceChildren(await weekColumns(start, seq));
+  }
+
+  // An error state with a Retry button (text only; existing tokens).
+  function loadError(text, testid, retry) {
+    const btn = el("button", { cls: "btn btn-sm", text: "Retry", attrs: { type: "button" } });
+    btn.addEventListener("click", () => {
+      Promise.resolve(retry()).catch(() => {});
+    });
+    return el("div", { cls: "load-error", attrs: { role: "alert" }, data: { testid: testid } }, [
+      el("p", { text: text }),
+      btn,
+    ]);
   }
 
   function renderLegend() {
@@ -432,18 +463,27 @@
       } else if (!has) {
         list.append(el("p", { cls: "muted small", text: "No incidents" }));
       } else {
-        list.append(el("p", { cls: "muted small", text: "Loading…" }));
-        jobs.push(
-          loadDayItems(day).then((items) => {
-            if (seq !== state.renderSeq) return;
-            list.replaceChildren(...items.map((it) => dayRow(it, true)));
-            if (!items.length) list.append(el("p", { cls: "muted small", text: "No incidents" }));
-          })
-        );
+        jobs.push(fillWeekDay(list, day, seq));
       }
     }
     await Promise.all(jobs);
     return wrap;
+  }
+
+  // One Week-view day: its incidents, or its own error state (the rest of the week stays).
+  async function fillWeekDay(list, day, seq) {
+    list.replaceChildren(el("p", { cls: "muted small", text: "Loading…" }));
+    let items;
+    try {
+      items = await loadDayItems(day);
+    } catch (e) {
+      if (seq !== state.renderSeq) return;
+      list.replaceChildren(loadError("Couldn't load this day.", "day-error", () => fillWeekDay(list, day, seq)));
+      return;
+    }
+    if (seq !== state.renderSeq) return;
+    list.replaceChildren(...items.map((it) => dayRow(it, true)));
+    if (!items.length) list.append(el("p", { cls: "muted small", text: "No incidents" }));
   }
 
   // ---------- day list ----------------------------------------------------------------------
@@ -501,7 +541,7 @@
     try {
       items = await loadDayItems(day);
     } catch (e) {
-      if (seq === state.daySeq) list.replaceChildren(el("p", { cls: "muted", text: "Could not load this day. Try again." }));
+      if (seq === state.daySeq) list.replaceChildren(loadError("Couldn't load this day.", "day-error", () => renderDay()));
       return;
     }
     if (seq !== state.daySeq) return;
@@ -554,7 +594,7 @@
     const body = $("adetail-body");
     body.hidden = false;
     body.replaceChildren(el("p", { cls: "muted", text: "Loading…" }));
-    // A real view: no refresh flag, so the console writes one "archive viewed" audit row.
+    // The console audits this view of an archived incident itself (one row per 10 minutes).
     const res = await api("/incidents/" + encodeURIComponent(id));
     if (seq !== state.detailSeq) return;
     if (!res.ok) {

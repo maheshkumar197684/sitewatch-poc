@@ -14,6 +14,7 @@
           <option value="">All sites</option>
         </select>
       </div>
+      <label class="check"><input type="checkbox" id="show-dismissed" data-testid="show-dismissed"> Show dismissed</label>
       <div class="seg" role="group" aria-label="Calendar view">
         <button type="button" class="seg-btn" data-view="week" aria-pressed="false">Week</button>
         <button type="button" class="seg-btn" data-view="month" aria-pressed="true">Month</button>
@@ -44,7 +45,6 @@
       <section class="card day-card" id="day-card" aria-labelledby="day-title">
         <div class="day-head">
           <h2 class="day-title" id="day-title" data-testid="day-title">Choose a day</h2>
-          <label class="check"><input type="checkbox" id="show-dismissed" data-testid="show-dismissed"> Show dismissed</label>
         </div>
         <div class="day-list" id="day-list" data-testid="day-list" aria-live="polite">
           <p class="muted">Choose a day in the calendar to list its incidents.</p>

@@ -66,6 +66,10 @@ _CONTROL_CHARS = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]")
 _DAY_PATTERN = r"^\d{4}-\d{2}-\d{2}$"
 ARCHIVE_MAX_RANGE_DAYS = 366  # one Year view, leap years included
 ARCHIVE_VIEWED = "archive viewed"
+# One "archive viewed" row per operator and incident within this time: one page view fetches the
+# detail, the history and the media (video in many range requests), and the Alerts page reloads
+# the detail on live updates and reconnects.
+ARCHIVE_VIEW_DEDUP = timedelta(minutes=10)
 # Access-log rows, not actions on the incident: left out of its action history.
 HISTORY_EXCLUDED = (ARCHIVE_VIEWED, "evidence downloaded")
 Day = Annotated[str, Query(pattern=_DAY_PATTERN)]
@@ -261,13 +265,26 @@ def list_dismissed(
     return _incidents_json(repo, rows)
 
 
+def audit_archived_access(
+    repo: Repository, operator: str, inc: StoredIncident, now: datetime
+) -> bool:
+    """Record that an operator viewed an archived incident (detail, history or media). Decided
+    on the server only, so no client can switch it off. At most one row per (operator,
+    incident) within ARCHIVE_VIEW_DEDUP. False when nothing was written (live, or deduplicated)."""
+    if inc.archived_at is None:
+        return False
+    return repo.record_archive_view(
+        operator,
+        inc.incident_id,
+        {"site_id": inc.site_id, "day": inc.local_day},
+        now,
+        ARCHIVE_VIEW_DEDUP,
+    )
+
+
 @router.get("/incidents/{incident_id}")
-def get_incident(
-    incident_id: str, request: Request, user: Operator, refresh: bool = False
-) -> dict[str, Any]:
-    """The incident detail. Opening an archived incident writes an ``archive viewed`` audit row
-    per request. ``refresh=1`` marks a re-fetch of a detail already on screen (the Alerts page's
-    live updates and reconnects): that is not a new view, so nothing is written."""
+def get_incident(incident_id: str, request: Request, user: Operator) -> dict[str, Any]:
+    """The incident detail. Opening an archived incident is audited (``audit_archived_access``)."""
     validate_incident_id(incident_id)
     repo = _repo(request)
     inc = repo.get_incident(incident_id)
@@ -276,29 +293,36 @@ def get_incident(
     out = _incidents_json(repo, [inc])[0]
     out["archived"] = inc.archived_at is not None
     out["local_day"] = inc.local_day
-    if inc.archived_at is not None and not refresh:
-        repo.add_audit(
-            user, ARCHIVE_VIEWED, incident_id, {"site_id": inc.site_id, "day": inc.local_day}
-        )
+    audit_archived_access(repo, user, inc, _clock(request).now())
     return out
 
 
 @router.get("/incidents/{incident_id}/history")
-def incident_history(incident_id: str, request: Request) -> dict[str, Any]:
+def incident_history(incident_id: str, request: Request, user: Operator) -> dict[str, Any]:
     """The incident's action history from the audit trail, oldest first (no view rows)."""
     validate_incident_id(incident_id)
     repo = _repo(request)
-    if repo.get_incident(incident_id) is None:
+    inc = repo.get_incident(incident_id)
+    if inc is None:
         raise HTTPException(status_code=404, detail="incident not found")
+    audit_archived_access(repo, user, inc, _clock(request).now())
     rows = repo.incident_history(incident_id, exclude=HISTORY_EXCLUDED)
     return {"items": [audit_json(e) for e in rows]}
 
 
 def media_response(
-    request: Request, incident_id: str, kind: str, content_type: str
+    request: Request,
+    incident_id: str,
+    kind: str,
+    content_type: str,
+    *,
+    operator: str | None = None,
 ) -> FileResponse:
+    """Serve an incident's snapshot or clip. ``operator``: the signed-in account, whose view of
+    an archived incident is audited (the enricher's service key passes none)."""
     validate_incident_id(incident_id)
-    media = _repo(request).get_media(incident_id, kind)
+    repo = _repo(request)
+    media = repo.get_media(incident_id, kind)
     if media is None:
         raise HTTPException(status_code=404, detail="media not found")
     # Live media sits under media_dir, archived media under archive_dir (A2); nothing else.
@@ -307,6 +331,10 @@ def media_response(
     path = Path(media.path).resolve()
     if not any(path.is_relative_to(r) and path != r for r in roots) or not path.is_file():
         raise HTTPException(status_code=404, detail="media not found")
+    if operator is not None:
+        inc = repo.get_incident(incident_id)
+        if inc is not None:
+            audit_archived_access(repo, operator, inc, _clock(request).now())
     return FileResponse(
         path,
         media_type=content_type,
@@ -315,13 +343,13 @@ def media_response(
 
 
 @router.get("/incidents/{incident_id}/snapshot")
-def get_snapshot(incident_id: str, request: Request) -> FileResponse:
-    return media_response(request, incident_id, "snapshot", "image/jpeg")
+def get_snapshot(incident_id: str, request: Request, user: Operator) -> FileResponse:
+    return media_response(request, incident_id, "snapshot", "image/jpeg", operator=user)
 
 
 @router.get("/incidents/{incident_id}/clip")
-def get_clip(incident_id: str, request: Request) -> FileResponse:
-    return media_response(request, incident_id, "clip", "video/mp4")
+def get_clip(incident_id: str, request: Request, user: Operator) -> FileResponse:
+    return media_response(request, incident_id, "clip", "video/mp4", operator=user)
 
 
 # --- actions -----------------------------------------------------------------------
