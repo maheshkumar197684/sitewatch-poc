@@ -18,7 +18,12 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from sitewatch.console.db import NoiseMetrics, Repository, StoredIncident
-from sitewatch.console.operator_api import FALSE_ALARM_REASONS, NOISE_DEFAULT_WINDOW
+from sitewatch.console.operator_api import (
+    FALSE_ALARM_REASONS,
+    NOISE_DEFAULT_WINDOW,
+    site_window_metrics,
+    site_windows,
+)
 from sitewatch.console.results import load_latest_report
 from sitewatch.console.session import COOKIE_NAME, SessionManager
 from sitewatch.console.timefmt import us_date, us_time, us_time_parts
@@ -126,7 +131,7 @@ class Tonight:
     motion_triggers: int
     alerts: int
     reviews: int
-    window_hours: int
+    window_label: str  # the header's tooltip: which hours the counts cover
 
 
 def _repo(request: Request) -> Repository:
@@ -142,19 +147,27 @@ def _window(request: Request) -> tuple[datetime, datetime]:
     return now - NOISE_DEFAULT_WINDOW, now
 
 
+def header_window_label(windows: Iterable[int]) -> str:
+    hours = sorted(set(windows))
+    if len(hours) == 1:
+        return f"Last {hours[0]} hours, all sites"
+    if not hours:
+        return "All sites"
+    return f"Last {' or '.join(str(h) for h in hours)} hours (each site's live window), all sites"
+
+
 def _base(request: Request, user: str, active: str) -> dict[str, Any]:
     repo = _repo(request)
-    since, until = _window(request)
-    m = repo.noise_metrics(None, since, until)
+    since, _until = _window(request)
+    # The header counts each site over its own live window (12 or 24 h, from its package).
+    windows = site_windows(request, repo)
+    m = site_window_metrics(repo, windows, _now(request))
     recent = repo.query_incidents(since=since, limit=500)
     return {
         "user": user,
         "active": active,
         "tonight": Tonight(
-            m.motion_triggers,
-            m.alerts,
-            m.reviews,
-            int(NOISE_DEFAULT_WINDOW.total_seconds() // 3600),
+            m.motion_triggers, m.alerts, m.reviews, header_window_label(windows.values())
         ),
         "demo_time": any(i.demo_time for i in recent),
         "push": bool(request.app.state.notifier.enabled),

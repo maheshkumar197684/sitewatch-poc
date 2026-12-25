@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
 from sitewatch.clock import Clock
-from sitewatch.console.db import Outcome, Repository, StoredIncident
+from sitewatch.console.db import NoiseMetrics, Outcome, Repository, StoredIncident
 from sitewatch.console.events import EventBus
 from sitewatch.console.media import validate_incident_id
 from sitewatch.console.session import COOKIE_NAME, SessionManager, csrf_guard, require_operator
@@ -91,6 +91,31 @@ def _incidents_json(repo: Repository, rows: list[StoredIncident]) -> list[dict[s
     return [incident_json(r, kinds.get(r.incident_id, set())) for r in rows]
 
 
+def site_windows(request: Request, repo: Repository) -> dict[str, int]:
+    """site_id -> live window hours for every known site; a site no longer in sites.yaml
+    keeps the 24-hour default."""
+    records: dict[str, SiteRecord] = getattr(request.app.state, "site_records", {})
+    out: dict[str, int] = {}
+    for s in repo.list_sites():
+        record = records.get(s["site_id"])
+        out[s["site_id"]] = record.live_window_hours if record is not None else DEFAULT_WINDOW_HOURS
+    return out
+
+
+def site_window_metrics(repo: Repository, windows: dict[str, int], now: datetime) -> NoiseMetrics:
+    """The header counts: each site counted over its own live window, then summed."""
+    total = NoiseMetrics()
+    for site_id, hours in windows.items():
+        m = repo.noise_metrics(site_id, now - timedelta(hours=hours), now)
+        total.motion_triggers += m.motion_triggers
+        total.alerts += m.alerts
+        total.reviews += m.reviews
+        total.dismissed += m.dismissed
+        total.motion_only += m.motion_only
+        total.by_site[site_id] = m
+    return total
+
+
 def _parse_verdicts(raw: str | None) -> list[Verdict] | None:
     if raw is None or raw == "":
         return None
@@ -159,10 +184,37 @@ def list_incidents(
         verdicts=_parse_verdicts(verdict),
         site_id=site_id,
         since=_aware(since),
+        archived=False,  # archived incidents live on the Archive page only
         limit=limit,
         offset=offset,
     )
     return _incidents_json(repo, rows)
+
+
+@router.get("/handled")
+def list_handled(request: Request, limit: Limit = 100) -> dict[str, Any]:
+    """The Alerts page's "Recently handled" list: acknowledged and false-alarm incidents that
+    have not moved to the archive yet, newest handled first."""
+    repo = _repo(request)
+    names = {s["site_id"]: s["name"] for s in repo.list_sites()}
+    items: list[dict[str, Any]] = []
+    for h in repo.recently_handled(limit):
+        inc = h.incident
+        items.append(
+            {
+                "incident_id": inc.incident_id,
+                "site_id": inc.site_id,
+                "site_name": names.get(inc.site_id, inc.site_id),
+                "camera": inc.camera,
+                "verdict": inc.verdict.value,
+                "status": inc.status,
+                "reason": h.reason,
+                "handled_at": _iso(inc.handled_at),
+                "handled_by": h.handled_by,
+                "description": inc.description,
+            }
+        )
+    return {"items": items}
 
 
 @router.get("/dismissed")
@@ -186,7 +238,10 @@ def get_incident(incident_id: str, request: Request) -> dict[str, Any]:
     inc = repo.get_incident(incident_id)
     if inc is None:
         raise HTTPException(status_code=404, detail="incident not found")
-    return _incidents_json(repo, [inc])[0]
+    out = _incidents_json(repo, [inc])[0]
+    out["archived"] = inc.archived_at is not None
+    out["local_day"] = inc.local_day
+    return out
 
 
 def media_response(
@@ -261,6 +316,8 @@ def post_action(
     )
     if outcome is Outcome.NOT_FOUND:
         raise HTTPException(status_code=404, detail="incident not found")
+    if outcome is Outcome.ARCHIVED:
+        raise HTTPException(status_code=409, detail="incident is archived")
     if outcome is Outcome.CONFLICT:
         raise HTTPException(status_code=409, detail="incident is auto-closed")
     if outcome is Outcome.VERDICT_CHANGED:
@@ -305,8 +362,14 @@ def noise(
     site_id: str | None = None,
     since: datetime | None = None,
     until: datetime | None = None,
+    window: Literal["site"] | None = None,
 ) -> dict[str, Any]:
+    """Noise counts. Default: the last 12 hours. ``window=site`` (the page header): each site
+    over its own live window, ending now; since, until and site_id are then ignored."""
     now = _clock(request).now()
+    if window == "site":
+        repo = _repo(request)
+        return dataclasses.asdict(site_window_metrics(repo, site_windows(request, repo), now))
     until = _aware(until) or now
     since = _aware(since) or (now - NOISE_DEFAULT_WINDOW)
     return dataclasses.asdict(_repo(request).noise_metrics(site_id, since, until))

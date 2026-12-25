@@ -39,7 +39,7 @@
     <header class="status-strip" id="status-strip">
       {% block strip_title %}<p class="strip-title">{{ self.title() }}</p>{% endblock %}
       <div class="strip-items">
-        <div class="tonight" title="Last {{ tonight.window_hours }} hours, all sites">
+        <div class="tonight" title="{{ tonight.window_label }}">
           <span class="tonight-label">Tonight</span>
           <span class="tonight-figures" data-testid="noise-header" id="noise-header"><b data-k="motion">{{ tonight.motion_triggers }}</b> <span data-k="motion-word">{{ "motion trigger" if tonight.motion_triggers == 1 else "motion triggers" }}</span> → <b{% if tonight.alerts %} class="t-alert"{% endif %} data-k="alerts">{{ tonight.alerts }}</b> <span data-k="alerts-word">{{ "alert" if tonight.alerts == 1 else "alerts" }}</span> · <b{% if tonight.reviews %} class="t-review"{% endif %} data-k="reviews">{{ tonight.reviews }}</b> <span data-k="reviews-word">{{ "review" if tonight.reviews == 1 else "reviews" }}</span></span>
         </div>

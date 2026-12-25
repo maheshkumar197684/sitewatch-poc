@@ -17,6 +17,8 @@
     false_alarm: "False alarm",
     auto_closed: "Auto-closed",
   };
+  // Handled by a guard: the detail shows no action buttons (also when archived).
+  const HANDLED = new Set(["acknowledged", "false_alarm"]);
 
   const state = {
     sites: new Map(),
@@ -27,8 +29,8 @@
     queueAlertIds: null, // Set of ALERT ids in the last rendered queue (null before first load)
     flashUntil: new Map(), // incident id -> epoch ms when its new-ALERT flash ends
     escalated: [],
+    handled: [], // "Recently handled": acknowledged / false alarm, not yet archived
     clockOffset: 0, // server clock - browser clock (ms); the console may run on a demo clock
-    windowHours: 12,
     muted: false,
     audio: null,
     source: null,
@@ -338,11 +340,9 @@
 
   // ---------- escalated / in progress -----------------------------------------------------
 
+  // Escalated incidents always show until they are handled, however old they are.
   async function loadEscalated() {
-    const since = new Date(serverNow() - state.windowHours * 3600000).toISOString();
-    state.escalated = await getJSON(
-      "/incidents?status=escalated&limit=50&since=" + encodeURIComponent(since)
-    );
+    state.escalated = await getJSON("/incidents?status=escalated&limit=50");
     renderEscalated();
   }
 
@@ -378,6 +378,67 @@
     box.replaceChildren(...rows);
   }
 
+  // ---------- recently handled ------------------------------------------------------------
+
+  // Each row stays until its site's window has passed and the incident moves to the Archive.
+  async function loadHandled() {
+    const data = await getJSON("/handled?limit=100");
+    state.handled = data.items || [];
+    renderHandled();
+  }
+
+  function handledHow(item) {
+    if (item.status === "false_alarm") return "False alarm" + (item.reason ? ": " + item.reason : "");
+    return STATUS_LABEL[item.status] || item.status;
+  }
+
+  function renderHandled() {
+    const box = $("handled");
+    $("handled-count").textContent = String(state.handled.length);
+    if (!state.handled.length) {
+      box.replaceChildren(
+        el("p", { cls: "muted small handled-none", data: { testid: "handled-empty" }, text: "Nothing handled in this window." })
+      );
+      return;
+    }
+    const rows = state.handled.map((item) => {
+      const selected = item.incident_id === state.selected;
+      const site = state.sites.has(item.site_id) ? siteName(item.site_id) : item.site_name;
+      // A link, not a button: these rows open an incident to read, they take no action.
+      const row = el(
+        "a",
+        {
+          cls: "hrow" + (selected ? " is-selected" : ""),
+          attrs: { href: "#incident=" + encodeURIComponent(item.incident_id), "aria-current": selected ? "true" : null },
+          data: { testid: "handled-row", id: item.incident_id },
+        },
+        [
+          el("span", { cls: "hrow-top" }, [
+            verdictChip(item.verdict, true),
+            el("span", { cls: "erow-where" }, [
+              el("span", { cls: "qrow-site", text: site }),
+              el("span", { cls: "sep", text: " · " }),
+              el("span", { cls: "qrow-cam", text: item.camera }),
+            ]),
+          ]),
+          el("span", { cls: "hrow-sub" }, [
+            el("span", { cls: "hrow-how", text: handledHow(item) }),
+            item.handled_by ? " by " : null,
+            item.handled_by ? el("span", { cls: "hrow-who", text: item.handled_by }) : null,
+            item.handled_at ? " · " : null,
+            item.handled_at ? timeNode(item.handled_at, item.site_id, false, "hrow-time") : null,
+          ]),
+        ]
+      );
+      row.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        select(item.incident_id);
+      });
+      return row;
+    });
+    box.replaceChildren(...rows);
+  }
+
   function moveSelection(delta) {
     if (!state.queue.length) return;
     let idx = state.queue.findIndex((i) => i.incident_id === state.selected);
@@ -400,10 +461,15 @@
       $("actions").hidden = true;
     }
     state.selected = id;
-    document.querySelectorAll(".qrow, .erow").forEach((r) => {
+    document.querySelectorAll(".qrow, .erow, .hrow").forEach((r) => {
       const on = r.dataset.id === id;
       r.classList.toggle("is-selected", on);
-      r.setAttribute("aria-pressed", on ? "true" : "false");
+      if (r.classList.contains("hrow")) {
+        if (on) r.setAttribute("aria-current", "true");
+        else r.removeAttribute("aria-current");
+      } else {
+        r.setAttribute("aria-pressed", on ? "true" : "false");
+      }
     });
     await loadDetail();
   }
@@ -524,19 +590,42 @@
           el("p", { text: inc.description }),
         ])
       : null;
-    body.replaceChildren(head, mediaBox(inc), why, ai || "");
+    // An incident that moved while selected stays on screen, with a way to find it again.
+    const moved = inc.archived
+      ? el("p", { cls: "archived-note", data: { testid: "archived-note" }, attrs: { role: "status" } }, [
+          el("span", { text: "Moved to the Archive." }),
+          " ",
+          el("a", { attrs: { href: archiveHref(inc) }, text: "Open it in the Archive" }),
+        ])
+      : null;
+    body.replaceChildren(head, moved || "", mediaBox(inc), why, ai || "");
     body.hidden = false;
     const actions = $("actions");
     actions.hidden = false;
+    // Already handled (or archived, which is view-only): the detail is for reading only.
+    const readOnly = !!inc.archived || HANDLED.has(inc.status);
+    actions.querySelector(".action-buttons").hidden = readOnly;
+    if (readOnly) closeForms();
     const closed = inc.status === "auto_closed";
-    for (const b of actions.querySelectorAll(".action-buttons button")) b.disabled = closed || state.busy;
-    if (closed) setFeedback(conflictText(inc), "error");
+    for (const b of actions.querySelectorAll(".action-buttons button")) b.disabled = closed || readOnly || state.busy;
+    if (closed && !readOnly) setFeedback(conflictText(inc), "error");
+  }
+
+  // The Archive page opens the incident's day (site-local) for its site, with it selected.
+  function archiveHref(inc) {
+    return (
+      "/archive?day=" + encodeURIComponent(inc.local_day || "") +
+      "&site=" + encodeURIComponent(inc.site_id) +
+      "&incident=" + encodeURIComponent(inc.incident_id)
+    );
   }
 
   // ---------- actions ---------------------------------------------------------------------
 
-  // R27: the API answers 409 both for incidents the site dismissed and for auto-closed ones.
+  // R27: the API answers 409 both for incidents the site dismissed and for auto-closed ones,
+  // and for incidents that have moved to the Archive (view-only).
   function conflictText(inc) {
+    if (inc && inc.archived) return "This incident has moved to the Archive and cannot be actioned.";
     if (inc && inc.verdict === "DISMISSED") {
       return "Already dismissed by the site — nothing to action. It is listed under Noise vs alerts.";
     }
@@ -697,7 +786,8 @@
   // ---------- header metrics ------------------------------------------------------------
 
   async function loadHeader() {
-    const m = await getJSON("/metrics/noise");
+    // Each site is counted over its own live window (12 or 24 h, from its package).
+    const m = await getJSON("/metrics/noise?window=site");
     const box = $("noise-header");
     const set = (k, v) => {
       const n = box.querySelector('[data-k="' + k + '"]');
@@ -845,7 +935,7 @@
       try {
         if (todo.sites) await loadSites();
         const jobs = [];
-        if (todo.queue) jobs.push(loadQueue(), loadEscalated());
+        if (todo.queue) jobs.push(loadQueue(), loadEscalated(), loadHandled());
         if (todo.header) jobs.push(loadHeader());
         if (todo.detail) jobs.push(loadDetail());
         await Promise.all(jobs);
@@ -883,6 +973,20 @@
       }
       if (d.incident_id === state.selected) refreshSoon({ detail: true });
     });
+    // The archive mover moves handled incidents out of the live lists (or a late raise brings
+    // one back): refresh the lists, and the detail when it shows one of them.
+    es.addEventListener("audit", (ev) => {
+      let d = {};
+      try {
+        d = JSON.parse(ev.data);
+      } catch (e) {
+        /* ignore malformed */
+      }
+      if (d.action !== "archive moved" && d.action !== "archive returned") return;
+      const ids = (d.detail && d.detail.incident_ids) || [];
+      const mine = state.selected !== null && (d.incident_id === state.selected || ids.includes(state.selected));
+      refreshSoon({ queue: true, sites: true, detail: mine });
+    });
     es.addEventListener("site", () => refreshSoon({ sites: true }));
     es.addEventListener("metrics", () => refreshSoon({ header: true }));
     es.addEventListener("error", async () => {
@@ -903,8 +1007,6 @@
     const root = document.querySelector("main.console");
     const serverAt = root ? Date.parse(root.dataset.serverNow || "") : NaN;
     if (isFinite(serverAt)) state.clockOffset = serverAt - Date.now();
-    const hours = root ? Number(root.dataset.windowHours) : NaN;
-    if (hours > 0) state.windowHours = hours;
     wireActions();
     wireSound();
     $("queue").addEventListener("keydown", (ev) => {
@@ -918,7 +1020,7 @@
     });
     try {
       await loadSites();
-      await Promise.all([loadQueue(), loadEscalated(), loadHeader()]);
+      await Promise.all([loadQueue(), loadEscalated(), loadHandled(), loadHeader()]);
     } catch (e) {
       /* the stream's open event refreshes again */
     }

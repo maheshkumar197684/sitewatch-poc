@@ -86,9 +86,14 @@ _MIGRATIONS = (
 _POST_MIGRATION_SQL = """
 CREATE INDEX IF NOT EXISTS idx_incidents_archive ON incidents(archived_at, handled_at);
 CREATE INDEX IF NOT EXISTS idx_incidents_day ON incidents(local_day, site_id);
+CREATE INDEX IF NOT EXISTS idx_audit_incident ON audit(incident_id, id);
 """
 # Statuses that start an incident's live window (handled_at is set).
 HANDLED_STATUSES = frozenset({"acknowledged", "false_alarm", "auto_closed"})
+# Shown under "Recently handled" on the Alerts page (auto_closed stays on Noise vs alerts).
+RECENTLY_HANDLED_STATUSES = ("acknowledged", "false_alarm")
+# Audit actions written by a guard's action on an incident (operator API).
+GUARD_ACTIONS = ("acknowledge", "escalate", "false_alarm")
 # Incidents the optional AI enricher may describe (Task 14).
 _ENRICHABLE = (
     "verdict IN ('ALERT','REVIEW') AND description IS NULL AND EXISTS (SELECT 1 FROM "
@@ -131,6 +136,7 @@ class Outcome(StrEnum):
     NOT_FOUND = "not_found"
     CONFLICT = "conflict"
     VERDICT_CHANGED = "verdict_changed"
+    ARCHIVED = "archived"
 
 
 @dataclass(frozen=True)
@@ -160,6 +166,13 @@ class StoredIncident:
     archived_at: datetime | None
     local_day: str
     clock_skew: bool = False
+
+
+@dataclass(frozen=True)
+class HandledIncident:
+    incident: StoredIncident
+    handled_by: str | None  # actor of the latest guard-action audit row
+    reason: str | None  # the false-alarm reason from that row
 
 
 @dataclass(frozen=True)
@@ -708,12 +721,18 @@ class Repository:
         verdicts: Collection[Verdict] | None = None,
         site_id: str | None = None,
         since: datetime | None = None,
+        archived: bool | None = None,
         limit: int = 100,
         offset: int = 0,
     ) -> list[StoredIncident]:
-        """Queue order: higher verdict rank first, then newest updated_at first."""
+        """Queue order: higher verdict rank first, then newest updated_at first.
+
+        ``archived``: None returns both, False only live incidents, True only archived ones.
+        """
         sql = "SELECT * FROM incidents WHERE 1=1"
         params: list[Any] = []
+        if archived is not None:
+            sql += " AND archived_at IS NOT NULL" if archived else " AND archived_at IS NULL"
         if status is not None:
             sql += " AND status=?"
             params.append(status)
@@ -734,6 +753,38 @@ class Repository:
         with self._lock:
             rows = self._conn.execute(sql, params).fetchall()
         return [_row_to_incident(r) for r in rows]
+
+    def recently_handled(self, limit: int = 100) -> list[HandledIncident]:
+        """Acknowledged and false-alarm incidents not yet archived, newest handled_at first.
+
+        Who handled it and the false-alarm reason come from the incident's latest guard-action
+        audit row.
+        """
+        statuses = ",".join("?" * len(RECENTLY_HANDLED_STATUSES))
+        actions = ",".join("?" * len(GUARD_ACTIONS))
+        sql = (
+            "SELECT i.*, a.actor AS handled_by, a.detail_json AS action_detail FROM incidents i "
+            "LEFT JOIN audit a ON a.id = (SELECT MAX(id) FROM audit "
+            f"WHERE incident_id=i.incident_id AND action IN ({actions})) "
+            f"WHERE i.status IN ({statuses}) AND i.archived_at IS NULL "
+            "ORDER BY i.handled_at DESC, i.incident_id LIMIT ?"
+        )
+        with self._lock:
+            rows = self._conn.execute(
+                sql, [*GUARD_ACTIONS, *RECENTLY_HANDLED_STATUSES, limit]
+            ).fetchall()
+        out: list[HandledIncident] = []
+        for r in rows:
+            detail: dict[str, Any] = json.loads(r["action_detail"]) if r["action_detail"] else {}
+            reason = detail.get("reason")
+            out.append(
+                HandledIncident(
+                    _row_to_incident(r),
+                    r["handled_by"],
+                    reason if isinstance(reason, str) else None,
+                )
+            )
+        return out
 
     def open_incident_counts(self) -> dict[str, int]:
         with self._lock:
@@ -793,20 +844,24 @@ class Repository:
     ) -> tuple[Outcome, str | None]:
         """Set the status and write the audit row in one transaction.
 
-        Returns (outcome, previous_status). auto_closed incidents cannot be actioned
-        (CONFLICT). R47: if the stored verdict is now higher than ``seen_verdict`` (the
-        verdict the guard was looking at), nothing changes, the attempt is audited and
-        VERDICT_CHANGED is returned, so an action can never land on a raise the guard did
-        not see. The check and the update share one transaction.
+        Returns (outcome, previous_status). Archived incidents are view-only (ARCHIVED, checked
+        inside this transaction so it cannot race the archive mover). auto_closed incidents
+        cannot be actioned (CONFLICT). R47: if the stored verdict is now higher than
+        ``seen_verdict`` (the verdict the guard was looking at), nothing changes, the attempt
+        is audited and VERDICT_CHANGED is returned, so an action can never land on a raise
+        the guard did not see. The check and the update share one transaction.
         """
         at = self._clock.now()
         with self._lock, self._conn:
             row = self._conn.execute(
-                "SELECT status, verdict FROM incidents WHERE incident_id=?", (incident_id,)
+                "SELECT status, verdict, archived_at FROM incidents WHERE incident_id=?",
+                (incident_id,),
             ).fetchone()
             if row is None:
                 return Outcome.NOT_FOUND, None
             previous = row["status"]
+            if row["archived_at"] is not None:
+                return Outcome.ARCHIVED, previous
             if previous == "auto_closed":
                 return Outcome.CONFLICT, previous
             stored = Verdict(row["verdict"])
