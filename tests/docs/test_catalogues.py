@@ -535,9 +535,11 @@ def test_console_retention_states_the_lifecycle(docs: dict[str, Prepared]) -> No
     assert s.table is not None
     rows = {_nosup(row[0]): _norm(_nosup(row[-1])) for row in s.table.rows}
     assert rows["Incident snapshot and short clip"] == (
-        "12 or 24 hours in the console, depending on the package, then 2 years in the archive"
+        "12 or 24 hours in the console, depending on the package, then the archive;"
+        " kept 2 years from when first received"
     )
     assert rows["Audit trail"] == "2 years"
+    assert "2 years in the archive" not in " ".join(rows.values())
 
 
 @pytest.mark.parametrize("edition", ["business", "technical"])

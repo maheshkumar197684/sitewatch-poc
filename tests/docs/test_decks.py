@@ -518,7 +518,8 @@ def test_technical_fact_wording(decks: dict[str, Prepared]) -> None:
     assert "The one exception is the push server" in on_slides
     assert "No automatic expiry" not in text
     assert LIFECYCLE in text
-    assert "12 or 24 hours in the console, then 2 years in the archive" in on_slides
+    assert "12 or 24 hours in the console, then archived until 2 years old" in on_slides
+    assert "2 years in the archive" not in on_slides
     assert OUTAGE in text
     assert "synthetic events" in on_slides
     assert "Guidance only, not yet tested" in on_slides

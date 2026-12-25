@@ -260,7 +260,7 @@ sections:
         - ["Recordings without motion", Site box (Frigate), "Not kept: continuous retention is set to 0 days"]
         - ["Alert and detection recordings", Site box (Frigate), "3 days"]
         - ["Frigate snapshots", Site box (Frigate), "14 days"]
-        - ["Incident snapshot and short clip", "Console database, media folder, then archive folder", "12 or 24 hours in the console, depending on the package, then 2 years in the archive"]
+        - ["Incident snapshot and short clip", "Console database, media folder, then archive folder", "12 or 24 hours in the console, depending on the package, then the archive; kept 2 years from when first received"]
         - ["Audit trail", Console database, "2 years"]
         - ["Live pictures", Console memory, Never written to disk]
         - ["{{feature:live_video}}", Relayed through the console, Never stored]

@@ -140,10 +140,15 @@ Read the spec before changing a feature.
 - the six sales and training documents (`dist/docs/`, built by `sitewatch.docs`);
 - a soak test, 13.1 h, passed.
 
-**In progress:** the incident archive and calendar.
-- Spec: `docs/superpowers/specs/2026-12-24-incident-archive-design.md`
-- Plan: `docs/superpowers/plans/2026-12-24-incident-archive.md`
-- Step 1 of 8 is done.
+**Built:** the incident archive and calendar (spec
+`docs/superpowers/specs/2026-12-24-incident-archive-design.md`, plan
+`docs/superpowers/plans/2026-12-24-incident-archive.md`).
+- per-site console windows (12 or 24 h by package) and the Recently handled list on the Alerts page;
+- the archive mover: moves handled incidents to `archive/` after their window, removes them 2 years after first receipt;
+- the Archive page: week, month and year calendar, day list, read-only detail, audited views;
+- the evidence download (zip with photo, clip and details sheet), for live and archived incidents;
+- Package and Console window fields in the Next phase mockup;
+- the documents and the runbook updated, and a stack check passed.
 
 **Next:**
 - validate the recommended site box (Intel N100/N150 mini PC, Linux, OpenVINO detection) with a 24-hour test;

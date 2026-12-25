@@ -400,11 +400,26 @@ Steps, as run:
 
 Odd or worth knowing:
 
-- **Old demo incidents moved on their own.** The console's own mover ran its first pass at
-  start and moved 19 incidents handled more than 24 hours earlier (push tests, enricher tests
-  and other handled incidents on construction-b, retail-c and warehouse-a). This is the
+- **Warning: old demo incidents moved on their own.** The console's own mover ran its first
+  pass at start and moved 19 incidents handled more than 24 hours earlier (push tests, enricher
+  tests and other handled incidents on construction-b, retail-c and warehouse-a). This is the
   designed behavior for the 24 h window, not a side effect of the test, but after the first
   start with the archive feature those incidents are in the Archive, not in Recently handled.
+  Any existing install that takes this update does the same; see the next point.
+- **Warning: updating an existing install.** On the first start after the update, the console
+  moves every incident handled longer ago than its site's console window into the archive. In
+  the same pass it removes every handled incident first received more than 730 days ago, with
+  its snapshot and clip, and audit entries older than 730 days. Before updating, take a backup
+  of everything under `SITEWATCH_DATA_DIR`; only the backup can bring removed incidents back.
+  On Linux, also create the archive folder and hand it to uid 10001 (Docker Desktop on Windows
+  does not need this):
+
+  ```bash
+  DATA=/srv/cctv-data          # the SITEWATCH_DATA_DIR in .env
+  sudo mkdir -p "$DATA"/archive
+  sudo chown 10001:10001 "$DATA"/archive
+  ```
+
 - **The test incident's archive times are 13 h ahead.** Because the mover ran on the injected
   clock, the test incident's `archived_at` and the matching `archive moved` audit row carry a
   time 13 h after the real time. The test incident stays in the Archive, clearly labeled.

@@ -767,6 +767,26 @@ sections:
       version in `docker-compose.yml` and every Python package in `uv.lock`, so a site box runs
       exactly the versions it was tested with.[^readme_versions]
 
+      Before you update an installation that does not have the archive yet:
+
+      1. Take a backup of everything under `SITEWATCH_DATA_DIR` first, as agreed with Wardline
+         support (see "Backups and data").
+      2. On Linux, create the archive folder and hand it to the console's user. Without this,
+         Docker creates it as `root` and every move fails. Docker Desktop on Windows does not
+         need this.
+
+      ```
+      DATA=/srv/cctv-data      # the same folder as SITEWATCH_DATA_DIR in .env
+      sudo mkdir -p "$DATA"/archive
+      sudo chown 10001:10001 "$DATA"/archive
+      ```
+
+      > **Warning.** On the first start after the update, the console moves every incident
+      > handled longer ago than its site's console window into the archive. In the same pass
+      > it removes every handled incident first received more than 730 days ago, with its
+      > snapshot and clip, and audit entries older than 730 days. Only the backup can bring
+      > them back.[^console_settings]
+
       When Wardline support has placed an update in the installation folder, rebuild and start
       with the same command as the first start, then check health:
 

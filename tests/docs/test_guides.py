@@ -1025,3 +1025,24 @@ def test_window_error_and_archive_wording_match_the_console(guides: dict[str, Pr
     day = _flat(day)
     assert "badges count ALERT and REVIEW only" not in day
     assert "dismissed" in day and "Month" in day
+
+
+def test_updates_say_how_to_take_the_archive_release(guides: dict[str, Prepared]) -> None:
+    """Final review I3: an existing install needs a backup and the archive folder first, and is
+    warned what the first start does (moves by window, removes after 730 days)."""
+    _, updates = _section(guides["admin"], "Updates")
+    runbook = (REPO / "docs" / "demo-runbook.md").read_text(encoding="utf-8")
+    start = runbook.index("**Warning: updating an existing install.**")
+    warning = runbook[start : runbook.index("\n- **", start)]
+    for text in (_flat(updates), _flat(warning)):
+        assert "backup" in text.lower()
+        assert 'sudo mkdir -p "$DATA"/archive' in text
+        assert 'sudo chown 10001:10001 "$DATA"/archive' in text
+        assert "Warning" in text
+        assert "first start after the update" in text
+        assert "console window" in text and "into the archive" in text
+        assert "first received more than 730 days ago" in text
+        assert "with its snapshot and clip" in text
+    # The steps come before the update command.
+    assert updates.index("backup") < updates.index("docker compose up -d --build")
+    assert updates.index('"$DATA"/archive') < updates.index("docker compose up -d --build")

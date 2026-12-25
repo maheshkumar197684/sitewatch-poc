@@ -203,7 +203,7 @@ slides:
         - [Recordings with motion, Site box, "3 days[^frigate]"]
         - [Recordings without motion, Site box, "Not kept[^frigate]"]
         - [Frigate snapshots, Site box, "14 days[^frigate]"]
-        - ["Incident snapshot, clip", Console, "12 or 24 hours in the console, then 2 years in the archive[^console_settings]"]
+        - ["Incident snapshot, clip", Console, "12 or 24 hours in the console, then archived until 2 years old[^console_settings]"]
         - [Audit trail, Console, "2 years[^console_settings]"]
         - [Phone alert snapshot, Push server, "At most 1 hour[^push]"]
     notes: >-
