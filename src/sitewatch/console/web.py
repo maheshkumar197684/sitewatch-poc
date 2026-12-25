@@ -436,3 +436,13 @@ def next_phase_page(request: Request) -> Response:
     if user is None:
         return _redirect("/login")
     return _render("next_phase.html", **_base(request, user, "next"))
+
+
+@router.get("/archive")
+def archive_page(request: Request) -> Response:
+    """The Archive: a calendar of handled incidents past their live window (filled by
+    static/js/archive.js, which reads ?day=YYYY-MM-DD&site=<id>&incident=<id>&view=)."""
+    user = _operator(request)
+    if user is None:
+        return _redirect("/login")
+    return _render("archive.html", **_base(request, user, "archive"))

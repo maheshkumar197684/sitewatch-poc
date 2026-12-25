@@ -754,25 +754,18 @@ class Repository:
             rows = self._conn.execute(sql, params).fetchall()
         return [_row_to_incident(r) for r in rows]
 
-    def recently_handled(self, limit: int = 100) -> list[HandledIncident]:
-        """Acknowledged and false-alarm incidents not yet archived, newest handled_at first.
-
-        Who handled it and the false-alarm reason come from the incident's latest guard-action
-        audit row.
-        """
-        statuses = ",".join("?" * len(RECENTLY_HANDLED_STATUSES))
+    def _handled_rows(self, where: str, params: list[Any], order: str) -> list[HandledIncident]:
+        """Incidents with who handled them and the false-alarm reason, both from the incident's
+        latest guard-action audit row (None when no guard acted, e.g. auto-closed)."""
         actions = ",".join("?" * len(GUARD_ACTIONS))
         sql = (
             "SELECT i.*, a.actor AS handled_by, a.detail_json AS action_detail FROM incidents i "
             "LEFT JOIN audit a ON a.id = (SELECT MAX(id) FROM audit "
             f"WHERE incident_id=i.incident_id AND action IN ({actions})) "
-            f"WHERE i.status IN ({statuses}) AND i.archived_at IS NULL "
-            "ORDER BY i.handled_at DESC, i.incident_id LIMIT ?"
+            f"WHERE {where} ORDER BY {order}"
         )
         with self._lock:
-            rows = self._conn.execute(
-                sql, [*GUARD_ACTIONS, *RECENTLY_HANDLED_STATUSES, limit]
-            ).fetchall()
+            rows = self._conn.execute(sql, [*GUARD_ACTIONS, *params]).fetchall()
         out: list[HandledIncident] = []
         for r in rows:
             detail: dict[str, Any] = json.loads(r["action_detail"]) if r["action_detail"] else {}
@@ -785,6 +778,85 @@ class Repository:
                 )
             )
         return out
+
+    def recently_handled(self, limit: int = 100) -> list[HandledIncident]:
+        """Acknowledged and false-alarm incidents not yet archived, newest handled_at first.
+
+        Who handled it and the false-alarm reason come from the incident's latest guard-action
+        audit row.
+        """
+        statuses = ",".join("?" * len(RECENTLY_HANDLED_STATUSES))
+        return self._handled_rows(
+            f"i.status IN ({statuses}) AND i.archived_at IS NULL",
+            [*RECENTLY_HANDLED_STATUSES, limit],  # the limit binds the trailing LIMIT ?
+            "i.handled_at DESC, i.incident_id LIMIT ?",
+        )
+
+    # --- archive page (A4) ---------------------------------------------------
+    def archive_day_counts(
+        self, first_day: str, last_day: str, site_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        """Archived incidents per site-local day (``local_day``) in [first_day, last_day],
+        split by verdict. Days with no archived incident are left out."""
+        sql = (
+            "SELECT local_day AS day, "
+            "SUM(verdict='ALERT') AS alert, SUM(verdict='REVIEW') AS review, "
+            "SUM(verdict='DISMISSED') AS dismissed FROM incidents "
+            "WHERE archived_at IS NOT NULL AND local_day BETWEEN ? AND ?"
+        )
+        params: list[Any] = [first_day, last_day]
+        if site_id is not None:
+            sql += " AND site_id=?"
+            params.append(site_id)
+        sql += " GROUP BY local_day ORDER BY local_day"
+        with self._lock:
+            rows = self._conn.execute(sql, params).fetchall()
+        return [
+            {
+                "day": r["day"],
+                "alert": int(r["alert"]),
+                "review": int(r["review"]),
+                "dismissed": int(r["dismissed"]),
+            }
+            for r in rows
+        ]
+
+    def archived_on_day(
+        self, day: str, site_id: str | None = None, *, include_dismissed: bool = False
+    ) -> list[HandledIncident]:
+        """The archived incidents of one site-local day, in the order they arrived."""
+        where = "i.archived_at IS NOT NULL AND i.local_day=?"
+        params: list[Any] = [day]
+        if site_id is not None:
+            where += " AND i.site_id=?"
+            params.append(site_id)
+        if not include_dismissed:
+            where += " AND i.verdict != 'DISMISSED'"
+        return self._handled_rows(where, params, "i.first_received_at, i.incident_id")
+
+    def incident_history(
+        self, incident_id: str, exclude: Collection[str] = ()
+    ) -> list[dict[str, Any]]:
+        """The incident's audit rows, oldest first (exact id), minus the ``exclude`` actions."""
+        sql = "SELECT * FROM audit WHERE incident_id=?"
+        params: list[Any] = [incident_id]
+        if exclude:
+            sql += f" AND action NOT IN ({','.join('?' * len(exclude))})"
+            params += list(exclude)
+        sql += " ORDER BY id"
+        with self._lock:
+            rows = self._conn.execute(sql, params).fetchall()
+        return [
+            {
+                "id": r["id"],
+                "at": _dt(r["at"]),
+                "actor": r["actor"],
+                "action": r["action"],
+                "incident_id": r["incident_id"],
+                "detail": json.loads(r["detail_json"]),
+            }
+            for r in rows
+        ]
 
     def open_incident_counts(self) -> dict[str, int]:
         with self._lock:

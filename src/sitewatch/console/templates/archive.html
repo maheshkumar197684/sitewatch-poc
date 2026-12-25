@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}Archive{% endblock %}
+{% block strip_title %}<h1 class="strip-title">Archive</h1>{% endblock %}
+{% block body_class %}page-scroll{% endblock %}
+{% block head %}<script src="/static/js/archive.js" defer></script>{% endblock %}
+{% block main %}
+<main class="page archive" id="archive" data-testid="archive">
+  <div class="page-bar">
+    <p class="page-lead muted">Handled incidents move here after their site's live window. They are kept for 2 years. View only.</p>
+    <div class="archive-tools">
+      <div class="field field-inline">
+        <label for="archive-site">Site</label>
+        <select id="archive-site">
+          <option value="">All sites</option>
+        </select>
+      </div>
+      <div class="seg" role="group" aria-label="Calendar view">
+        <button type="button" class="seg-btn" data-view="week" aria-pressed="false">Week</button>
+        <button type="button" class="seg-btn" data-view="month" aria-pressed="true">Month</button>
+        <button type="button" class="seg-btn" data-view="year" aria-pressed="false">Year</button>
+      </div>
+    </div>
+  </div>
+
+  <p class="archive-banner" id="archive-banner" data-testid="archive-banner" role="alert" hidden></p>
+
+  <div class="archive-grid">
+    <div class="archive-main">
+      <section class="card cal-card" aria-labelledby="cal-title">
+        <div class="cal-nav">
+          <button type="button" class="btn btn-ghost btn-sm cal-step" id="cal-prev" aria-label="Previous month"><span aria-hidden="true">‹</span></button>
+          <h2 class="cal-title" id="cal-title" aria-live="polite">Loading…</h2>
+          <button type="button" class="btn btn-ghost btn-sm cal-step" id="cal-next" aria-label="Next month"><span aria-hidden="true">›</span></button>
+          <p class="cal-legend muted small" id="cal-legend"></p>
+        </div>
+        <div class="calendar" id="calendar" data-testid="calendar"></div>
+        <p class="cal-foot muted small">
+          <span id="space-used" data-testid="space-used">Space used: –</span>
+          <span aria-hidden="true">·</span>
+          <span id="kept-range">Kept for 2 years</span>
+        </p>
+      </section>
+
+      <section class="card day-card" id="day-card" aria-labelledby="day-title">
+        <div class="day-head">
+          <h2 class="day-title" id="day-title" data-testid="day-title">Choose a day</h2>
+          <label class="check"><input type="checkbox" id="show-dismissed" data-testid="show-dismissed"> Show dismissed</label>
+        </div>
+        <div class="day-list" id="day-list" data-testid="day-list" aria-live="polite">
+          <p class="muted">Choose a day in the calendar to list its incidents.</p>
+        </div>
+      </section>
+    </div>
+
+    <section class="card archive-detail" id="archive-detail" data-testid="archive-detail" aria-labelledby="adetail-title">
+      <h2 id="adetail-title">Incident</h2>
+      <div class="empty-state" id="adetail-empty">
+        <p>Choose an incident from a day's list.</p>
+      </div>
+      <div class="adetail-body" id="adetail-body" hidden></div>
+    </section>
+  </div>
+</main>
+{% endblock %}

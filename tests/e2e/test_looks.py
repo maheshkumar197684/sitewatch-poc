@@ -14,8 +14,11 @@ from tests.e2e.test_console_ui import login
 pytestmark = pytest.mark.e2e
 
 KEY = "wardline.look"
-PAGES = ["/", "/live", "/video", "/noise", "/audit", "/results", "/next-phase"]
-NAV = ["Alerts", "Live cameras", "Live video", "Noise vs alerts", "Audit", "Results", "Next phase"]
+PAGES = ["/", "/live", "/video", "/noise", "/audit", "/archive", "/results", "/next-phase"]
+NAV = [
+    "Alerts", "Live cameras", "Live video", "Noise vs alerts", "Audit", "Archive", "Results",
+    "Next phase",
+]  # fmt: skip
 LONG = "Northwest Regional Distribution Center, Loading Yard Gate 7 East"  # 64 chars
 LONG_CAM = "loading_dock_north_gate_seven_overhead_ptz_camera_with_long_name"  # 64 chars
 
@@ -173,7 +176,7 @@ def test_nav_order_and_text(page: Page, console_url: str) -> None:
     links = page.get_by_role("navigation", name="Main").get_by_role("link")
     expect(links).to_have_text(NAV)
     hrefs = links.evaluate_all("els => els.map(e => e.getAttribute('href'))")
-    assert hrefs == ["/", "/live", "/video", "/noise", "/audit", "/results", "/next-phase"]
+    assert hrefs == PAGES
     expect(links.first).to_have_attribute("aria-current", "page")
 
 
@@ -359,7 +362,7 @@ def test_navy_action_buttons(page: Page, console_url: str, ingest: Ingest) -> No
 # ---------- R2: page bodies, US time format, contrast, casing ----------------------------------
 
 LOOKS = ["navy", "control-room"]
-BODY_PAGES = ["/", "/live", "/video", "/noise", "/audit", "/results"]
+BODY_PAGES = ["/", "/live", "/video", "/noise", "/audit", "/archive", "/results"]
 
 
 def set_look(page: Page, url: str, look: str) -> None:
@@ -377,6 +380,7 @@ def seed_results(server: LiveServer) -> None:
 
 def seed_every_state(server: LiveServer, ingest: Ingest) -> None:
     """Seeded night plus the warn and stale states each page can show."""
+    from tests.e2e.test_archive_e2e import seed_archive
     from tests.e2e.test_live_ui import put_picture
 
     support.seed(ingest)
@@ -387,6 +391,7 @@ def seed_every_state(server: LiveServer, ingest: Ingest) -> None:
     put_picture(server.url, "construction-b", "yard")
     put_picture(server.url, "construction-b", "gate")
     seed_results(server)
+    seed_archive(server, ingest)
     server.clock.advance(11)  # the live pictures are now stale
     put_picture(server.url, "construction-b", "gate")  # one fresh picture next to a stale one
 
@@ -406,6 +411,11 @@ def open_page(page: Page, url: str, path: str) -> None:
         expect(page.locator(".live-tile.is-stale").first).to_be_visible(timeout=6000)
     elif path == "/video":
         expect(page.get_by_test_id("video-tile").first).to_be_visible(timeout=6000)
+    elif path == "/archive":
+        # A day with incidents, its list and one read-only detail open.
+        page.locator('#calendar [data-day="2026-12-02"]').click()
+        page.get_by_test_id("day-row").first.click()
+        expect(page.get_by_test_id("history")).to_be_visible()
     page.evaluate("document.fonts.ready.then(() => true)")
 
 
@@ -596,6 +606,7 @@ def test_one_page_title_in_the_strip(page: Page, server: LiveServer, ingest: Ing
         "/video": "Live video",
         "/noise": "Noise vs alerts",
         "/audit": "Audit trail",
+        "/archive": "Archive",
         "/results": "Demo results",
     }
     for path, title in titles.items():

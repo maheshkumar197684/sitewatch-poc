@@ -5,21 +5,35 @@ import dataclasses
 import json
 import re
 from collections.abc import AsyncGenerator, Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import Path as PathParam
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
 from sitewatch.clock import Clock
-from sitewatch.console.db import NoiseMetrics, Outcome, Repository, StoredIncident
+from sitewatch.console.archive import ArchiveStatus
+from sitewatch.console.db import (
+    HandledIncident,
+    NoiseMetrics,
+    Outcome,
+    Repository,
+    StoredIncident,
+    local_day,
+)
 from sitewatch.console.events import EventBus
 from sitewatch.console.media import validate_incident_id
 from sitewatch.console.session import COOKIE_NAME, SessionManager, csrf_guard, require_operator
-from sitewatch.console.settings import DEFAULT_WINDOW_HOURS, ConsoleSettings, SiteRecord
+from sitewatch.console.settings import (
+    DEFAULT_WINDOW_HOURS,
+    RETENTION_DAYS,
+    ConsoleSettings,
+    SiteRecord,
+)
 from sitewatch.console.setup_mockup import build_setup_seed
 from sitewatch.contracts import Verdict
 
@@ -48,6 +62,13 @@ _STATUS_FOR_ACTION = {
 }
 _STATUSES = frozenset({"open", "acknowledged", "escalated", "false_alarm", "auto_closed"})
 _CONTROL_CHARS = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]")
+# Archive page (A4): calendar days are YYYY-MM-DD only (no timestamps, no short forms).
+_DAY_PATTERN = r"^\d{4}-\d{2}-\d{2}$"
+ARCHIVE_MAX_RANGE_DAYS = 366  # one Year view, leap years included
+ARCHIVE_VIEWED = "archive viewed"
+# Access-log rows, not actions on the incident: left out of its action history.
+HISTORY_EXCLUDED = (ARCHIVE_VIEWED, "evidence downloaded")
+Day = Annotated[str, Query(pattern=_DAY_PATTERN)]
 
 
 def _repo(request: Request) -> Repository:
@@ -193,30 +214,34 @@ def list_incidents(
     return _incidents_json(repo, rows)
 
 
+def _site_names(repo: Repository) -> dict[str, str]:
+    return {s["site_id"]: s["name"] for s in repo.list_sites()}
+
+
+def handled_item(h: HandledIncident, names: dict[str, str]) -> dict[str, Any]:
+    """One row of "Recently handled" (and, with more keys, of an Archive day list)."""
+    inc = h.incident
+    return {
+        "incident_id": inc.incident_id,
+        "site_id": inc.site_id,
+        "site_name": names.get(inc.site_id, inc.site_id),
+        "camera": inc.camera,
+        "verdict": inc.verdict.value,
+        "status": inc.status,
+        "reason": h.reason,
+        "handled_at": _iso(inc.handled_at),
+        "handled_by": h.handled_by,
+        "description": inc.description,
+    }
+
+
 @router.get("/handled")
 def list_handled(request: Request, limit: Limit = 100) -> dict[str, Any]:
     """The Alerts page's "Recently handled" list: acknowledged and false-alarm incidents that
     have not moved to the archive yet, newest handled first."""
     repo = _repo(request)
-    names = {s["site_id"]: s["name"] for s in repo.list_sites()}
-    items: list[dict[str, Any]] = []
-    for h in repo.recently_handled(limit):
-        inc = h.incident
-        items.append(
-            {
-                "incident_id": inc.incident_id,
-                "site_id": inc.site_id,
-                "site_name": names.get(inc.site_id, inc.site_id),
-                "camera": inc.camera,
-                "verdict": inc.verdict.value,
-                "status": inc.status,
-                "reason": h.reason,
-                "handled_at": _iso(inc.handled_at),
-                "handled_by": h.handled_by,
-                "description": inc.description,
-            }
-        )
-    return {"items": items}
+    names = _site_names(repo)
+    return {"items": [handled_item(h, names) for h in repo.recently_handled(limit)]}
 
 
 @router.get("/dismissed")
@@ -234,7 +259,12 @@ def list_dismissed(
 
 
 @router.get("/incidents/{incident_id}")
-def get_incident(incident_id: str, request: Request) -> dict[str, Any]:
+def get_incident(
+    incident_id: str, request: Request, user: Operator, refresh: bool = False
+) -> dict[str, Any]:
+    """The incident detail. Opening an archived incident writes an ``archive viewed`` audit row
+    per request. ``refresh=1`` marks a re-fetch of a detail already on screen (the Alerts page's
+    live updates and reconnects): that is not a new view, so nothing is written."""
     validate_incident_id(incident_id)
     repo = _repo(request)
     inc = repo.get_incident(incident_id)
@@ -243,7 +273,22 @@ def get_incident(incident_id: str, request: Request) -> dict[str, Any]:
     out = _incidents_json(repo, [inc])[0]
     out["archived"] = inc.archived_at is not None
     out["local_day"] = inc.local_day
+    if inc.archived_at is not None and not refresh:
+        repo.add_audit(
+            user, ARCHIVE_VIEWED, incident_id, {"site_id": inc.site_id, "day": inc.local_day}
+        )
     return out
+
+
+@router.get("/incidents/{incident_id}/history")
+def incident_history(incident_id: str, request: Request) -> dict[str, Any]:
+    """The incident's action history from the audit trail, oldest first (no view rows)."""
+    validate_incident_id(incident_id)
+    repo = _repo(request)
+    if repo.get_incident(incident_id) is None:
+        raise HTTPException(status_code=404, detail="incident not found")
+    rows = repo.incident_history(incident_id, exclude=HISTORY_EXCLUDED)
+    return {"items": [audit_json(e) for e in rows]}
 
 
 def media_response(
@@ -346,6 +391,81 @@ def post_action(
         },
     )
     return _incidents_json(repo, [inc])[0]
+
+
+# --- archive page (A4) ---------------------------------------------------------------
+
+
+def archive_today(repo: Repository, now: datetime) -> date:
+    """The calendar's today: the latest site-local date over the known sites (so a site ahead
+    of the others is not cut off); UTC when there are no sites."""
+    zones = [s["timezone"] for s in repo.list_sites()] or [None]
+    return max(date.fromisoformat(local_day(now, tz)) for tz in zones)
+
+
+def _parse_day(value: str, name: str) -> date:
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise HTTPException(status_code=422, detail=f"{name} is not a valid date") from None
+
+
+@router.get("/archive/days")
+def archive_days(
+    request: Request,
+    first: Annotated[str, Query(alias="from", pattern=_DAY_PATTERN)],
+    to: Day,
+    site: str | None = None,
+) -> dict[str, Any]:
+    """Archived incidents per site-local day, split by verdict. ``from`` is clamped to the
+    oldest kept day (today - RETENTION_DAYS); a range over 366 days is refused."""
+    start, end = _parse_day(first, "from"), _parse_day(to, "to")
+    if end < start:
+        raise HTTPException(status_code=422, detail="to is before from")
+    repo = _repo(request)
+    oldest = archive_today(repo, _clock(request).now()) - timedelta(days=RETENTION_DAYS)
+    start = max(start, oldest)
+    if (end - start).days + 1 > ARCHIVE_MAX_RANGE_DAYS:
+        raise HTTPException(status_code=422, detail="range is longer than 366 days")
+    if end < start:
+        return {"days": []}
+    return {"days": repo.archive_day_counts(start.isoformat(), end.isoformat(), site)}
+
+
+@router.get("/archive/day/{day}")
+def archive_day(
+    request: Request,
+    day: Annotated[str, PathParam(pattern=_DAY_PATTERN)],
+    site: str | None = None,
+    dismissed: Annotated[int, Query(ge=0, le=1)] = 0,
+) -> dict[str, Any]:
+    """One day's archived incidents, in arrival order. DISMISSED only with ``dismissed=1``."""
+    the_day = _parse_day(day, "day").isoformat()
+    repo = _repo(request)
+    names = _site_names(repo)
+    items: list[dict[str, Any]] = []
+    for h in repo.archived_on_day(the_day, site, include_dismissed=bool(dismissed)):
+        item = handled_item(h, names)
+        item["first_received_at"] = _iso(h.incident.first_received_at)
+        item["started_at"] = _iso(h.incident.started_at)
+        item["local_day"] = h.incident.local_day
+        item["reasons"] = h.incident.reasons
+        items.append(item)
+    return {"items": items}
+
+
+@router.get("/archive/status")
+def archive_status(request: Request) -> dict[str, Any]:
+    """The Archive page's banner, "Space used" and the calendar's range."""
+    status: ArchiveStatus = request.app.state.archive.status()
+    today = archive_today(_repo(request), _clock(request).now())
+    return {
+        "bytes_used": status.bytes_used,
+        "last_error": status.last_error,
+        "last_pass_at": _iso(status.last_pass_at),
+        "oldest_day": (today - timedelta(days=RETENTION_DAYS)).isoformat(),
+        "today": today.isoformat(),
+    }
 
 
 # --- audit / metrics ------------------------------------------------------------------

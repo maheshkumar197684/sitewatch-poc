@@ -474,10 +474,18 @@
     await loadDetail();
   }
 
+  // Re-fetching the detail already on screen (live updates, reconnects, a 409) is not a new
+  // view: ?refresh=1 tells the console not to write another "archive viewed" audit row when
+  // the incident has moved to the Archive. Selecting an incident is a view and sends no flag.
+  function detailPath(id) {
+    const again = state.incident !== null && state.incident.incident_id === id;
+    return "/incidents/" + encodeURIComponent(id) + (again ? "?refresh=1" : "");
+  }
+
   async function loadDetail() {
     const id = state.selected;
     if (id === null) return;
-    const res = await api("/incidents/" + encodeURIComponent(id));
+    const res = await api(detailPath(id));
     if (id !== state.selected) return;
     if (!res.ok) {
       state.incident = null;
@@ -713,7 +721,7 @@
         }
         let current = state.incident;
         try {
-          const r = await api("/incidents/" + encodeURIComponent(id));
+          const r = await api(detailPath(id));
           if (r.ok) current = await r.json();
         } catch (e) {
           /* keep what we have */
