@@ -268,7 +268,7 @@ class ArchiveMover:
                 logger.warning("archive removal failed for %s: %s", inc.incident_id, errors[-1])
                 continue
             ids.append(inc.incident_id)
-        removed = self._repo.remove_incidents(ids, now) if ids else 0
+        removed = self._repo.remove_incidents(ids, now, cutoff) if ids else 0
         return removed, failed
 
     def _remove_files(self, inc: StoredIncident) -> None:

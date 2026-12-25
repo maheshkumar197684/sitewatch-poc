@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from sitewatch.console.app import create_app
 from sitewatch.console.db import Repository
 from sitewatch.console.settings import ConsoleSettings
+from sitewatch.contracts import Verdict
 from tests.conftest import FakeClock
 from tests.console.test_operator_api import JPEG, Ingest, login
 
@@ -237,3 +238,27 @@ def test_enricher_snapshot(client: TestClient, ingest: Ingest, svc: dict[str, st
         client.get("/api/v1/enricher/incidents/dismissed/snapshot", headers=svc).status_code == 404
     )
     assert client.get("/api/v1/enricher/incidents/CON/snapshot", headers=svc).status_code == 422
+
+
+def test_enricher_cannot_read_archived_snapshot(
+    client: TestClient, ingest: Ingest, svc: dict[str, str], repo: Repository, clock: FakeClock
+) -> None:
+    # Archived media is never fetched unaudited, and the service key writes no audit rows.
+    seed(ingest, "inc-1")
+    snap = repo.get_media("inc-1", "snapshot")
+    assert snap is not None
+    repo.apply_guard_action(
+        "inc-1",
+        action="acknowledge",
+        new_status="acknowledged",
+        actor="op",
+        note="",
+        reason=None,
+        seen_verdict=Verdict.ALERT,
+    )
+    assert repo.is_enrichable("inc-1")
+    assert repo.mark_archived("inc-1", {"snapshot": snap.path}, clock.now())
+    assert not repo.is_enrichable("inc-1")
+    r = client.get("/api/v1/enricher/incidents/inc-1/snapshot", headers=svc)
+    assert r.status_code == 404
+    assert client.get("/api/v1/enricher/pending", headers=svc).json() == []

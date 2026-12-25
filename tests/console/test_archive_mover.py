@@ -610,3 +610,128 @@ def test_unreadable_incident_folder_fails_the_move(
     assert result.error is not None and "Permission denied" in result.error
     assert env.repo.get_incident(IID).archived_at is None  # type: ignore[union-attr]
     assert (env.media / SITE / IID / "clip.mp4").read_bytes() == MP4
+
+
+# --- removal re-checks inside its delete (Ruling F-1, M1) -----------------------------------
+
+
+def test_remove_incidents_skips_one_reopened_mid_pass(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    env.add(verdict="REVIEW")
+    env.ack(verdict=Verdict.REVIEW)
+    env.advance(timedelta(hours=13))
+    assert env.mover.run_pass().moved == 1
+    env.advance(timedelta(days=731))
+    cutoff = env.clock.now() - timedelta(days=730)
+    assert [i.incident_id for i in env.repo.due_for_removal(cutoff)] == [IID]
+    # A late upsert reopens it between due_for_removal and remove_incidents.
+    kw = valid_incident_kwargs(incident_id=IID, site_id=SITE, verdict="ALERT", seq=2)
+    env.repo.upsert_incident(IncidentUpsert(**kw), env.clock.now())
+    assert env.repo.remove_incidents([IID], env.clock.now(), cutoff) == 0
+    inc = env.repo.get_incident(IID)
+    assert inc is not None and inc.status == "open"
+    assert env.repo.get_media(IID, "snapshot") is not None
+    assert env.audits("archive removed") == []
+
+
+def test_remove_incidents_rechecks_the_age(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    env.add()
+    env.ack()
+    env.advance(timedelta(hours=13))
+    assert env.mover.run_pass().moved == 1
+    too_early = env.clock.now() - timedelta(days=730)  # first received after this cutoff
+    assert env.repo.remove_incidents([IID], env.clock.now(), too_early) == 0
+    assert env.repo.get_incident(IID) is not None
+    assert env.repo.get_media(IID, "clip") is not None
+
+
+# --- A2 carried: reopen during a move, failed delete after a return -------------------------
+
+
+def test_reopen_during_move_unarchives_and_keeps_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = Env(tmp_path)
+    env.add(verdict="REVIEW")
+    env.ack(verdict=Verdict.REVIEW)
+    env.advance(timedelta(hours=13))
+    real_copy = archive_mod._copy_verified
+    reopened: list[bool] = []
+
+    def copy_then_reopen(src: Path, dst: Path) -> None:
+        real_copy(src, dst)
+        if not reopened:  # the late upsert lands after the copies, before the commit
+            reopened.append(True)
+            kw = valid_incident_kwargs(incident_id=IID, site_id=SITE, verdict="ALERT", seq=2)
+            env.repo.upsert_incident(IncidentUpsert(**kw), env.clock.now())
+
+    monkeypatch.setattr(archive_mod, "_copy_verified", copy_then_reopen)
+    result = env.mover.run_pass()
+    assert (result.moved, result.failed) == (0, 0)
+    inc = env.repo.get_incident(IID)
+    assert inc is not None and inc.status == "open" and inc.archived_at is None
+    # Its files stay live and the dropped copies are gone.
+    assert (env.media / SITE / IID / "snapshot.jpg").read_bytes() == JPEG
+    assert (env.media / SITE / IID / "clip.mp4").read_bytes() == MP4
+    assert _files(env.archive) == []
+    for kind in ("snapshot", "clip"):
+        m = env.repo.get_media(IID, kind)
+        assert m is not None and Path(m.path).resolve().is_relative_to(env.media.resolve())
+    assert env.audits("archive moved") == []
+    # Open incidents never move, however long they wait.
+    env.advance(timedelta(days=3))
+    assert env.mover.run_pass().moved == 0
+
+
+def test_handled_again_during_move_is_not_archived(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = Env(tmp_path)
+    env.add()
+    env.ack()
+    env.advance(timedelta(hours=13))
+    real_copy = archive_mod._copy_verified
+
+    def copy_then_ack(src: Path, dst: Path) -> None:
+        real_copy(src, dst)
+        env.ack()  # re-acknowledged: handled_at restarts, so the window restarts too
+
+    monkeypatch.setattr(archive_mod, "_copy_verified", copy_then_ack)
+    assert env.mover.run_pass().moved == 0
+    assert env.repo.get_incident(IID).archived_at is None  # type: ignore[union-attr]
+    assert _files(env.archive) == []
+    assert len(_files(env.media)) == 2
+
+
+def test_failed_delete_after_return_is_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = Env(tmp_path)
+    env.add(verdict="REVIEW")
+    env.ack(verdict=Verdict.REVIEW)
+    env.advance(timedelta(hours=13))
+    assert env.mover.run_pass().moved == 1
+    _fail_unlink_under(monkeypatch, env.archive)
+    kw = valid_incident_kwargs(incident_id=IID, site_id=SITE, verdict="ALERT", seq=2)
+    env.repo.upsert_incident(IncidentUpsert(**kw), env.clock.now())
+    inc = env.repo.get_incident(IID)
+    assert inc is not None and inc.status == "open" and inc.archived_at is None
+    # The first file is copied back and re-pointed, but its archive copy cannot be deleted:
+    # the return stops there and the delete is kept as a leftover row.
+    assert len(env.repo.archived_with_source_left()) == 1
+    # The next pass finishes the return (its delete fails too) and retries the first delete.
+    result = env.mover.run_pass()
+    assert result.failed >= 1  # the failing delete is reported, not hidden
+    assert len(_files(env.media)) == 2
+    assert len(_files(env.archive)) == 2  # still there: not yet deletable
+    for kind in ("snapshot", "clip"):
+        m = env.repo.get_media(IID, kind)
+        assert m is not None and Path(m.path).resolve().is_relative_to(env.media.resolve())
+    assert len(env.repo.archived_with_source_left()) == 2  # both kept, so both are retried
+    assert env.repo.live_with_archived_media(str(env.archive.resolve()) + os.sep) == []
+    monkeypatch.undo()
+    env.mover.run_pass()
+    assert _files(env.archive) == []
+    assert env.repo.archived_with_source_left() == []
+    assert (env.media / SITE / IID / "snapshot.jpg").read_bytes() == JPEG

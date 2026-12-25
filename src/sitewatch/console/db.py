@@ -95,8 +95,11 @@ RECENTLY_HANDLED_STATUSES = ("acknowledged", "false_alarm")
 # Audit actions written by a guard's action on an incident (operator API).
 GUARD_ACTIONS = ("acknowledge", "escalate", "false_alarm")
 # Incidents the optional AI enricher may describe (Task 14).
+# Never archived ones: archived media is not fetched without an audit row, and the service
+# key writes none.
 _ENRICHABLE = (
-    "verdict IN ('ALERT','REVIEW') AND description IS NULL AND EXISTS (SELECT 1 FROM "
+    "verdict IN ('ALERT','REVIEW') AND description IS NULL AND archived_at IS NULL "
+    "AND EXISTS (SELECT 1 FROM "
     "incident_media m WHERE m.incident_id=incidents.incident_id AND m.kind='snapshot')"
 )
 
@@ -1280,20 +1283,36 @@ class Repository:
             ).fetchall()
         return [_row_to_incident(r) for r in rows]
 
-    def remove_incidents(self, incident_ids: Collection[str], at: datetime) -> int:
+    def remove_incidents(
+        self, incident_ids: Collection[str], at: datetime, cutoff: datetime
+    ) -> int:
         """Delete the incidents' media, push and incident rows, and write one `archive removed`
-        audit row (actor system), in one transaction. Returns rows removed. Leftover rows are
+        audit row (actor system), in one transaction. Returns rows removed. Inside the
+        transaction it re-checks that each incident is still archived and first received
+        before cutoff, so one a late upsert reopened mid-pass keeps its rows. Leftover rows are
         kept: the mover clears each one only once its file is deleted (Ruling A2-1), so a
         failed delete is retried on later passes instead of outliving the retention period."""
-        ids = list(incident_ids)
-        if not ids:
+        asked = list(incident_ids)
+        if not asked:
             return 0
-        marks = ",".join("?" * len(ids))
         with self._lock, self._conn:
+            marks = ",".join("?" * len(asked))
+            rows = self._conn.execute(
+                f"SELECT incident_id FROM incidents WHERE incident_id IN ({marks}) "
+                "AND archived_at IS NOT NULL AND first_received_at < ?",
+                [*asked, _ts(cutoff)],
+            ).fetchall()
+            still = {str(r["incident_id"]) for r in rows}
+            ids = [i for i in asked if i in still]
+            if not ids:
+                return 0
+            marks = ",".join("?" * len(ids))
             for table in ("incident_media", "pushes"):
                 self._conn.execute(f"DELETE FROM {table} WHERE incident_id IN ({marks})", ids)
             n = self._conn.execute(
-                f"DELETE FROM incidents WHERE incident_id IN ({marks})", ids
+                f"DELETE FROM incidents WHERE incident_id IN ({marks}) "
+                "AND archived_at IS NOT NULL AND first_received_at < ?",
+                [*ids, _ts(cutoff)],
             ).rowcount
             detail = {"count": n, "incident_ids": ids}
             entry = self._audit_locked("system", "archive removed", None, detail, at)
