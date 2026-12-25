@@ -78,7 +78,7 @@ sections:
       Every incident and every action goes into the audit trail with its time and the
       signed-in account. The audit trail is part of Wardline Pro and Wardline Guarded.
     screenshot: audit-navy.png
-    crop: [256, 274, 1002, 268]
+    crop: [256, 274, 1396, 268]
     caption: >-
       The audit trail: each entry with its time, the account or site that acted, the action and
       the incident. Sample data from test footage.

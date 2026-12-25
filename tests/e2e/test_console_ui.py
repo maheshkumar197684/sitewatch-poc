@@ -2,11 +2,13 @@
 
 import base64
 import re
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
 from playwright.sync_api import Locator, Page, Request, Route, expect
 
+from sitewatch.console.settings import site_window
 from tests.e2e.support import OPERATOR_PASSWORD, OPERATOR_USER, Ingest, LiveServer, Seeded
 
 pytestmark = pytest.mark.e2e
@@ -1371,3 +1373,21 @@ def test_mockup_find_cameras_no_brand_names(page: Page, console_url: str) -> Non
     text = page.locator("body").inner_text()
     for brand in ("Hikvision", "Dahua", "Axis", "Hanwha", "Reolink"):
         assert brand.lower() not in text.lower()
+
+
+def test_window_config_error_shown_in_sites_panel(
+    page: Page, console_url: str, server: LiveServer
+) -> None:
+    """A wrong package or live_window_hours shows in the Sites panel like other config errors."""
+    records = server.app.state.site_records
+    _, window, error = site_window("platinum", 36)
+    records["warehouse-a"] = replace(
+        records["warehouse-a"], package="platinum", live_window_hours=window, window_error=error
+    )
+    login(page, console_url)
+    warehouse = page.get_by_test_id("site-row").filter(has_text="Warehouse A")
+    expect(warehouse).to_contain_text("Config error")
+    expect(warehouse).to_contain_text("unknown package 'platinum'")
+    expect(warehouse).to_contain_text("live_window_hours must be 12 or 24")
+    construction = page.get_by_test_id("site-row").filter(has_text="Construction B")
+    expect(construction).not_to_contain_text("Config error")

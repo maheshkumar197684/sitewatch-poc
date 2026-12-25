@@ -537,10 +537,12 @@ sections:
     level: 3
     body: |
       A site with neither field gets 24 hours. Any other value is not used: the site keeps its
-      package's window, or 24 hours.[^console_settings] The console pages do not flag a wrong
-      value, so check the file after each change. The console reads `sites.yaml` when it
-      starts, so apply a change with `docker compose restart console`. The archive then moves
-      handled incidents by the new window on its next pass.
+      package's window, or 24 hours.[^console_settings] The Sites panel on the Alerts page
+      shows a wrong value as **Config error** on that site's row, with the reason. The console
+      reads `sites.yaml` when it starts, so apply a change with
+      `docker compose restart console`. The badge clears once the console starts with a
+      correct file. The archive then moves handled incidents by the new window on its next
+      pass.
 
       ```
       sites:
@@ -793,7 +795,7 @@ sections:
         - ["`config/console/sites.yaml`", The hash of each site key]
         - ["`config/sites/`, `config/rules/templates/`, `config/frigate/`", "Sites, rules, cameras and zones"]
         - ["`db` and `media` under `SITEWATCH_DATA_DIR`", "The console: incidents, snapshots, clips and the audit trail"]
-        - ["`archive` under `SITEWATCH_DATA_DIR`", "The archive: the snapshots and clips of handled incidents after their console window, in folders by site and date. The console sees it as `${SITEWATCH_DATA_DIR}/archive`[^compose]"]
+        - ["`archive` under `SITEWATCH_DATA_DIR`", "The archive: the snapshots and clips of handled incidents after their console window, in folders by site and date. Mounted into the console as `/data/archive` from `${SITEWATCH_DATA_DIR}/archive`[^compose]"]
         - ["`outbox` under `SITEWATCH_DATA_DIR`", "The site agent's queue of items not yet delivered"]
         - ["`frigate` under `SITEWATCH_DATA_DIR`", "Frigate's recordings and snapshots"]
         - ["`ntfy` under `SITEWATCH_DATA_DIR`", "The push server's accounts, messages and photos, which expire"]

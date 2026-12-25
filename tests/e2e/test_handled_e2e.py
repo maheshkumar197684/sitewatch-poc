@@ -5,6 +5,8 @@ import re
 import pytest
 from playwright.sync_api import Locator, Page, expect
 
+from sitewatch.console.db import Outcome
+from sitewatch.contracts import Verdict
 from tests.e2e.support import OPERATOR_USER, Ingest, LiveServer
 from tests.e2e.test_console_ui import login
 from tests.e2e.test_looks import LOOKS, set_look
@@ -99,3 +101,20 @@ def test_selected_incident_moved_to_archive(
     expect(page.get_by_role("button", name="Acknowledge")).to_be_hidden()
     expect(handled_rows(page)).to_have_count(0)
     expect(page.get_by_test_id("handled-empty")).to_be_visible()
+
+
+def test_escalated_list_has_no_cap(
+    page: Page, console_url: str, ingest: Ingest, server: LiveServer
+) -> None:
+    """Every escalated incident is listed, more than one page of the API's default limit."""
+    repo = server.app.state.repo
+    for i in range(130):
+        iid = ingest.incident(verdict="ALERT", camera="yard", ago_s=60 + i)
+        outcome, _ = repo.apply_guard_action(
+            iid, action="escalate", new_status="escalated", actor=OPERATOR_USER,
+            note="Police called", reason=None, seen_verdict=Verdict.ALERT,
+        )  # fmt: skip
+        assert outcome is Outcome.OK
+    login(page, console_url)
+    expect(page.get_by_test_id("escalated-row")).to_have_count(130)
+    expect(page.locator("#escalated-count")).to_have_text("130")

@@ -998,3 +998,30 @@ def test_every_linux_data_folder_list_includes_archive() -> None:
         assert made and owned, path.name
         assert "archive" in made.group(1).split(","), path.name
         assert "archive" in owned.group(1).split(","), path.name
+
+
+def test_window_error_and_archive_wording_match_the_console(guides: dict[str, Prepared]) -> None:
+    """A7 fix round 1: the docs say what the console really does."""
+    admin = guides["admin"]
+    _, example = _section(admin, "Example console window")
+    example = _flat(example)
+    assert "do not flag" not in example
+    assert "Sites panel" in example and "Config error" in example
+    admin_text = _flat(_all_text(admin))
+    assert "The console sees it as `${SITEWATCH_DATA_DIR}/archive`" not in admin_text
+    assert "console sees it as ${SITEWATCH_DATA_DIR}" not in admin_text
+    assert "/data/archive" in admin_text
+    user = guides["user"]
+    _, escalated = _section(user, "Follow up an escalated incident")
+    assert "up to 50" not in _flat(escalated)
+    _, opened = _section(user, "Open an archived incident")
+    opened = _flat(opened)
+    assert "for each person" not in opened and "for each account" in opened
+    _, messages = _section(user, "If the Archive shows a message")
+    messages = _flat(messages)
+    assert "clears once a move succeeds" not in messages
+    assert "pass with no errors" in messages
+    _, day = _section(user, "List a day's incidents")
+    day = _flat(day)
+    assert "badges count ALERT and REVIEW only" not in day
+    assert "dismissed" in day and "Month" in day

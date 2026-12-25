@@ -188,6 +188,12 @@
     renderSites();
   }
 
+  // A site's config error: the enricher's rules error and a wrong package or live_window_hours
+  // in sites.yaml, shown together.
+  function configError(s) {
+    return [s.config_error, s.window_error].filter(Boolean).join("; ");
+  }
+
   function skewText(seconds) {
     const min = Math.round(Math.abs(seconds) / 60);
     const amount = min >= 120 ? Math.round(min / 60) + " h" : min + " min";
@@ -236,10 +242,10 @@
                 el("span", { cls: "config-error-text", text: skewText(s.clock_skew_s) }),
               ])
             : null,
-          s.config_error
-            ? el("span", { cls: "config-error", attrs: { title: s.config_error } }, [
+          configError(s)
+            ? el("span", { cls: "config-error", attrs: { title: configError(s) } }, [
                 el("span", { cls: "badge badge-error", text: "Config error" }),
-                el("span", { cls: "config-error-text", text: s.config_error }),
+                el("span", { cls: "config-error-text", text: configError(s) }),
               ])
             : null,
         ]),
@@ -340,9 +346,25 @@
 
   // ---------- escalated / in progress -----------------------------------------------------
 
-  // Escalated incidents always show until they are handled, however old they are.
+  // Escalated incidents always show until they are handled, however old they are: every page
+  // of them is fetched, with no cap on the list.
+  const ESCALATED_PAGE = 100;
   async function loadEscalated() {
-    state.escalated = await getJSON("/incidents?status=escalated&limit=50");
+    const all = [];
+    const seen = new Set();
+    for (let offset = 0; ; offset += ESCALATED_PAGE) {
+      const page = await getJSON(
+        "/incidents?status=escalated&limit=" + ESCALATED_PAGE + "&offset=" + offset
+      );
+      for (const inc of page) {
+        if (!seen.has(inc.incident_id)) {
+          seen.add(inc.incident_id);
+          all.push(inc);
+        }
+      }
+      if (page.length < ESCALATED_PAGE) break;
+    }
+    state.escalated = all;
     renderEscalated();
   }
 

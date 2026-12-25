@@ -265,7 +265,7 @@ sections:
   - heading: Follow up an escalated incident
     level: 2
     body: |
-      **Escalated / in progress** on the Alerts page lists the escalated incidents, up to 50.
+      **Escalated / in progress** on the Alerts page lists every escalated incident.
       An escalated incident stays on this list, however old it is, until it is handled:
       acknowledged or marked a false alarm. Its escalation and your note are on the Audit page.
 
@@ -449,7 +449,8 @@ sections:
     body: |
       1. Click a day in the calendar.
       2. To include the events that the site's rules set aside, turn on **Show dismissed**.
-         It works in every view. The calendar badges count ALERT and REVIEW only.
+         It works in every view. With it on, each day in the Month view also shows its
+         number of dismissed events.
 
       > **What you'll see.** Under the calendar, the day, the site and the number of incidents.
       > Each row shows the site time, the verdict, the site and camera, the reason, and how the
@@ -470,7 +471,7 @@ sections:
 
       The detail is read-only and shows no action buttons. Each time someone opens an
       archived incident, the audit trail records "archive viewed" with the signed-in account,
-      at most once for each person and incident every 10 minutes.
+      at most once for each account and incident every 10 minutes.
     screenshot: archive-day-navy.png
     crop: [1243, 124, 652, 520]
     caption: >-
@@ -506,7 +507,7 @@ sections:
       rows:
         - ["\"Couldn't load this period.\" with **Retry**", "The page could not get this week, month or year from the console.", "Click **Retry**. Tell your administrator if it continues."]
         - ["\"Couldn't load this day.\" with **Retry**", "The page could not get the incidents of this day.", "Click **Retry**."]
-        - ["\"Archive moves are failing:\" and a reason", "The console could not move handled incidents into the archive. They stay on the Alerts page under Recently handled, and nothing is deleted.", "Tell your administrator. The message clears once a move succeeds."]
+        - ["\"Archive moves are failing:\" and a reason", "The console could not move handled incidents into the archive. They stay on the Alerts page under Recently handled, and nothing is deleted.", "Tell your administrator. The message clears after a pass with no errors."]
         - ["\"This incident is not in the Archive.\"", "The incident is back on the Alerts page, for example because the site raised it again.", "Click **Open it on the Alerts page**."]
 
   - heading: What "Coming soon" means
