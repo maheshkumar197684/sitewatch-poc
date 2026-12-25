@@ -76,7 +76,9 @@
       {% for d in dismissed %}
       <li class="dcard" data-testid="dismissed-card">
         <div class="thumb">
-          {% if d.has_snapshot %}
+          {% if d.archived %}
+          <span class="thumb-empty">In the Archive</span>
+          {% elif d.has_snapshot %}
           <img src="/api/v1/incidents/{{ d.incident_id | urlencode }}/snapshot" alt="Snapshot: {{ d.site_name }}, {{ d.camera }}" loading="lazy" data-fallback="Snapshot unavailable">
           {% else %}
           <span class="thumb-empty">No snapshot</span>

@@ -256,6 +256,9 @@ class DismissedView:
     labels: list[str]
     top_score: float
     has_snapshot: bool
+    # Archived: no thumbnail here, since fetching archived media writes "archive viewed" and a
+    # page listing is not an opening (the card and its counts stay).
+    archived: bool = False
 
 
 def _dismissed_views(
@@ -278,6 +281,7 @@ def _dismissed_views(
                 labels=r.labels,
                 top_score=r.top_score,
                 has_snapshot="snapshot" in kinds.get(r.incident_id, set()),
+                archived=r.archived_at is not None,
             )
         )
     return out

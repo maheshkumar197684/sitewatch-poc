@@ -404,3 +404,22 @@ def test_audit_filters_see_past_the_newest_500_rows(
     assert [e["action"] for e in repo.list_audit(5, action="acknowledge")] == ["acknowledge"]
     assert len(repo.list_audit(500, incident="ALERT-NEW")) == 2
     assert len(repo.list_audit(5, action="live_view", actor="view")) == 5
+
+
+def test_noise_page_does_not_audit_archived_thumbnails(
+    authed: TestClient, ingest: Ingest, repo, clock: FakeClock
+) -> None:
+    # Opening an archived incident is audited; listing it on Noise vs alerts is not an
+    # opening, so its card shows no thumbnail (fetching one would write "archive viewed").
+    ingest.incident("dis-live", verdict="DISMISSED", reasons=["cat"])
+    ingest.media("dis-live", "snapshot")
+    ingest.incident("dis-arch", verdict="DISMISSED", reasons=["fox"], camera="yard")
+    ingest.media("dis-arch", "snapshot")
+    snap = repo.get_media("dis-arch", "snapshot")
+    assert repo.mark_archived("dis-arch", {"snapshot": snap.path}, clock.now())
+    text = authed.get("/noise").text
+    assert '<p class="dcard-reason">fox</p>' in text  # still listed, as the spec keeps it
+    assert "/api/v1/incidents/dis-live/snapshot" in text
+    assert "/api/v1/incidents/dis-arch/snapshot" not in text
+    assert "In the Archive" in text
+    assert repo.list_audit(action="archive viewed") == []
