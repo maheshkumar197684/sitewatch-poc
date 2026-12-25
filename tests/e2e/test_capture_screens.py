@@ -100,3 +100,40 @@ def test_mockup_cameras_are_the_cameras_on_the_live_pages(facts: dict) -> None:
     assert {c for _s, c, *_ in cs.LIVE_CAMERAS} <= {
         c for cams in cs.SETUP_CAMERAS.values() for c, _z in cams
     }
+
+
+# --- Task A7: the Archive and Recently handled ----------------------------------------------
+
+
+def test_recently_handled_shot_shows_handled_rows_still_in_the_window(facts: dict) -> None:
+    """The startup archive pass must not have taken them: they were handled minutes ago."""
+    for look in cs.LOOKS:
+        f = facts[f"alerts-recently-handled-{look}"]
+        assert len(f["handled"]) >= 2, f["handled"]
+        assert any("Acknowledged" in r for r in f["handled"])
+        assert any("False alarm: lights/shadows" in r for r in f["handled"])
+        assert "Moved to the Archive" not in f["detail"]
+
+
+def test_archive_shots_show_seeded_archived_incidents(facts: dict) -> None:
+    for look in cs.LOOKS:
+        month = facts[f"archive-month-{look}"]
+        assert "December 2026" in month["text"]
+        assert month["badges"] >= 8, month["badges"]
+        assert "Space used: –" not in month["text"] and "Space used:" in month["text"]
+        assert not month["archive_banner"]
+        day = facts[f"archive-day-{look}"]
+        assert day["day_rows"] >= 3
+        detail = day["archive_detail"].casefold()  # Control room sets headings in capitals
+        assert "download evidence" in detail and "history" in detail
+        assert "acknowledged" in detail
+        for button in ("Acknowledge", "Escalate", "False alarm"):
+            assert button not in day["buttons"], button
+
+
+def test_archived_seed_is_moved_by_the_real_mover() -> None:
+    """Archived incidents are seeded through the repository and moved by an archive pass,
+    not marked archived by hand."""
+    source = SCRIPT.read_text(encoding="utf-8")
+    assert "run_pass()" in source
+    assert "mark_archived" not in source

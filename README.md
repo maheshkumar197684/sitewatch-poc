@@ -47,9 +47,9 @@ the container users **before the first start** (bind mounts are created root-own
 
 ```bash
 DATA=/srv/cctv-data      # = SITEWATCH_DATA_DIR in .env
-sudo mkdir -p "$DATA"/{db,media,outbox,results,clips,ntfy,frigate}
-sudo chown 10001:10001 "$DATA"/{db,media,outbox,results,clips}   # sitewatch services (uid 10001)
-sudo chown 1000:1000 "$DATA"/ntfy                                # ntfy runs as 1000:1000
+sudo mkdir -p "$DATA"/{db,media,archive,outbox,results,clips,ntfy,frigate}
+sudo chown 10001:10001 "$DATA"/{db,media,archive,outbox,results,clips}   # sitewatch services (uid 10001)
+sudo chown 1000:1000 "$DATA"/ntfy                                        # ntfy runs as 1000:1000
 ```
 
 ## Pinned versions

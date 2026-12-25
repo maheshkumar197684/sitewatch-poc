@@ -26,7 +26,7 @@ from sitewatch.docs.model import Brand, load_brand, load_content
 from sitewatch.docs.prepare import Prepared, PSlide, prepare
 from sitewatch.docs.text import Bullets, Para, Run, Runs, plain
 from tests.docs.conftest import REAL_BRAND, REPO, Workspace
-from tests.docs.test_catalogues import HYPE, PERFORMANCE
+from tests.docs.test_catalogues import HYPE, LIFECYCLE, PERFORMANCE, WINDOW_LINE
 
 CONTENT = REPO / "docs" / "wardline" / "content"
 SCREENS = REPO / "docs" / "wardline" / "screens"
@@ -50,10 +50,6 @@ OUTBOUND = (
     " and console run on the same host. When they run on separate hosts, the link must be"
     " protected with HTTPS, which is configured during installation; this reference stack does"
     " not include it."
-)
-NO_EXPIRY = (
-    "No automatic expiry in this release: incident snapshots, clips and audit entries stay on"
-    " the console until removed."
 )
 OUTAGE = (
     "In a test with synthetic events on our reference stack, an alert raised while the console"
@@ -422,7 +418,10 @@ def test_no_performance_figures_or_guarantees(decks: dict[str, Prepared], editio
 
 
 def test_business_deck_has_no_numbers(decks: dict[str, Prepared]) -> None:
-    assert re.findall(r"\d+", _deck_text(decks["business"])) == []
+    """Ruling D2, with one exception (Task A7): the console lifecycle sentence and each
+    package's console window, which the spec requires word for word in every document."""
+    text = WINDOW_LINE.sub("", _deck_text(decks["business"]).replace(LIFECYCLE, ""))
+    assert re.findall(r"\d+", text) == []
 
 
 def _units(s: PSlide) -> list[tuple[str, Runs]]:
@@ -454,6 +453,8 @@ def test_every_number_on_a_technical_slide_has_a_source(decks: dict[str, Prepare
     for s in p.slides:
         for kind, runs in _units(s):
             text = "".join(r.text for r in runs if not r.sup)
+            if WINDOW_LINE.fullmatch(text):  # brand package line, pinned to settings.py
+                continue
             if re.search(r"\d", text) and not any(r.sup for r in runs):
                 missing.append(f"{s.title} / {kind}: {text[:80]}")
         if s.figure is not None:
@@ -515,8 +516,9 @@ def test_technical_fact_wording(decks: dict[str, Prepared]) -> None:
     assert OUTBOUND in on_slides
     assert "The site box only makes outbound connections" in on_slides
     assert "The one exception is the push server" in on_slides
-    assert "No automatic expiry in this release" in on_slides
-    assert NO_EXPIRY in text
+    assert "No automatic expiry" not in text
+    assert LIFECYCLE in text
+    assert "12 or 24 hours in the console, then 2 years in the archive" in on_slides
     assert OUTAGE in text
     assert "synthetic events" in on_slides
     assert "Guidance only, not yet tested" in on_slides

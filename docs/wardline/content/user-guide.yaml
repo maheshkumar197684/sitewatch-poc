@@ -8,8 +8,8 @@ kind: guide
 edition: business
 title: Wardline user guide
 subtitle: >-
-  How to sign in, read and handle alerts, use the live pictures and check the audit trail. For
-  guards, monitoring operators and site staff.
+  How to sign in, read and handle alerts, use the live pictures, check the audit trail and find
+  past incidents in the Archive. For guards, monitoring operators and site staff.
 formats: [pdf, docx]
 contents: true
 sections:
@@ -80,6 +80,7 @@ sections:
       - **{{feature:live_video}}**: smooth video from each camera.
       - **Noise vs alerts**: what was filtered out, and why.
       - **Audit**: every incident and every action, with time and account.
+      - **Archive**: handled incidents from earlier days, by week, month or year.
       - **Results**: the scored results of your pilot. Results are available after your
         pilot; until then the page shows "No scoring report yet".
       - **Next phase**: a preview of features that are coming soon.
@@ -94,7 +95,8 @@ sections:
     level: 2
     body: |
       - **Tonight** counts the motion triggers on all sites and how many of them became alerts
-        and reviews. A motion trigger is what a motion-alarm recorder would raise.
+        and reviews, over each site's console window. A motion trigger is what a motion-alarm
+        recorder would raise.
       - **Push on** means alerts are also sent to the guard phone. **Push off** means phone
         alerts are not set up.
       - On the Alerts page, **Live** means the page receives new incidents as they happen.
@@ -133,8 +135,13 @@ sections:
   - heading: Work the alert queue
     body: |
       The Alerts page has three panels. **Sites** on the left shows each site and its cameras.
-      The **Incident queue** in the middle lists the open incidents. **Incident detail** on the
-      right shows the incident you select and the actions you can take.
+      The **Incident queue** in the middle lists the open incidents, with **Escalated / in
+      progress** and **Recently handled** under it. **Incident detail** on the right shows the
+      incident you select and the actions you can take.
+
+      Handled incidents stay in the console for 12 or 24 hours, depending on the package, then
+      move to the archive. The archive keeps them for 2 years, then removes them. An open or
+      escalated incident never moves: it stays on the Alerts page until someone handles it.
 
   - heading: How alerts reach you
     level: 2
@@ -207,8 +214,8 @@ sections:
       2. Check the snapshot and the clip.
       3. Click **Acknowledge**.
 
-      > **What you'll see.** The message "Acknowledged." under the buttons. The incident leaves
-      > the queue and the action is written to the audit trail.
+      > **What you'll see.** The message "Acknowledged." under the buttons. The incident moves
+      > from the queue to **Recently handled**, and the action is written to the audit trail.
     screenshot: alerts-navy.png
     crop: [1224, 995, 680, 68]
     caption: The actions under Incident detail. Sample data from test footage.
@@ -232,7 +239,7 @@ sections:
       After Escalate, in the Control room look. Sample data from test footage.
     figures:
       - screenshot: alerts-escalated-control-room.png
-        crop: [576, 975, 632, 85]
+        crop: [576, 905, 632, 90]
         caption: >-
           The escalated incident under Escalated / in progress. Sample data from test footage.
 
@@ -249,7 +256,8 @@ sections:
       5. Click **Confirm**. To go back without saving, click **Cancel**.
 
       > **What you'll see.** The message "False alarm recorded:" followed by the reason. The
-      > incident leaves the queue, and the reason is written to the audit trail.
+      > incident moves from the queue to **Recently handled**, and the reason is written to the
+      > audit trail.
     screenshot: alerts-false-alarm-navy.png
     crop: [1224, 750, 680, 310]
     caption: The False alarm form with a reason and details. Sample data from test footage.
@@ -257,14 +265,44 @@ sections:
   - heading: Follow up an escalated incident
     level: 2
     body: |
-      **Escalated / in progress** on the Alerts page lists the escalated incidents changed in
-      the last 12 hours, at most 50. An incident escalated earlier drops off the list. Its
-      escalation and your note stay on the Audit page.
+      **Escalated / in progress** on the Alerts page lists the escalated incidents, up to 50.
+      An escalated incident stays on this list, however old it is, until it is handled:
+      acknowledged or marked a false alarm. Its escalation and your note are on the Audit page.
 
       1. Under **Escalated / in progress**, click the incident.
       2. Read its detail. The note you wrote is on the Audit page.
       3. When the matter is closed, click **Acknowledge**, or click **False alarm** and choose
-         a reason.
+         a reason. The incident then moves to **Recently handled**.
+
+  - heading: Recently handled
+    level: 2
+    body: |
+      **Recently handled**, under Escalated / in progress, lists the incidents acknowledged or
+      marked a false alarm within their site's console window, newest first. Each row shows the
+      verdict, the site and camera, how the incident was handled, the account that handled it
+      and the time.
+
+      1. Under **Recently handled**, click the incident.
+      2. Read its detail: the **Snapshot**, the **Clip** and **Why**.
+
+      > **Read-only.** Handled incidents (acknowledged or false alarm) are read-only, on the
+      > Alerts page and in the Archive. Their detail shows no action buttons.
+
+      When the site's console window has passed, the incident leaves the list and appears in
+      the Archive (see "Find past incidents in the Archive"). If it moves while you have it
+      open, the detail says "Moved to the Archive." with a link to open it there. Events that
+      the site's rules set aside are not listed here. They stay on the Noise vs alerts page.
+    screenshot: alerts-recently-handled-navy.png
+    crop: [576, 805, 632, 258]
+    caption: >-
+      Recently handled under Escalated / in progress: a false alarm and an acknowledged ALERT,
+      each with the account and the time. Sample data from test footage.
+    figures:
+      - screenshot: alerts-recently-handled-navy.png
+        crop: [1224, 845, 680, 215]
+        caption: >-
+          The foot of a handled incident's detail: Download evidence and the recorded false
+          alarm, with no action buttons. Sample data from test footage.
 
   - heading: Messages after an action
     level: 2
@@ -370,6 +408,106 @@ sections:
     screenshot: audit-navy.png
     crop: [248, 124, 980, 420]
     caption: The Audit trail with its filters. Sample data from test footage.
+
+  - heading: Find past incidents in the Archive
+    body: |
+      The **Archive** page keeps the handled incidents that have left the Alerts page.
+      Handled incidents stay in the console for 12 or 24 hours, depending on the package, then
+      move to the archive. The archive keeps them for 2 years, then removes them.
+
+      The Archive is view-only. Nobody can acknowledge, escalate or mark a false alarm there,
+      and open or escalated incidents never move to it. Days are the site's own dates: an
+      incident at 11:30 PM at a site in Denver is on that day in Denver, wherever you are.
+
+  - heading: Choose a week, month or year
+    level: 2
+    body: |
+      1. In the side menu, click **Archive**. The page opens on the current month.
+      2. To see one site, choose it in **Site**. Choose **All sites** to see every site.
+      3. Click **Week**, **Month** or **Year**.
+      4. To move back or forward, click the arrows on either side of the title. The calendar
+         stops at today and at the oldest day kept, 2 years back.
+
+      > **What you'll see.** Each day shows its number of ALERT and REVIEW incidents. A day
+      > with none shows no badge. **Week** lists each day's incidents under it. **Year** shows
+      > twelve small months, each day shaded by its number of incidents.
+
+      Under the calendar, **Space used** shows how much disk space the archive takes.
+    screenshot: archive-month-navy.png
+    crop: [248, 124, 980, 486]
+    caption: >-
+      The Archive in Month view, with the ALERT and REVIEW count of each day. Sample data from
+      test footage.
+    figures:
+      - screenshot: archive-month-control-room.png
+        crop: [248, 124, 980, 486]
+        caption: >-
+          The same month in the Control room look. Sample data from test footage.
+
+  - heading: List a day's incidents
+    level: 2
+    body: |
+      1. Click a day in the calendar.
+      2. To include the events that the site's rules set aside, turn on **Show dismissed**.
+         It works in every view. The calendar badges count ALERT and REVIEW only.
+
+      > **What you'll see.** Under the calendar, the day, the site and the number of incidents.
+      > Each row shows the site time, the verdict, the site and camera, the reason, and how the
+      > incident was handled, with the account.
+    screenshot: archive-day-navy.png
+    crop: [248, 674, 980, 390]
+    caption: >-
+      One day's incidents, each with how it was handled and by which account. Sample data from
+      test footage.
+
+  - heading: Open an archived incident
+    level: 2
+    body: |
+      1. In the day's list, click the incident.
+      2. Look at the **Snapshot**. Click **Clip** to watch the clip.
+      3. Read **Why**, and the **History**: every action on the incident, with its time and
+         the account.
+
+      The detail is read-only and shows no action buttons. Each time someone opens an
+      archived incident, the audit trail records "archive viewed" with the signed-in account,
+      at most once for each person and incident every 10 minutes.
+    screenshot: archive-day-navy.png
+    crop: [1243, 124, 652, 520]
+    caption: >-
+      An archived incident: its verdict, final status, snapshot and clip. Sample data from test
+      footage.
+    figures:
+      - screenshot: archive-day-navy.png
+        crop: [1243, 860, 652, 215]
+        caption: >-
+          Its history, with each action, time and account, and Download evidence. Sample data
+          from test footage.
+
+  - heading: Download evidence
+    level: 2
+    body: |
+      **Download evidence** saves one incident as a zip file, for example to hand to the
+      police or an insurer. It is on every incident's detail, on the Alerts page and in the
+      Archive.
+
+      1. Open the incident.
+      2. Click **Download evidence**. Your browser saves the zip.
+
+      The zip holds the snapshot and the clip, when they were saved, and a details sheet: the
+      incident, the site and camera, the verdict, the rule and reasons, the status and the full
+      history, with accounts and notes. Times on the sheet are in the site's time zone, with
+      the UTC time beside each. The sheet comes as plain text and as JSON. Each download is
+      recorded in the audit trail as "evidence downloaded", with the signed-in account.
+
+  - heading: If the Archive shows a message
+    level: 2
+    table:
+      columns: [What you see, What it means, What to do]
+      rows:
+        - ["\"Couldn't load this period.\" with **Retry**", "The page could not get this week, month or year from the console.", "Click **Retry**. Tell your administrator if it continues."]
+        - ["\"Couldn't load this day.\" with **Retry**", "The page could not get the incidents of this day.", "Click **Retry**."]
+        - ["\"Archive moves are failing:\" and a reason", "The console could not move handled incidents into the archive. They stay on the Alerts page under Recently handled, and nothing is deleted.", "Tell your administrator. The message clears once a move succeeds."]
+        - ["\"This incident is not in the Archive.\"", "The incident is back on the Alerts page, for example because the site raised it again.", "Click **Open it on the Alerts page**."]
 
   - heading: What "Coming soon" means
     body: |

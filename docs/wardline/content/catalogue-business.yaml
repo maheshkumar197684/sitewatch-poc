@@ -78,7 +78,7 @@ sections:
       Every incident and every action goes into the audit trail with its time and the
       signed-in account. The audit trail is part of Wardline Pro and Wardline Guarded.
     screenshot: audit-navy.png
-    crop: [256, 274, 1002, 306]
+    crop: [256, 274, 1002, 268]
     caption: >-
       The audit trail: each entry with its time, the account or site that acted, the action and
       the incident. Sample data from test footage.
@@ -135,6 +135,10 @@ sections:
 
       Wardline Alert uses the starting rules for your site type, set up by our team. Wardline
       Pro and Guarded add custom zones and rules, also configured by our team.
+
+      Handled incidents stay in the console for 12 or 24 hours, depending on the package, then
+      move to the archive. The archive keeps them for 2 years, then removes them. You can find
+      any past day in the archive and download an incident as evidence.
     block: packages
 
   - heading: Start with a pilot

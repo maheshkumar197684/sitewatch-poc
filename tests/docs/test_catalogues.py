@@ -31,6 +31,13 @@ HYPE = (
     "state-of-the-art", "next-generation", "world-class", "best-in-class", "peace of mind",
     "robust", "harness", "elevate", "supercharge",
 )  # fmt: skip
+# Task A7: the console's incident lifecycle (spec 2026-12-24-incident-archive-design.md), word
+# for word in every document, and each package's console window (settings.PACKAGE_WINDOWS).
+LIFECYCLE = (
+    "Handled incidents stay in the console for 12 or 24 hours, depending on the package, then"
+    " move to the archive. The archive keeps them for 2 years, then removes them."
+)
+WINDOW_LINE = re.compile(r"(12|24)-hour console window, adjustable by Wardline")
 # Timing or performance claims (ruling D2): none in any edition.
 PERFORMANCE = re.compile(
     r"latency|response time|within seconds|in seconds|seconds behind|real[- ]time alert"
@@ -265,6 +272,8 @@ def test_every_number_in_technical_has_a_footnote(docs: dict[str, Prepared]) -> 
     for s in p.sections:
         for kind, runs in _units(s):
             text = "".join(r.text for r in runs if not r.sup)
+            if WINDOW_LINE.fullmatch(text):  # brand package line, pinned to settings.py below
+                continue
             if re.search(r"\d", text) and not any(r.sup for r in runs):
                 missing.append(f"{s.heading} / {kind}: {text[:80]}")
     assert missing == []
@@ -431,10 +440,6 @@ OUTAGE = (
     " was dropped. It does not cover events that happen while the site box itself is down or"
     " restarting."
 )
-NO_EXPIRY = (
-    "No automatic expiry in this release: incident snapshots, clips and audit entries stay on"
-    " the console until removed."
-)
 PACKAGE_RULES = (
     "Wardline Alert uses the starting rules for your site type, set up by our team. Wardline Pro"
     " and Guarded add custom zones and rules, also configured by our team."
@@ -521,8 +526,18 @@ def test_sizing_guidance_rows(docs: dict[str, Prepared]) -> None:
     assert "Guidance, not tested:" in larger and not re.search(r"\d", larger)
 
 
-def test_console_retention_has_no_expiry(docs: dict[str, Prepared]) -> None:
-    assert NO_EXPIRY in _text(docs, "technical")
+def test_console_retention_states_the_lifecycle(docs: dict[str, Prepared]) -> None:
+    """Task A7: the archive replaces Ruling D2-5's "no automatic expiry"."""
+    s = _section(docs["technical"], "Data retention")
+    body = _norm(" ".join(_nosup(b.runs) for b in s.blocks if isinstance(b, Para)))
+    assert LIFECYCLE in body
+    assert "watch Space used on the Archive page" in body
+    assert s.table is not None
+    rows = {_nosup(row[0]): _norm(_nosup(row[-1])) for row in s.table.rows}
+    assert rows["Incident snapshot and short clip"] == (
+        "12 or 24 hours in the console, depending on the package, then 2 years in the archive"
+    )
+    assert rows["Audit trail"] == "2 years"
 
 
 @pytest.mark.parametrize("edition", ["business", "technical"])
@@ -609,3 +624,64 @@ def test_crop_needs_a_screenshot(ws: Workspace) -> None:
 def test_non_breaking_spaces_survive_parsing(docs: dict[str, Prepared]) -> None:
     text = _all_text(docs["technical"])  # not normalized: U+00A0 and U+2011 must be kept
     assert "6:00\u00a0PM" in text and "640\u00a0x\u00a0360" in text and "Hailo\u20118L" in text
+
+
+# --- Task A7: the incident archive --------------------------------------------------------------
+
+ALL_CONTENT = sorted(CONTENT.glob("*.yaml"))
+
+
+def _yaml_strings(node: object) -> list[str]:
+    """Every string value of a loaded YAML document (comments are not values)."""
+    if isinstance(node, str):
+        return [node]
+    if isinstance(node, dict):
+        return [s for v in node.values() for s in _yaml_strings(v)]  # pyright: ignore[reportUnknownVariableType]
+    if isinstance(node, list):
+        return [s for v in node for s in _yaml_strings(v)]  # pyright: ignore[reportUnknownVariableType]
+    return []
+
+
+def _document_words(path: Path) -> str:
+    """What a content file says, footnote marks removed and whitespace collapsed."""
+    text = " ".join(_yaml_strings(yaml.safe_load(path.read_text(encoding="utf-8"))))
+    return _norm(re.sub(r"\[\^[\w-]+\]", "", text))
+
+
+def test_no_document_says_no_automatic_expiry() -> None:
+    assert len(ALL_CONTENT) == 6
+    for path in [*ALL_CONTENT, REAL_BRAND]:
+        assert "no automatic expiry" not in path.read_text(encoding="utf-8").casefold(), path.name
+
+
+@pytest.mark.parametrize("path", ALL_CONTENT, ids=lambda p: p.stem)
+def test_lifecycle_sentence_in_every_document(path: Path) -> None:
+    assert LIFECYCLE in _document_words(path), path.name
+
+
+def test_package_cards_state_each_console_window(brand: Brand) -> None:
+    from sitewatch.console.settings import PACKAGE_WINDOWS
+
+    assert {p.key for p in brand.packages} == set(PACKAGE_WINDOWS)
+    for pkg in brand.packages:
+        line = f"{PACKAGE_WINDOWS[pkg.key]}-hour console window, adjustable by Wardline"
+        assert line in pkg.includes, pkg.key
+        assert [i for i in pkg.includes if WINDOW_LINE.fullmatch(i)] == [line], pkg.key
+
+
+@pytest.mark.parametrize("edition", ["business", "technical"])
+def test_catalogue_cards_show_the_console_window(docs: dict[str, Prepared], edition: str) -> None:
+    text = _text(docs, edition)
+    assert "12-hour console window, adjustable by Wardline" in text
+    assert "24-hour console window, adjustable by Wardline" in text
+
+
+def test_archive_screens_carry_the_sample_data_caption() -> None:
+    rules = {r.pattern: r for r in load_brand(REAL_BRAND).screens}
+    assert rules["archive-*.png"].caption_must_include == ["Sample data from test footage"]
+    assert rules["alerts-recently-handled-*.png"].caption_must_include == [
+        "Sample data from test footage"
+    ]
+    for name in ("archive-month-navy", "archive-month-control-room", "archive-day-navy",
+                 "alerts-recently-handled-navy"):  # fmt: skip
+        assert (SCREENS / f"{name}.png").is_file(), name

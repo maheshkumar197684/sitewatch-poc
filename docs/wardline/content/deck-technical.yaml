@@ -50,6 +50,9 @@ footnotes:
   runbook_stack:
     title: "Wardline test results, measured on the reference stack, 2026-12-22/23"
     path: docs/demo-runbook.md
+  console_settings:
+    title: "Wardline console software, console windows by package and archive retention"
+    path: src/sitewatch/console/settings.py
 title_notes: >-
   This session is for the people who will review Wardline before it goes on your network. I'll
   cover the architecture, what crosses your network, the hardware, where data is kept, and the
@@ -200,13 +203,16 @@ slides:
         - [Recordings with motion, Site box, "3 days[^frigate]"]
         - [Recordings without motion, Site box, "Not kept[^frigate]"]
         - [Frigate snapshots, Site box, "14 days[^frigate]"]
-        - ["Incident snapshot, clip, audit trail", Console, No automatic expiry in this release]
+        - ["Incident snapshot, clip", Console, "12 or 24 hours in the console, then 2 years in the archive[^console_settings]"]
+        - [Audit trail, Console, "2 years[^console_settings]"]
         - [Phone alert snapshot, Push server, "At most 1 hour[^push]"]
     notes: >-
       Recorded video stays on site; only each incident's short clip goes to the console. The
       console holds what an operator needs to handle an incident: its snapshot and that clip.
-      No automatic expiry in this release: incident snapshots, clips and audit entries stay on
-      the console until removed. Retention on the site box is set in the Frigate configuration
+      Handled incidents stay in the console for 12 or 24 hours, depending on the package, then
+      move to the archive. The archive keeps them for 2 years, then removes them. Audit entries
+      are removed after 2 years too, and open or escalated incidents stay in the console until
+      someone handles them. For disk planning, watch Space used on the Archive page. Retention on the site box is set in the Frigate configuration
       and can be changed for each deployment. These are the shipped defaults. Alert and
       detection recordings are also kept for 3 days. Continuous retention is set to 0 days, so
       recordings without motion are not kept. Live pictures stay in console memory and are
@@ -266,6 +272,7 @@ slides:
       onboarding. The call list is an operating procedure of our monitoring center, not a screen
       in the product. Wardline Alert uses the starting rules for your site type, set up by our
       team. Wardline Pro and Guarded add custom zones and rules, also configured by our team.
+      Each package sets the console window, which Wardline can adjust for each site.
       Contact us for pricing for each package.
 
   - title: Coming soon

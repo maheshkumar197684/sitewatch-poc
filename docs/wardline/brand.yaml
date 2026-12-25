@@ -70,7 +70,9 @@ features:
     status: coming_soon
     summary: draw zones and change rules yourself; today Wardline configures them for you.
 
-# Every package shows pricing_label; no prices.
+# Every package shows pricing_label; no prices. The console window line of each package is how
+# long handled incidents stay on the Alerts page before they move to the archive; it matches
+# PACKAGE_WINDOWS in src/sitewatch/console/settings.py (tests/docs/test_catalogues.py).
 packages:
   - key: alert
     name: Wardline Alert
@@ -80,6 +82,7 @@ packages:
       - AI person and vehicle detection on existing cameras
       - Phone alerts with a photo
       - The Wardline console
+      - 12-hour console window, adjustable by Wardline
       - Incident history
   - key: pro
     name: Wardline Pro
@@ -87,16 +90,17 @@ packages:
     summary: Everything in Wardline Alert, plus live views, an audit trail and multiple sites.
     includes:
       - Everything in Wardline Alert
+      - 24-hour console window, adjustable by Wardline
       - "{{feature:live_cameras}} today; {{feature:live_video}}"
-      - Audit trail
+      - Audit trail and multiple sites
       - Custom zones and rules, configured for you
-      - Multiple sites
   - key: guarded
     name: Wardline Guarded
     mode: Fully monitored
     summary: Everything in Wardline Pro, plus our operators watching around the clock.
     includes:
       - Everything in Wardline Pro
+      - 24-hour console window, adjustable by Wardline
       - Our operators watching around the clock
       - We call you or the police, following your call list
 
@@ -128,3 +132,8 @@ screens:
     caption_must_include: ["available after your pilot"]
   - pattern: "next-phase-*.png"
     caption_must_include: ["Next phase (design preview)", "Coming soon"]
+  # The Archive and the Recently handled list are captured with seeded sample incidents.
+  - pattern: "archive-*.png"
+    caption_must_include: ["Sample data from test footage"]
+  - pattern: "alerts-recently-handled-*.png"
+    caption_must_include: ["Sample data from test footage"]

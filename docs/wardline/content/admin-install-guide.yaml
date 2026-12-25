@@ -10,7 +10,8 @@ edition: technical
 title: Wardline admin and installation guide
 subtitle: >-
   Install and run the Wardline site box and console: requirements, cameras, network, settings,
-  sites and rules, phone alerts, updates, backups and troubleshooting.
+  sites and rules, console windows and the archive, phone alerts, updates, backups and
+  troubleshooting.
 formats: [pdf, docx]
 contents: true
 footnotes:
@@ -92,6 +93,12 @@ footnotes:
   health:
     title: "Wardline reference configuration, Frigate health check (when Frigate counts as healthy)"
     path: config/frigate/healthcheck.py
+  console_settings:
+    title: "Wardline console software, console windows by package and archive retention"
+    path: src/sitewatch/console/settings.py
+  archive_audit:
+    title: "Wardline console software, archive access and its audit entries"
+    path: src/sitewatch/console/operator_api.py
 sections:
   - heading: About this guide
     body: |
@@ -125,7 +132,7 @@ sections:
         - ["`frigate`", "Reads each camera's sub-stream over RTSP, detects people and vehicles, and keeps recordings and snapshots on the site box.", Always]
         - ["`mosquitto`", Carries Frigate's events to the site agent. Requires a login and is not published to the host., Always]
         - ["`site-agent`", "Applies the site's rules, gives each detection a verdict and sends incidents, snapshots, clips and heartbeats to the console through its outbox.", Always]
-        - ["`console`", "Stores incidents, snapshots, clips and the audit trail, and serves the operator pages.", Always]
+        - ["`console`", "Stores incidents, snapshots, clips and the audit trail, moves handled incidents to the archive, and serves the operator pages.", Always]
         - ["`ntfy`", Self-hosted push server for phone alerts., "`notify`"]
         - ["`ollama`, `enricher`", "Optional AI descriptions from a local vision model. Never on the alert path.", "`enrich`"]
         - ["`mediamtx`, `sim`", "Simulated cameras for demonstrations. Not used with real cameras.", "`demo`"]
@@ -150,7 +157,8 @@ sections:
 
       Frigate runs under a memory cap, set by `FRIGATE_MEM_LIMIT`, 2560 MB by default. Leave at
       least 1.5 GB for the operating system, the site agent and the console.[^readme_memory]
-      Size the disk for the recording retention (see "Where data is kept").
+      Size the disk for the recording retention (see "Where data is kept"). For the console's
+      archive, watch Space used on the Archive page.
     table:
       columns: [Site box, Detection streams, Notes]
       rows:
@@ -219,8 +227,8 @@ sections:
 
       ```
       DATA=/srv/cctv-data      # the same folder as SITEWATCH_DATA_DIR in .env
-      sudo mkdir -p "$DATA"/{db,media,outbox,results,clips,ntfy,frigate}
-      sudo chown 10001:10001 "$DATA"/{db,media,outbox,results,clips}
+      sudo mkdir -p "$DATA"/{db,media,archive,outbox,results,clips,ntfy,frigate}
+      sudo chown 10001:10001 "$DATA"/{db,media,archive,outbox,results,clips}
       sudo chown 1000:1000 "$DATA"/ntfy
       ```
 
@@ -512,6 +520,39 @@ sections:
       `key_hash` cannot send anything.[^console_sites] After the first key, edit `sites.yaml`
       itself: the example file is copied only while `sites.yaml` does not exist.[^cli]
 
+  - heading: Console window and package
+    level: 3
+    body: |
+      Each site in `sites.yaml` also sets its console window: how long a handled incident stays
+      on the Alerts page, under Recently handled, before it moves to the archive. Handled
+      incidents stay in the console for 12 or 24 hours, depending on the package, then move to
+      the archive. The archive keeps them for 2 years, then removes them.[^console_settings]
+      Open and escalated incidents never move, however old they are.
+    table:
+      columns: [Field, Valid values, Meaning]
+      rows:
+        - ["`package`", "`alert`, `pro` or `guarded`", "The customer's package. It sets the window: `alert` 12 hours, `pro` and `guarded` 24 hours.[^console_settings]"]
+        - ["`live_window_hours`", "`12` or `24`, written without quotes", "Overrides the package's window for this site.[^console_settings]"]
+  - heading: Example console window
+    level: 3
+    body: |
+      A site with neither field gets 24 hours. Any other value is not used: the site keeps its
+      package's window, or 24 hours.[^console_settings] The console pages do not flag a wrong
+      value, so check the file after each change. The console reads `sites.yaml` when it
+      starts, so apply a change with `docker compose restart console`. The archive then moves
+      handled incidents by the new window on its next pass.
+
+      ```
+      sites:
+        - site_id: construction-b
+          name: Construction B
+          site_type: construction
+          timezone: America/Denver
+          package: alert
+          live_window_hours: 24
+          key_hash: "<key-hash>"
+      ```
+
   - heading: How changes take effect
     level: 2
     body: |
@@ -739,6 +780,10 @@ sections:
       This release has no backup command. Wardline support agrees on the backup method and
       schedule with you. This section lists what holds data.
 
+      Every backup of the console must include `archive/` together with `db` and `media`
+      under `SITEWATCH_DATA_DIR`. The database holds the archive's records, and `archive/`
+      holds its snapshots and clips; one without the other is not a usable copy.
+
   - heading: Where data is kept
     level: 2
     table:
@@ -748,6 +793,7 @@ sections:
         - ["`config/console/sites.yaml`", The hash of each site key]
         - ["`config/sites/`, `config/rules/templates/`, `config/frigate/`", "Sites, rules, cameras and zones"]
         - ["`db` and `media` under `SITEWATCH_DATA_DIR`", "The console: incidents, snapshots, clips and the audit trail"]
+        - ["`archive` under `SITEWATCH_DATA_DIR`", "The archive: the snapshots and clips of handled incidents after their console window, in folders by site and date. The console sees it as `${SITEWATCH_DATA_DIR}/archive`[^compose]"]
         - ["`outbox` under `SITEWATCH_DATA_DIR`", "The site agent's queue of items not yet delivered"]
         - ["`frigate` under `SITEWATCH_DATA_DIR`", "Frigate's recordings and snapshots"]
         - ["`ntfy` under `SITEWATCH_DATA_DIR`", "The push server's accounts, messages and photos, which expire"]
@@ -756,9 +802,16 @@ sections:
   - heading: Retention
     level: 2
     body: |
-      No automatic expiry in this release: incident snapshots, clips and audit entries stay on
-      the console until removed. Recorded video stays on the site box, set in the Frigate
-      settings file. The shipped defaults keep recordings with motion for 3 days, keep no
+      Handled incidents stay in the console for 12 or 24 hours, depending on the package, then
+      move to the archive. The archive keeps them for 2 years, then removes them, with their
+      snapshots and clips. Audit entries are removed after 2 years too.[^console_settings] Open
+      and escalated incidents stay on the Alerts page until they are handled. Each move and
+      each removal is recorded in the audit trail.
+
+      There is no fixed disk figure for the archive: it depends on how many incidents your
+      sites raise. For disk planning, watch Space used on the Archive page.
+
+      Recorded video stays on the site box, set in the Frigate settings file. The shipped defaults keep recordings with motion for 3 days, keep no
       recordings without motion, and keep Frigate's snapshots for 14 days.[^frigate] Phone
       alert photos are deleted after at most 1 hour.[^push]
 
@@ -774,6 +827,10 @@ sections:
         set up with Wardline support.
       - Every response from the console carries a Content-Security-Policy, and the pages load
         no third-party scripts.[^readme_ui]
+      - Archived snapshots and clips, and evidence downloads, are served only to a signed-in
+        session. Each view of an archived incident is recorded in the audit trail, at most once
+        for each account and incident every 10 minutes, and so is every evidence
+        download.[^archive_audit]
 
   - heading: Troubleshooting
     new_page: true
@@ -789,6 +846,7 @@ sections:
         - ["`docker compose` stops with \"set … in .env\"", "A required setting is empty, for example `SITEWATCH_SESSION_SECRET` or `SITE_API_KEYS`.", "Fill it in `.env` (see \"Create the settings file\"), then `docker compose up -d`."]
         - ["The console fails with a folder where `sites.yaml` should be", "`config/console/sites.yaml` did not exist at the first start, so Docker created a folder.", "Remove the folder, run `uv run sitewatch new-site-key <site_id>`, then start again."]
         - ["Services cannot write their data on Linux", "The data folders were created by Docker as `root`.", "Create them and change their owners as in \"Create the data folders on Linux\"."]
+        - ["The Archive page reads \"Archive moves are failing:\" and a reason", "The console could not copy handled incidents into `archive` under `SITEWATCH_DATA_DIR`, for example because the disk is full or the folder belongs to `root`. Nothing is deleted: the incidents stay on the Alerts page.", "Free disk space, or change the folder's owner as in \"Create the data folders on Linux\". The message clears after the next pass that succeeds."]
         - ["The MQTT broker does not start", "`MQTT_PASSWORD` contains whitespace.", "Choose a password without spaces."]
         - ["A value with `$` or quotes is cut short", "Docker Compose read part of it as a variable.", "Wrap the value in single quotes in `.env`."]
 
@@ -871,7 +929,7 @@ sections:
     table:
       columns: [Setting, Meaning]
       rows:
-        - ["`SITEWATCH_DATA_DIR`", "Host folder for runtime data: recordings, the console database and media, the outbox. Not in OneDrive"]
+        - ["`SITEWATCH_DATA_DIR`", "Host folder for runtime data: recordings, the console database, media and archive, the outbox. Not in OneDrive"]
         - ["`MQTT_USER`, `MQTT_PASSWORD`", "The MQTT broker account. Secret. No whitespace in the password"]
         - ["`SITEWATCH_SESSION_SECRET`", "Signs the sign-in sessions. Secret. At least 32 characters[^env]"]
         - ["`SITEWATCH_OPERATOR_USER`", The operator user name]

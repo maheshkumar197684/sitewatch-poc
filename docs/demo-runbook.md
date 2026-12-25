@@ -59,8 +59,8 @@ as uid 10001, so the console, agent and simulator cannot write. Before the first
 
 ```bash
 DATA=/srv/cctv-data          # the SITEWATCH_DATA_DIR in .env
-sudo mkdir -p "$DATA"/{db,media,outbox,results,clips,ntfy,frigate}
-sudo chown 10001:10001 "$DATA"/{db,media,outbox,results,clips}
+sudo mkdir -p "$DATA"/{db,media,archive,outbox,results,clips,ntfy,frigate}
+sudo chown 10001:10001 "$DATA"/{db,media,archive,outbox,results,clips}
 sudo chown 1000:1000 "$DATA"/ntfy   # the ntfy container runs as 1000:1000
 ```
 

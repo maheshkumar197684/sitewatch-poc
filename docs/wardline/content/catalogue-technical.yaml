@@ -75,6 +75,12 @@ footnotes:
   runbook_stack:
     title: "Wardline test results on the reference stack, 2026-12-22/23"
     path: docs/demo-runbook.md
+  console_settings:
+    title: "Wardline console software, console windows by package and archive retention"
+    path: src/sitewatch/console/settings.py
+  archive_audit:
+    title: "Wardline console software, archive access and its audit entries"
+    path: src/sitewatch/console/operator_api.py
 sections:
   - heading: About this document
     body: |
@@ -239,9 +245,14 @@ sections:
     body: |
       Recorded video stays on site; only each incident's short clip goes to the console. The
       console holds what an operator needs to handle an incident: its snapshot and that clip.
-      No automatic expiry in this release: incident snapshots, clips and audit entries stay on
-      the console until removed. Retention on the site box is set in the Frigate configuration
-      and can be changed for each deployment. The values below are the shipped defaults.
+      Handled incidents stay in the console for 12 or 24 hours, depending on the package, then
+      move to the archive. The archive keeps them for 2 years, then removes them. Audit entries
+      are removed after 2 years too.[^console_settings] Open and escalated incidents stay in the
+      console until someone handles them. Wardline can adjust the console window for each
+      site. For disk planning, watch Space used on the Archive page.
+
+      Retention on the site box is set in the Frigate configuration and can be changed for each
+      deployment. The values below are the shipped defaults.
     table:
       columns: [Data, Where it is kept, How long]
       rows:
@@ -249,13 +260,13 @@ sections:
         - ["Recordings without motion", Site box (Frigate), "Not kept: continuous retention is set to 0 days"]
         - ["Alert and detection recordings", Site box (Frigate), "3 days"]
         - ["Frigate snapshots", Site box (Frigate), "14 days"]
-        - ["Incident snapshot and short clip", Console database and media folder, No automatic expiry in this release]
-        - ["Audit trail", Console database, No automatic expiry in this release]
+        - ["Incident snapshot and short clip", "Console database, media folder, then archive folder", "12 or 24 hours in the console, depending on the package, then 2 years in the archive"]
+        - ["Audit trail", Console database, "2 years"]
         - ["Live pictures", Console memory, Never written to disk]
         - ["{{feature:live_video}}", Relayed through the console, Never stored]
         - ["Phone alert snapshot", Push server, "At most 1 hour"]
         - ["Audio", Not captured, Never recorded]
-      source: "Sources: the Frigate settings for the site box rows[^frigate]; the push server settings for the phone alert snapshot.[^push]"
+      source: "Sources: the Frigate settings for the site box rows[^frigate]; the console settings for the console rows[^console_settings]; the push server settings for the phone alert snapshot.[^push]"
 
   - heading: Resilience and health
     body: |
@@ -286,7 +297,9 @@ sections:
         secret held in the secrets file.[^env]
       - **Audit trail.** Every incident and every operator action is recorded with its time and
         the signed-in account, together with rule changes, push delivery and AI
-        descriptions.[^enrich] Opening the live pages is recorded too.[^runbook_screens] Today
+        descriptions.[^enrich] Opening the live pages is recorded too.[^runbook_screens] So is
+        each view of an archived incident, at most once for each account and incident every 10
+        minutes, and every evidence download.[^archive_audit] Today
         each console has one operator sign-in; separate accounts come with
         {{feature:user_management}}.
       - **Browser security.** Every response carries the header Content-Security-Policy:
@@ -321,7 +334,8 @@ sections:
       not a screen in the product.
 
       Wardline Alert uses the starting rules for your site type, set up by our team. Wardline
-      Pro and Guarded add custom zones and rules, also configured by our team.
+      Pro and Guarded add custom zones and rules, also configured by our team. Each package sets
+      how long handled incidents stay in the console before they move to the archive.
     block: packages
 
   - heading: Pilot checklist for IT

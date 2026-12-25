@@ -26,7 +26,7 @@ from sitewatch.docs.prepare import Figure, Prepared, PSection, prepare
 from sitewatch.docs.render_pdf import build_html, contents_groups, outline_pages
 from sitewatch.docs.text import Bullets, Code, Note, Para, Runs, Steps
 from tests.docs.conftest import REAL_BRAND, REPO, Workspace, tiny_content
-from tests.docs.test_catalogues import HYPE, PERFORMANCE
+from tests.docs.test_catalogues import HYPE, LIFECYCLE, PERFORMANCE
 
 CONTENT = REPO / "docs" / "wardline" / "content"
 SCREENS = REPO / "docs" / "wardline" / "screens"
@@ -898,3 +898,103 @@ def test_contents_renders_as_one_list_in_css_columns(guides: dict[str, Prepared]
     assert all(g.lstrip().startswith('<div class="toc-1">') for g in groups)
     assert ".contents ol.toc { columns: 2; column-gap: 0.4in; }" in html
     assert ".contents li.toc-group { break-inside: avoid;" in html
+
+
+# --- Task A7: the incident archive ------------------------------------------------------------
+
+ARCHIVE_CHAPTER = "Find past incidents in the Archive"
+DATA_DIRS_10001 = re.compile(r'chown 10001:10001 "\$DATA"/\{([^}]*)\}')
+DATA_DIRS_MKDIR = re.compile(r'mkdir -p "\$DATA"/\{([^}]*)\}')
+
+
+def _flat(text: str) -> str:
+    return re.sub(r"\s+", " ", text)
+
+
+def test_user_guide_has_archive_chapter(guides: dict[str, Prepared]) -> None:
+    p = guides["user"]
+    index, _ = _section(p, ARCHIVE_CHAPTER)
+    assert p.sections[index].level == 1
+    end = next(
+        (i for i in range(index + 1, len(p.sections)) if p.sections[i].level == 1),
+        len(p.sections),
+    )
+    chapter = p.sections[index:end]
+    text = _flat(" ".join("".join(r.text for r in runs) for s in chapter for _, runs in _units(s)))
+    for needed in ("Week", "Month", "Year", "Show dismissed", "Download evidence", "Retry",
+                   "ALERT", "REVIEW", "Snapshot", "Clip", "History", "UTC", "zip",
+                   "Couldn't load this period.", "Archive moves are failing:", "Space used",
+                   "audit trail", "2 years"):  # fmt: skip
+        assert needed in text, needed
+    bold = {
+        r.text
+        for s in chapter
+        for b in s.blocks
+        if isinstance(b, Steps)
+        for item in b.items
+        for r in item
+        if r.bold
+    }
+    assert {"Archive", "Week", "Month", "Year", "Download evidence"} <= bold
+    shots = {f.path.name for s in chapter for f in s.all_figures}
+    assert {"archive-month-navy.png", "archive-month-control-room.png",
+            "archive-day-navy.png"} <= shots  # fmt: skip
+    # The side menu lists the Archive page, after Audit, as the console does.
+    _, menu = _section(p, "The side menu")
+    assert menu.index("Archive") > menu.index("Audit")
+
+
+def test_user_guide_recently_handled_and_read_only(guides: dict[str, Prepared]) -> None:
+    p = guides["user"]
+    index, handled = _section(p, "Recently handled")
+    handled = _flat(handled)
+    assert "acknowledged or marked a false alarm" in handled
+    assert "read-only" in handled
+    names = {f.path.name for f in p.sections[index].all_figures}
+    assert "alerts-recently-handled-navy.png" in names
+    _, escalated = _section(p, "Follow up an escalated incident")
+    escalated = _flat(escalated)
+    assert "12 hours" not in escalated and "drops off" not in escalated
+    assert "until it is handled" in escalated
+    all_text = _flat(_all_text(p))
+    assert "Handled incidents (acknowledged or false alarm) are read-only" in all_text
+    assert LIFECYCLE in all_text
+
+
+def test_admin_guide_documents_window_fields_and_archive_backup(
+    guides: dict[str, Prepared],
+) -> None:
+    admin = guides["admin"]
+    text = _flat(_all_text(admin))
+    assert "No automatic expiry" not in text
+    assert LIFECYCLE in _flat(_all_prose(admin))
+    # The console's site list: package and live_window_hours, with their valid values.
+    fields, sites = _section(admin, "Console window and package")
+    example, example_text = _section(admin, "Example console window")
+    assert admin.sections[fields - 1].heading == "The console's site list"
+    assert example == fields + 1
+    sites = _flat(sites + " " + example_text)
+    for needed in ("package", "live_window_hours", "alert", "pro", "guarded", "12 or 24",
+                   "docker compose restart console"):  # fmt: skip
+        assert needed in sites, needed
+    # The archive folder, its owner, backups and disk planning.
+    assert "${SITEWATCH_DATA_DIR}/archive" in text
+    _, folders = _section(admin, "Create the data folders on Linux")
+    made, owned = DATA_DIRS_MKDIR.search(folders), DATA_DIRS_10001.search(folders)
+    assert made and owned
+    assert "archive" in made.group(1).split(",") and "archive" in owned.group(1).split(",")
+    _, backups = _section(admin, "Backups and data")
+    assert "archive/" in backups
+    assert "watch Space used on the Archive page" in text
+    assert not re.search(r"\d+\s*(?:GB|MB|TB) (?:per|a|of) (?:day|month|year|camera)", text)
+
+
+def test_every_linux_data_folder_list_includes_archive() -> None:
+    """README, the runbook and the admin guide create and hand over the same folders."""
+    for path in (REPO / "README.md", REPO / "docs" / "demo-runbook.md", ADMIN):
+        text = path.read_text(encoding="utf-8")
+        made = DATA_DIRS_MKDIR.search(text)
+        owned = DATA_DIRS_10001.search(text)
+        assert made and owned, path.name
+        assert "archive" in made.group(1).split(","), path.name
+        assert "archive" in owned.group(1).split(","), path.name

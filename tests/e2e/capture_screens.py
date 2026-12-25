@@ -4,9 +4,15 @@
 
 Starts a throwaway console (temp dir, a free local port), seeds a clean, realistic night through
 the real ingest API, renders synthetic CCTV pictures with Chromium, signs in and writes
-`<page>-navy.png` and `<page>-control-room.png` for: login, alerts (plus new alert, false alarm
-and escalated), live cameras, live video, noise, results, audit and each next-phase tab.
+`<page>-navy.png` and `<page>-control-room.png` for: login, alerts (plus new alert, false alarm,
+escalated and recently handled), live cameras, live video, noise, results, audit, each next-phase
+tab, and the Archive (month view and one day with an incident open).
 Nothing touches data/, .env, Docker or the demo stack's ports.
+
+The Archive's December is seeded through the repository: incidents received and handled on
+earlier nights (the fake clock is set back for each, so every time stays true), then moved by one
+real archive pass. The night's incidents are handled minutes before their screenshots, well
+inside the live window, so they stay on the Alerts page under Recently handled.
 
 The data is this script's own: no e2e test fixtures (they carry XSS probe strings), and every
 page's visible text is checked for markup or test residue before its screenshot is kept.
@@ -23,19 +29,25 @@ import sys
 import tempfile
 import uuid
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 import httpx
 import yaml
 from playwright.sync_api import Browser, Page, Route, expect, sync_playwright
 
+from sitewatch.console.archive import ArchiveMover
+from sitewatch.console.db import Outcome, Repository
+from sitewatch.contracts import Verdict
 from tests.e2e.support import (
     ENRICHER_KEY,
     OPERATOR_PASSWORD,
     OPERATOR_USER,
     REPO_ROOT,
+    SITES,
     Ingest,
     LiveServer,
     live_server,
@@ -64,6 +76,14 @@ FACTS_JS = """() => {
     results_empty: !!q("[data-testid=results-empty]"),
     scorecard: !!q("[data-testid=results-sample]") || !!q("[data-testid^=target-]"),
     config_error: !!q(".config-error"),
+    handled: [...document.querySelectorAll("[data-testid=handled-row]")]
+      .map(r => r.innerText.replace(/\\s+/g, " ").trim()),
+    badges: document.querySelectorAll("#calendar .vchip").length,
+    archive_banner: !!q("#archive-banner") && !q("#archive-banner").hidden,
+    day_rows: document.querySelectorAll("[data-testid=day-row]").length,
+    archive_detail: q("#archive-detail") ? q("#archive-detail").innerText : "",
+    buttons: [...document.querySelectorAll("button")].filter(b => b.offsetParent)
+      .map(b => b.innerText.trim()),
     banner_in_view: inView(".mockup-banner"),
     find_status_in_view: inView(".find-status.is-failed"),
   };
@@ -433,6 +453,26 @@ def capture_alerts(page: Page, ingest: Ingest, new_id: Ids, pace: Pacer, out: Pa
     expect(page.get_by_test_id("escalated-row")).to_have_count(1)
     page.wait_for_timeout(300)
     shot(page, out, "alerts-escalated", look)
+    # Recently handled: acknowledged and false-alarm incidents stay in view, read-only, until
+    # their site's window has passed. Both were handled just now, well inside the window.
+    pace(50)
+    rows.filter(has_text="wh_door").click()
+    page.get_by_role("button", name="Acknowledge").click()
+    expect(page.get_by_test_id("action-feedback")).to_contain_text("Acknowledged")
+    pace(65)
+    rows.filter(has_text="Retail C").click()
+    expect(page.get_by_test_id("detail")).to_contain_text("possible person, low confidence")
+    page.get_by_role("button", name="False alarm").click()
+    page.get_by_label("Reason").select_option("lights/shadows")
+    page.get_by_label("Details (optional)").fill(
+        "Headlight glare on the entrance glass from a passing car; nobody on camera."
+    )
+    page.get_by_role("button", name="Confirm").click()
+    expect(page.get_by_test_id("action-feedback")).to_contain_text("False alarm recorded")
+    expect(page.get_by_test_id("handled-row")).to_have_count(2)
+    expect(page.get_by_role("button", name="Acknowledge")).to_be_hidden()
+    page.wait_for_timeout(300)
+    shot(page, out, "alerts-recently-handled", look)
 
 
 def capture_live(page: Page, srv: LiveServer, frames: dict[tuple[str, str], bytes],
@@ -509,6 +549,165 @@ def capture_next_phase(page: Page, url: str, out: Path, look: str) -> None:
     shot(page, out, "next-phase-find-cameras", look)
 
 
+# Earlier nights in December, for the Archive: (site-local day, local time, site, camera, verdict,
+# rule ids, reasons, picture, handling). Handling: "ack", "esc" (escalated, then acknowledged)
+# or a false-alarm reason; DISMISSED incidents close themselves on arrival. Every one was handled
+# more than a day before the capture's "now", so one archive pass moves them all. Warehouse A's
+# yard camera stays out: the Zones mockup uses its newest live-page frame.
+ZONES = {sid: tz for sid, _name, _type, tz in SITES}
+ARCHIVE_DAY = "2026-12-12"  # the day the archive-day screenshot opens
+ARCHIVE_OPEN = ("construction-b", "con_yard", "21:14:08")  # the incident it opens
+PERSON = {"kind": "person", "box": [560, 250, 110, 240]}
+ARCHIVE_NIGHTS: list[tuple[str, str, str, str, str, list[str], list[str], dict[str, Any], str]] = [
+    ("2026-12-01", "22:41:37", "warehouse-a", "wh_door", "ALERT", ["WH-03"],
+     ["person lingering at door after hours"], PERSON, "ack"),
+    ("2026-12-02", "23:05:12", "retail-c", "ret_entrance", "REVIEW", [],
+     ["possible person, low confidence"], {"kind": "glare", "box": [470, 300, 300, 170]},
+     "lights/shadows"),
+    ("2026-12-03", "20:18:54", "construction-b", "con_gate", "REVIEW", [],
+     ["person, no matching rule"], PERSON, "authorized person"),
+    ("2026-12-05", "01:52:20", "construction-b", "con_yard", "ALERT", ["CON-02"],
+     ["vehicle in equipment yard after hours"], {"kind": "car", "box": [420, 380, 420, 190]},
+     "esc"),
+    ("2026-12-06", "22:07:45", "warehouse-a", "wh_dock", "REVIEW", [],
+     ["person, no matching rule"], PERSON, "authorized person"),
+    ("2026-12-08", "23:33:02", "retail-c", "ret_rear", "ALERT", ["RET-01"],
+     ["person inside the store after close"], PERSON, "ack"),
+    ("2026-12-09", "21:26:31", "construction-b", "con_yard", "REVIEW", [],
+     ["possible person, low confidence"], {"kind": "bird", "box": [700, 200, 90, 60]},
+     "animal"),
+    ("2026-12-10", "02:15:49", "warehouse-a", "wh_door", "ALERT", ["WH-01"],
+     ["person on site after hours"], PERSON, "ack"),
+    ("2026-12-10", "19:58:16", "retail-c", "ret_entrance", "DISMISSED", [],
+     ["Car parked, not in a monitored zone"], {"kind": "car", "box": [420, 380, 420, 190]}, ""),
+    ("2026-12-12", "21:14:08", "construction-b", "con_yard", "ALERT", ["CON-01"],
+     ["person in equipment yard after hours", "in zone equipment_yard for 9 s"], PERSON, "esc"),
+    ("2026-12-12", "22:02:37", "warehouse-a", "wh_dock", "REVIEW", [],
+     ["person, no matching rule"], PERSON, "authorized person"),
+    ("2026-12-12", "22:31:05", "warehouse-a", "wh_door", "ALERT", ["WH-03"],
+     ["person lingering at door after hours"], PERSON, "ack"),
+    ("2026-12-12", "23:47:51", "retail-c", "ret_entrance", "REVIEW", [],
+     ["possible person, low confidence"], {"kind": "glare", "box": [470, 300, 300, 170]},
+     "lights/shadows"),
+    ("2026-12-12", "20:40:22", "construction-b", "con_gate", "DISMISSED", [],
+     ["Animal (cat), not a person"], {"kind": "bird", "box": [880, 520, 90, 60]}, ""),
+    ("2026-12-14", "00:38:44", "construction-b", "con_gate", "ALERT", ["CON-01"],
+     ["person in perimeter after hours"], PERSON, "ack"),
+    ("2026-12-15", "22:12:09", "warehouse-a", "wh_dock", "ALERT", ["WH-02"],
+     ["vehicle at the loading dock"], {"kind": "car", "box": [420, 380, 420, 190]}, "ack"),
+    ("2026-12-16", "23:19:40", "retail-c", "ret_entrance", "REVIEW", [],
+     ["possible person, low confidence"], PERSON, "other"),
+    ("2026-12-17", "20:51:13", "construction-b", "con_yard", "ALERT", ["CON-01"],
+     ["person in equipment yard after hours"], PERSON, "esc"),
+    ("2026-12-18", "03:04:27", "warehouse-a", "wh_door", "REVIEW", [],
+     ["person, no matching rule"], {"kind": "bird", "box": [700, 200, 90, 60]}, "animal"),
+    ("2026-12-19", "21:45:56", "retail-c", "ret_rear", "ALERT", ["RET-01"],
+     ["person inside the store after close"], PERSON, "ack"),
+]  # fmt: skip
+ESCALATION_NOTE = "Called site supervisor; patrol checked the yard and found it clear."
+
+
+@dataclass
+class Archived:
+    ids: list[str]
+    opened: str  # the incident the archive-day screenshot opens
+
+
+def _set_clock(srv: LiveServer, when: datetime) -> None:
+    srv.clock._now = when  # pyright: ignore[reportPrivateUsage]  # the fake clock goes back
+
+
+def _act(srv: LiveServer, iid: str, seen: Verdict, after_s: float, action: str, status: str,
+         note: str = "", reason: str | None = None) -> None:  # fmt: skip
+    """A guard action through the repository, `after_s` seconds after the last one."""
+    _set_clock(srv, srv.clock.now() + timedelta(seconds=after_s))
+    repo: Repository = srv.app.state.repo
+    outcome, _ = repo.apply_guard_action(
+        iid, action=action, new_status=status, actor=OPERATOR_USER, note=note, reason=reason,
+        seen_verdict=seen,
+    )  # fmt: skip
+    assert outcome is Outcome.OK, (iid, action, outcome)
+
+
+def seed_archive(srv: LiveServer, ingest: Ingest, browser: Browser, new_id: Ids) -> Archived:
+    """Earlier December nights, received and handled at their own times, then archived by one
+    real archive pass. The fake clock returns to where it was."""
+    start = srv.clock.now()
+    events: list[tuple[datetime, tuple[Any, ...]]] = []
+    for row in ARCHIVE_NIGHTS:
+        day, at, site = row[0], row[1], row[2]
+        local = datetime.fromisoformat(f"{day}T{at}").replace(tzinfo=ZoneInfo(ZONES[site]))
+        events.append((local.astimezone(UTC), row))
+    events.sort(key=lambda e: e[0])
+    ids: list[str] = []
+    opened = ""
+    for i, (when, (_day, at, site, cam, verdict, rules, reasons, pic, how)) in enumerate(events):
+        duration = 9 + i % 5
+        _set_clock(srv, when + timedelta(seconds=duration + 3))  # received as the event ends
+        iid = ingest.incident(
+            new_id(),
+            site=site,
+            camera=cam,
+            verdict=verdict,
+            ago_s=duration + 3,
+            duration_s=duration,
+            rule_ids=rules,
+            reasons=reasons,
+            labels=["car" if pic["kind"] == "car" else "person"],
+            top_score=0.9 if verdict == "ALERT" else 0.64,
+        )
+        ids.append(iid)
+        if (site, cam, at) == ARCHIVE_OPEN:
+            opened = iid
+        label = ("car" if pic["kind"] == "car" else "person") + (" 90%" if verdict == "ALERT"
+                                                                  else " 64%")  # fmt: skip
+        color = {"ALERT": "#ff3b30", "REVIEW": "#ffcc00"}.get(verdict, "#8e8e93")
+        ingest.media(iid, "snapshot", snapshot(browser, seed=40 + i, kind=pic["kind"],
+                     box=pic["box"], label=label, boxColor=color, lampX=300 + 60 * i % 800,
+                     osd=f"{OSD[site]}  {cam}"), site=site)  # fmt: skip
+        if verdict == "DISMISSED":
+            continue
+        seen = Verdict(verdict)
+        if how == "esc":
+            _act(srv, iid, seen, 140, "escalate", "escalated", note=ESCALATION_NOTE)
+            _act(srv, iid, seen, 1460, "acknowledge", "acknowledged")
+        elif how == "ack":
+            _act(srv, iid, seen, 95, "acknowledge", "acknowledged")
+        else:
+            _act(srv, iid, seen, 80, "false_alarm", "false_alarm", reason=how)
+    _set_clock(srv, start)
+    mover: ArchiveMover = srv.app.state.archive
+    result = mover.run_pass()
+    assert (result.moved, result.failed) == (len(ids), 0), result
+    assert opened
+    return Archived(ids=ids, opened=opened)
+
+
+def capture_archive(page: Page, url: str, archived: Archived, out: Path, look: str) -> None:
+    """The Archive in Month view, then one day with an archived incident open (read-only)."""
+    page.goto(f"{url}/archive")
+    expect(page.get_by_role("button", name="Month", exact=True)).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    expect(page.locator("#calendar .vchip").first).to_be_visible()
+    expect(page.get_by_test_id("space-used")).not_to_have_text("Space used: –")
+    page.wait_for_load_state("networkidle")
+    shot(page, out, "archive-month", look)
+    page.locator(f'#calendar [data-day="{ARCHIVE_DAY}"]').click()
+    rows = page.get_by_test_id("day-row")
+    expect(rows).to_have_count(4)
+    rows.filter(has_text="con_yard").click()
+    detail = page.get_by_test_id("archive-detail")
+    expect(detail).to_contain_text(archived.opened)
+    expect(detail).to_contain_text("Download evidence")
+    page.wait_for_function(
+        "() => { const i = document.querySelector('#archive-detail img');"
+        " return i && i.complete && i.naturalWidth > 0; }"
+    )
+    page.wait_for_load_state("networkidle")
+    shot(page, out, "archive-day", look)
+
+
 def capture_look(browser: Browser, out: Path, look: str) -> None:
     with (
         tempfile.TemporaryDirectory() as tmp,
@@ -519,6 +718,7 @@ def capture_look(browser: Browser, out: Path, look: str) -> None:
             raise RuntimeError(f"capture server landed on reserved port {port}")
         new_id = Ids()
         ingest = Ingest(srv.url, srv.clock)
+        archived = seed_archive(srv, ingest, browser, new_id)
         night = seed_night(ingest, browser, new_id)
         # As the optional enricher would: the service-key description route.
         httpx.put(
@@ -561,6 +761,8 @@ def capture_look(browser: Browser, out: Path, look: str) -> None:
         capture_live(page, srv, frames, out, look)
         pace(40)
         capture_next_phase(page, srv.url, out, look)
+        pace(45)
+        capture_archive(page, srv.url, archived, out, look)
         ctx.close()
         ingest.close()
 
