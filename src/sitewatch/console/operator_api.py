@@ -196,9 +196,11 @@ def media_response(
     media = _repo(request).get_media(incident_id, kind)
     if media is None:
         raise HTTPException(status_code=404, detail="media not found")
-    root = Path(request.app.state.media_dir).resolve()
+    # Live media sits under media_dir, archived media under archive_dir (A2); nothing else.
+    roots = [Path(request.app.state.media_dir).resolve()]
+    roots.append(Path(request.app.state.archive_dir).resolve())
     path = Path(media.path).resolve()
-    if not path.is_relative_to(root) or not path.is_file():
+    if not any(path.is_relative_to(r) and path != r for r in roots) or not path.is_file():
         raise HTTPException(status_code=404, detail="media not found")
     return FileResponse(
         path,

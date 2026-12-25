@@ -57,6 +57,11 @@ CREATE TABLE IF NOT EXISTS pushes (
     next_attempt_at TEXT NOT NULL, updated_at TEXT NOT NULL, last_status TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_pushes_due ON pushes(state, next_attempt_at);
+-- Incident archive (A2): a file left behind after the DB switched an incident's media to its
+-- new home (archive, or back to media/ on a return). Deleted by the next mover pass.
+CREATE TABLE IF NOT EXISTS archive_leftovers (
+    incident_id TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY (incident_id, path)
+);
 CREATE TABLE IF NOT EXISTS audit (
     id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, actor TEXT NOT NULL,
     action TEXT NOT NULL, incident_id TEXT, detail_json TEXT NOT NULL
@@ -239,6 +244,7 @@ class Repository:
         self._clock = clock
         self._site_timezones: dict[str, str] = dict(site_timezones or {})
         self._audit_listener: Callable[[dict[str, Any]], None] | None = None
+        self._return_listener: Callable[[list[str]], None] | None = None
         if str(db_path) != ":memory:":
             Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
@@ -289,6 +295,11 @@ class Repository:
     def set_audit_listener(self, listener: Callable[[dict[str, Any]], None] | None) -> None:
         """Called (outside the DB lock) with every audit row after it is committed."""
         self._audit_listener = listener
+
+    def set_return_listener(self, listener: Callable[[list[str]], None] | None) -> None:
+        """Called (outside the DB lock, after commit) with the ids of archived incidents that a
+        late upsert reopened, so their files can move back to media/ (the archive mover)."""
+        self._return_listener = listener
 
     def _audit_locked(
         self,
@@ -422,11 +433,12 @@ class Repository:
             "demo_time": int(inc.demo_time),
         }
         entries: list[dict[str, Any]] = []
+        returned: list[str] = []
         actor = f"system:{inc.site_id}"
         with self._lock, self._conn:
             row = self._conn.execute(
-                "SELECT seq, verdict, status, first_alert_received_at, site_id, clock_skew "
-                "FROM incidents WHERE incident_id=?",
+                "SELECT seq, verdict, status, first_alert_received_at, site_id, clock_skew, "
+                "archived_at FROM incidents WHERE incident_id=?",
                 (inc.incident_id,),
             ).fetchone()
             owner = row["site_id"] if row is not None else self._media_owner_locked(inc.incident_id)
@@ -464,7 +476,9 @@ class Repository:
             elif inc.seq <= row["seq"]:
                 return UpsertResult.STALE, False
             else:
-                result = self._update_incident_locked(inc, row, values, received_at, entries)
+                result = self._update_incident_locked(
+                    inc, row, values, received_at, entries, returned
+                )
             if claim_push and result is UpsertResult.APPLIED:
                 claimed = self._claim_push_locked(inc.incident_id, received_at)
             if clamped:
@@ -475,6 +489,8 @@ class Repository:
                     )
                 )
         self._notify(entries)
+        if returned and self._return_listener is not None:
+            self._return_listener(returned)
         return result, claimed
 
     def _update_incident_locked(
@@ -484,6 +500,7 @@ class Repository:
         values: dict[str, Any],
         received_at: datetime,
         entries: list[dict[str, Any]],
+        returned: list[str],
     ) -> UpsertResult:
         old_verdict = Verdict(row["verdict"])
         verdict = max_verdict(old_verdict, inc.verdict)
@@ -508,6 +525,11 @@ class Repository:
             f"UPDATE incidents SET {', '.join(f'{c}=?' for c in sets)} WHERE incident_id=?",
             [*params, inc.incident_id],
         )
+        if row["archived_at"] is not None and status not in HANDLED_STATUSES:
+            # A late upsert reopened an archived incident: it returns to the live queue in this
+            # same transaction; its files move back to media/ after commit (return listener).
+            self.unarchive_locked(inc.incident_id, inc.site_id, row["status"], received_at, entries)
+            returned.append(inc.incident_id)
         if reopened_from is not None:
             detail = {
                 "previous_status": reopened_from,
@@ -931,6 +953,196 @@ class Repository:
                 "SELECT site_id FROM incident_media WHERE incident_id=? LIMIT 1", (incident_id,)
             ).fetchone()
         return None if r is None else r["site_id"]
+
+    # --- incident archive (A2) ------------------------------------------------------
+    def unarchive_locked(
+        self,
+        incident_id: str,
+        site_id: str,
+        previous_status: str,
+        at: datetime,
+        entries: list[dict[str, Any]],
+    ) -> None:
+        """Return an archived incident to the live queue. Caller holds the lock and the
+        transaction (the reopening upsert). Media rows keep pointing at the archive files, which
+        stay servable until the mover has copied them back to media/ (return_to_live)."""
+        self._conn.execute(
+            "UPDATE incidents SET archived_at=NULL WHERE incident_id=?", (incident_id,)
+        )
+        detail = {"previous_status": previous_status}
+        entries.append(
+            self._audit_locked(f"system:{site_id}", "archive returned", incident_id, detail, at)
+        )
+
+    def due_for_archive(
+        self,
+        now: datetime,
+        windows: Mapping[str, int],
+        default_hours: int,
+        limit: int = 200,
+    ) -> list[StoredIncident]:
+        """Handled, not archived incidents whose handled_at + the site's window <= now. A site
+        missing from `windows` uses `default_hours`. Oldest handled first."""
+        sql = (
+            "SELECT * FROM incidents WHERE archived_at IS NULL AND handled_at IS NOT NULL "
+            f"AND status IN ({','.join('?' * len(HANDLED_STATUSES))}) AND handled_at <= "
+        )
+        params: list[Any] = sorted(HANDLED_STATUSES)
+        items = sorted(windows.items())
+        if items:
+            sql += "CASE site_id " + " ".join("WHEN ? THEN ?" for _ in items) + " ELSE ? END"
+            for site_id, hours in items:
+                params += [site_id, _ts(now - timedelta(hours=hours))]
+        else:
+            sql += "?"
+        params.append(_ts(now - timedelta(hours=default_hours)))
+        sql += " ORDER BY handled_at, incident_id LIMIT ?"
+        params.append(limit)
+        with self._lock:
+            rows = self._conn.execute(sql, params).fetchall()
+        return [_row_to_incident(r) for r in rows]
+
+    def list_media(self, incident_id: str) -> list[StoredMedia]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM incident_media WHERE incident_id=? ORDER BY kind", (incident_id,)
+            ).fetchall()
+        return [
+            StoredMedia(r["incident_id"], r["kind"], r["site_id"], r["path"], r["bytes"])
+            for r in rows
+        ]
+
+    def _switch_media_locked(self, incident_id: str, kind: str, new_path: str) -> None:
+        """Point one media row at new_path; the old file becomes a leftover to delete."""
+        r = self._conn.execute(
+            "SELECT path FROM incident_media WHERE incident_id=? AND kind=?", (incident_id, kind)
+        ).fetchone()
+        if r is None:
+            return
+        if r["path"] != new_path:
+            self._conn.execute(
+                "INSERT OR IGNORE INTO archive_leftovers (incident_id, path) VALUES (?,?)",
+                (incident_id, r["path"]),
+            )
+            self._conn.execute(
+                "UPDATE incident_media SET path=? WHERE incident_id=? AND kind=?",
+                (new_path, incident_id, kind),
+            )
+        # A file that is referenced again must never be deleted as a leftover.
+        self._conn.execute("DELETE FROM archive_leftovers WHERE path=?", (new_path,))
+
+    def mark_archived(
+        self,
+        incident_id: str,
+        paths: Mapping[str, str],
+        at: datetime,
+        *,
+        handled_at: datetime | None = None,
+    ) -> bool:
+        """One transaction: point the media rows ({kind: archive path}) at the archive copies
+        and set archived_at. False (nothing changes) if the incident is gone, already archived,
+        no longer handled, or (when given) handled again since it was selected."""
+        with self._lock, self._conn:
+            r = self._conn.execute(
+                "SELECT status, handled_at, archived_at FROM incidents WHERE incident_id=?",
+                (incident_id,),
+            ).fetchone()
+            if (
+                r is None
+                or r["archived_at"] is not None
+                or r["handled_at"] is None
+                or r["status"] not in HANDLED_STATUSES
+                or (handled_at is not None and r["handled_at"] != _ts(handled_at))
+            ):
+                return False
+            for kind, path in paths.items():
+                self._switch_media_locked(incident_id, kind, path)
+            self._conn.execute(
+                "UPDATE incidents SET archived_at=? WHERE incident_id=?", (_ts(at), incident_id)
+            )
+            return True
+
+    def set_media_path(self, incident_id: str, kind: str, old_path: str, new_path: str) -> bool:
+        """Move one media row from old_path to new_path (the old file becomes a leftover).
+        False if the row no longer points at old_path."""
+        with self._lock, self._conn:
+            r = self._conn.execute(
+                "SELECT 1 FROM incident_media WHERE incident_id=? AND kind=? AND path=?",
+                (incident_id, kind, old_path),
+            ).fetchone()
+            if r is None:
+                return False
+            self._switch_media_locked(incident_id, kind, new_path)
+            return True
+
+    def archived_with_source_left(self, limit: int = 200) -> list[tuple[str, str]]:
+        """(incident_id, stale path) pairs: files a crash left behind after the DB already
+        pointed the incident's media elsewhere (archive moves and returns alike)."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT incident_id, path FROM archive_leftovers ORDER BY incident_id, path "
+                "LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [(r["incident_id"], r["path"]) for r in rows]
+
+    def clear_leftover(self, incident_id: str, path: str) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "DELETE FROM archive_leftovers WHERE incident_id=? AND path=?", (incident_id, path)
+            )
+
+    def is_media_path_referenced(self, path: str) -> bool:
+        with self._lock:
+            r = self._conn.execute(
+                "SELECT 1 FROM incident_media WHERE path=? LIMIT 1", (path,)
+            ).fetchone()
+        return r is not None
+
+    def live_with_archived_media(self, archive_prefix: str, limit: int = 200) -> list[str]:
+        """Ids of live (not archived) incidents with a media row still under the archive
+        folder: a return to the live queue whose file move has not finished yet."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT DISTINCT m.incident_id FROM incident_media m JOIN incidents i "
+                "ON i.incident_id=m.incident_id WHERE i.archived_at IS NULL "
+                "AND substr(m.path, 1, ?)=? ORDER BY m.incident_id LIMIT ?",
+                (len(archive_prefix), archive_prefix, limit),
+            ).fetchall()
+        return [str(r["incident_id"]) for r in rows]
+
+    def due_for_removal(self, cutoff: datetime, limit: int = 200) -> list[StoredIncident]:
+        """Archived incidents first received before cutoff (now - RETENTION_DAYS)."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM incidents WHERE archived_at IS NOT NULL "
+                "AND first_received_at < ? ORDER BY first_received_at, incident_id LIMIT ?",
+                (_ts(cutoff), limit),
+            ).fetchall()
+        return [_row_to_incident(r) for r in rows]
+
+    def remove_incidents(self, incident_ids: Collection[str], at: datetime) -> int:
+        """Delete the incidents' media, push, leftover and incident rows, and write one
+        `archive removed` audit row (actor system), in one transaction. Returns rows removed."""
+        ids = list(incident_ids)
+        if not ids:
+            return 0
+        marks = ",".join("?" * len(ids))
+        with self._lock, self._conn:
+            for table in ("incident_media", "pushes", "archive_leftovers"):
+                self._conn.execute(f"DELETE FROM {table} WHERE incident_id IN ({marks})", ids)
+            n = self._conn.execute(
+                f"DELETE FROM incidents WHERE incident_id IN ({marks})", ids
+            ).rowcount
+            detail = {"count": n, "incident_ids": ids}
+            entry = self._audit_locked("system", "archive removed", None, detail, at)
+        self._notify([entry])
+        return n
+
+    def purge_audit(self, cutoff: datetime) -> int:
+        """Delete audit rows older than cutoff. Returns the number deleted."""
+        with self._lock, self._conn:
+            return self._conn.execute("DELETE FROM audit WHERE at < ?", (_ts(cutoff),)).rowcount
 
     # --- motion ------------------------------------------------------------
     def add_motion(self, batch: MotionTriggerBatch) -> int:

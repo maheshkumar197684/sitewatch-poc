@@ -1,0 +1,451 @@
+"""Task A2: archive mover, 2-year removal, late updates to archived incidents, media paths."""
+
+import asyncio
+import os
+import shutil
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from sitewatch.console import archive as archive_mod
+from sitewatch.console.archive import ArchiveMover, archive_path
+from sitewatch.console.db import Repository
+from sitewatch.console.media import store_media
+from sitewatch.contracts import IncidentUpsert, Verdict
+from tests.conftest import FakeClock, valid_incident_kwargs
+from tests.console.conftest import OPERATOR_PASSWORD
+
+T = datetime(2026, 12, 21, 23, 0, tzinfo=UTC)
+SITE = "site-a"
+IID = "inc-1"
+JPEG = b"\xff\xd8\xff\xe0" + b"0" * 100
+MP4 = b"\x00\x00\x00\x18ftypmp42" + b"0" * 200
+
+
+class Env:
+    def __init__(self, tmp_path: Path, windows: dict[str, int] | None = None) -> None:
+        self.clock = FakeClock(T)
+        self.repo = Repository(tmp_path / "db" / "console.db", self.clock)
+        self.media = tmp_path / "media"
+        self.archive = tmp_path / "archive"
+        self.windows: dict[str, int] = windows if windows is not None else {SITE: 12}
+        self.mover = ArchiveMover(self.repo, self.media, self.archive, self.clock, self.windows)
+
+    def add(
+        self,
+        iid: str = IID,
+        site: str = SITE,
+        verdict: str = "ALERT",
+        with_media: bool = True,
+        at: datetime | None = None,
+    ) -> None:
+        kw = valid_incident_kwargs(incident_id=iid, site_id=site, verdict=verdict)
+        self.repo.upsert_incident(IncidentUpsert(**kw), at or self.clock.now())
+        if with_media:
+            for kind, name, data in (("snapshot", "snapshot.jpg", JPEG), ("clip", "clip.mp4", MP4)):
+                p = store_media(self.media, site, iid, name, data)
+                assert self.repo.save_media(iid, site, kind, str(p), len(data))
+
+    def ack(self, iid: str = IID, verdict: Verdict = Verdict.ALERT) -> None:
+        self.repo.apply_guard_action(
+            iid,
+            action="acknowledge",
+            new_status="acknowledged",
+            actor="op",
+            note="",
+            reason=None,
+            seen_verdict=verdict,
+        )
+
+    def advance(self, delta: timedelta) -> None:
+        self.clock.advance(delta.total_seconds())
+
+    def folder(self, iid: str = IID, site: str = SITE) -> Path:
+        inc = self.repo.get_incident(iid)
+        assert inc is not None
+        return archive_path(self.archive, site, inc.local_day, iid)
+
+    def audits(self, action: str) -> list[dict[str, Any]]:
+        return self.repo.list_audit(action=action)
+
+
+def _files(root: Path) -> list[Path]:
+    return sorted(p for p in root.rglob("*") if p.is_file()) if root.exists() else []
+
+
+# --- archive_path -------------------------------------------------------------------
+
+
+def test_archive_path_layout(tmp_path: Path) -> None:
+    p = archive_path(tmp_path, "warehouse-a", "2026-03-04", "inc-9")
+    assert p == (tmp_path / "warehouse-a" / "2026" / "03" / "04" / "inc-9").resolve()
+
+
+@pytest.mark.parametrize(
+    ("site", "day", "iid"),
+    [
+        ("..", "2026-03-04", "i"),
+        ("s", "2026-3-4", "i"),
+        ("s", "../x", "i"),
+        ("s", "2026-03-04", ".."),
+    ],
+)
+def test_archive_path_rejects_bad_parts(tmp_path: Path, site: str, day: str, iid: str) -> None:
+    with pytest.raises(ValueError):
+        archive_path(tmp_path, site, day, iid)
+
+
+# --- mover ----------------------------------------------------------------------------
+
+
+def test_moves_handled_incident_after_window(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    env.add()
+    env.ack()
+    env.advance(timedelta(hours=11, minutes=59))
+    assert env.mover.run_pass().moved == 0
+    assert env.repo.get_incident(IID).archived_at is None  # type: ignore[union-attr]
+    env.advance(timedelta(minutes=2))
+    result = env.mover.run_pass()
+    assert (result.moved, result.failed, result.error) == (1, 0, None)
+    folder = env.folder()
+    assert (folder / "snapshot.jpg").read_bytes() == JPEG
+    assert (folder / "clip.mp4").read_bytes() == MP4
+    assert _files(env.media) == []
+    snap = env.repo.get_media(IID, "snapshot")
+    assert snap is not None and Path(snap.path).resolve() == (folder / "snapshot.jpg").resolve()
+    inc = env.repo.get_incident(IID)
+    assert inc is not None and inc.archived_at == env.clock.now()
+    (row,) = env.audits("archive moved")
+    assert row["actor"] == "system" and row["detail"]["count"] == 1
+    assert row["detail"]["incident_ids"] == [IID]
+
+
+@pytest.mark.parametrize("status", ["open", "escalated"])
+def test_open_and_escalated_never_move(tmp_path: Path, status: str) -> None:
+    env = Env(tmp_path)
+    env.add()
+    if status == "escalated":
+        env.repo.apply_guard_action(
+            IID,
+            action="escalate",
+            new_status="escalated",
+            actor="op",
+            note="",
+            reason=None,
+            seen_verdict=Verdict.ALERT,
+        )
+    env.advance(timedelta(days=3))
+    assert env.mover.run_pass().moved == 0
+    inc = env.repo.get_incident(IID)
+    assert inc is not None and inc.status == status and inc.archived_at is None
+    assert len(_files(env.media)) == 2
+    assert _files(env.archive) == []
+
+
+def test_pass_recovers_after_copy_without_db_update(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    env.add()
+    env.ack()
+    env.advance(timedelta(hours=13))
+    folder = env.folder()
+    folder.mkdir(parents=True)
+    shutil.copyfile(env.media / SITE / IID / "snapshot.jpg", folder / "snapshot.jpg")
+    assert env.mover.run_pass().moved == 1
+    assert sorted(p.name for p in _files(env.archive)) == ["clip.mp4", "snapshot.jpg"]
+    assert _files(env.media) == []
+
+
+def test_pass_deletes_leftover_source_after_db_update(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    env.add()
+    env.ack()
+    env.advance(timedelta(hours=13))
+    folder = env.folder()
+    folder.mkdir(parents=True)
+    paths: dict[str, str] = {}
+    for kind, name in (("snapshot", "snapshot.jpg"), ("clip", "clip.mp4")):
+        shutil.copyfile(env.media / SITE / IID / name, folder / name)
+        paths[kind] = str(folder / name)
+    assert env.repo.mark_archived(IID, paths, env.clock.now())  # "crash" before delete
+    assert len(env.repo.archived_with_source_left()) == 2
+    result = env.mover.run_pass()
+    assert result.moved == 0 and result.failed == 0
+    assert _files(env.media) == []
+    assert len(_files(env.archive)) == 2
+    assert env.repo.archived_with_source_left() == []
+
+
+def test_failed_copy_keeps_incident_live(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    env = Env(tmp_path)
+    env.add()
+    env.ack()
+    env.advance(timedelta(hours=13))
+
+    def boom(*_a: Any, **_k: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(archive_mod.shutil, "copyfile", boom)
+    result = env.mover.run_pass()
+    assert result.failed == 1 and result.moved == 0
+    assert result.error is not None and "disk full" in result.error
+    assert (env.media / SITE / IID / "snapshot.jpg").read_bytes() == JPEG
+    assert (env.media / SITE / IID / "clip.mp4").read_bytes() == MP4
+    assert env.repo.get_incident(IID).archived_at is None  # type: ignore[union-attr]
+    status = env.mover.status()
+    assert status.last_error is not None and "disk full" in status.last_error
+    assert status.last_pass_at == env.clock.now()
+    assert env.audits("archive moved") == []
+    monkeypatch.undo()
+    env.advance(timedelta(minutes=5))
+    assert env.mover.run_pass().moved == 1
+    assert env.mover.status().last_error is None
+
+
+def test_window_change_applies_on_next_pass(tmp_path: Path) -> None:
+    env = Env(tmp_path, windows={SITE: 24})
+    env.add()
+    env.ack()
+    env.advance(timedelta(hours=13))
+    assert env.mover.run_pass().moved == 0
+    env.windows[SITE] = 12
+    assert env.mover.run_pass().moved == 1
+
+
+def test_unknown_site_uses_default_window(tmp_path: Path) -> None:
+    env = Env(tmp_path, windows={})
+    env.add()
+    env.ack()
+    env.advance(timedelta(hours=23, minutes=59))
+    assert env.mover.run_pass().moved == 0
+    env.advance(timedelta(minutes=2))
+    assert env.mover.run_pass().moved == 1
+
+
+def test_incident_without_media_archives(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    env.add(with_media=False)
+    env.ack()
+    env.advance(timedelta(hours=13))
+    assert env.mover.run_pass().moved == 1
+    assert env.repo.get_incident(IID).archived_at is not None  # type: ignore[union-attr]
+
+
+def test_dismissed_auto_closed_archives_from_arrival(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    env.add(verdict="DISMISSED")
+    env.advance(timedelta(hours=12, minutes=1))
+    assert env.mover.run_pass().moved == 1
+
+
+def test_removes_after_730_days(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    old_at = T
+    env.add(iid="old", at=old_at)
+    env.add(iid="young", at=old_at + timedelta(days=2))
+    env.ack("old")
+    env.ack("young")
+    env.advance(timedelta(days=3))
+    assert env.mover.run_pass().moved == 2
+    old_folder, young_folder = env.folder("old"), env.folder("young")
+    env.repo.add_audit("op", "ancient", at=env.clock.now() - timedelta(days=3))
+    # Now: "old" is 731 days old, "young" 729; the "ancient" audit row is 731 days old.
+    env.advance(timedelta(days=728))
+    result = env.mover.run_pass()
+    assert result.removed == 1
+    assert env.repo.get_incident("old") is None
+    assert env.repo.get_media("old", "snapshot") is None
+    assert not old_folder.exists()
+    assert not old_folder.parent.exists()  # empty day folder removed
+    assert env.repo.get_incident("young") is not None
+    assert len(_files(young_folder)) == 2
+    (row,) = env.audits("archive removed")
+    assert row["actor"] == "system" and row["detail"]["incident_ids"] == ["old"]
+    assert env.audits("ancient") == []
+    assert env.archive.exists()
+
+
+def test_late_raise_returns_incident_to_live(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    env.add(verdict="REVIEW")
+    env.ack(verdict=Verdict.REVIEW)
+    env.advance(timedelta(hours=13))
+    assert env.mover.run_pass().moved == 1
+    kw = valid_incident_kwargs(incident_id=IID, site_id=SITE, verdict="ALERT", seq=2)
+    env.repo.upsert_incident(IncidentUpsert(**kw), env.clock.now())
+    inc = env.repo.get_incident(IID)
+    assert inc is not None and inc.status == "open" and inc.archived_at is None
+    assert (env.media / SITE / IID / "snapshot.jpg").read_bytes() == JPEG
+    assert (env.media / SITE / IID / "clip.mp4").read_bytes() == MP4
+    assert _files(env.archive) == []
+    snap = env.repo.get_media(IID, "snapshot")
+    assert snap is not None and Path(snap.path).resolve().is_relative_to(env.media.resolve())
+    (row,) = env.audits("archive returned")
+    assert row["actor"] == f"system:{SITE}" and row["incident_id"] == IID
+    # Live again: it is not archived while open, and is archived again once handled.
+    env.advance(timedelta(days=2))
+    assert env.mover.run_pass().moved == 0
+
+
+def test_late_non_reopening_update_stays_archived(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    env.add()
+    env.ack()
+    env.advance(timedelta(hours=13))
+    assert env.mover.run_pass().moved == 1
+    kw = valid_incident_kwargs(incident_id=IID, site_id=SITE, verdict="ALERT", seq=2)
+    env.repo.upsert_incident(IncidentUpsert(**kw), env.clock.now())
+    inc = env.repo.get_incident(IID)
+    assert inc is not None and inc.status == "acknowledged" and inc.archived_at is not None
+    assert len(_files(env.archive)) == 2 and _files(env.media) == []
+
+
+def test_return_recovers_on_next_pass(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    env = Env(tmp_path)
+    env.add(verdict="REVIEW")
+    env.ack(verdict=Verdict.REVIEW)
+    env.advance(timedelta(hours=13))
+    env.mover.run_pass()
+
+    def boom(*_a: Any, **_k: Any) -> None:
+        raise OSError("io error")
+
+    monkeypatch.setattr(archive_mod.shutil, "copyfile", boom)
+    kw = valid_incident_kwargs(incident_id=IID, site_id=SITE, verdict="ALERT", seq=2)
+    env.repo.upsert_incident(IncidentUpsert(**kw), env.clock.now())
+    inc = env.repo.get_incident(IID)
+    assert inc is not None and inc.archived_at is None
+    assert len(_files(env.archive)) == 2  # files still referenced in the archive, still served
+    monkeypatch.undo()
+    env.mover.run_pass()
+    assert _files(env.archive) == []
+    assert len(_files(env.media)) == 2
+
+
+def test_bytes_used_counts_archive(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    assert env.mover.status().bytes_used == 0
+    env.add()
+    env.ack()
+    env.advance(timedelta(hours=13))
+    env.mover.run_pass()
+    assert env.mover.status().bytes_used == len(JPEG) + len(MP4)
+
+
+def test_start_runs_a_pass_and_stop_ends(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    env.add()
+    env.ack()
+    env.advance(timedelta(hours=13))
+    mover = ArchiveMover(env.repo, env.media, env.archive, env.clock, env.windows, interval_s=3600)
+
+    async def main() -> None:
+        await mover.start()
+        for _ in range(500):
+            if mover.status().last_pass_at is not None:
+                break
+            await asyncio.sleep(0.01)
+        await mover.stop()
+
+    asyncio.run(main())
+    assert env.repo.get_incident(IID).archived_at is not None  # type: ignore[union-attr]
+
+
+# --- HTTP: late media and the media route ------------------------------------------------
+
+HSITE = "construction-b"  # no package in the test sites.yaml -> 24 h window
+
+
+def _login(c: TestClient) -> None:
+    r = c.post("/login", data={"user": "op", "password": OPERATOR_PASSWORD}, follow_redirects=False)
+    assert r.status_code == 303
+
+
+def _inc_json(**over: Any) -> dict[str, Any]:
+    kw = valid_incident_kwargs(**{"incident_id": IID, "site_id": HSITE, **over})
+    return {k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in kw.items()}
+
+
+def _archived_via_http(client: TestClient, app: FastAPI, hdr: Any, clock: FakeClock) -> Path:
+    assert (
+        client.put(
+            f"/api/v1/ingest/incidents/{IID}", json=_inc_json(), headers=hdr(HSITE)
+        ).status_code
+        == 200
+    )
+    r = client.put(
+        f"/api/v1/ingest/incidents/{IID}/snapshot",
+        content=JPEG,
+        headers={**hdr(HSITE), "Content-Type": "image/jpeg"},
+    )
+    assert r.status_code == 200
+    repo: Repository = app.state.repo
+    repo.apply_guard_action(
+        IID,
+        action="acknowledge",
+        new_status="acknowledged",
+        actor="op",
+        note="",
+        reason=None,
+        seen_verdict=Verdict.ALERT,
+    )
+    clock.advance(timedelta(hours=25).total_seconds())
+    assert app.state.archive.run_pass().moved == 1
+    inc = repo.get_incident(IID)
+    assert inc is not None
+    return archive_path(app.state.archive_dir, HSITE, inc.local_day, IID)
+
+
+def test_late_media_for_archived_incident_goes_to_archive(
+    client: TestClient, app: FastAPI, hdr: Any, clock: FakeClock, settings: Any
+) -> None:
+    folder = _archived_via_http(client, app, hdr, clock)
+    r = client.put(
+        f"/api/v1/ingest/incidents/{IID}/clip",
+        content=MP4,
+        headers={**hdr(HSITE), "Content-Type": "video/mp4"},
+    )
+    assert r.status_code == 200
+    assert (folder / "clip.mp4").read_bytes() == MP4
+    assert not (Path(settings.media_dir) / HSITE / IID / "clip.mp4").exists()
+    clip = app.state.repo.get_media(IID, "clip")
+    assert Path(clip.path).resolve() == (folder / "clip.mp4").resolve()
+    inc = app.state.repo.get_incident(IID)
+    assert inc.archived_at is not None
+
+
+def test_media_route_serves_archived_file(
+    client: TestClient, app: FastAPI, hdr: Any, clock: FakeClock
+) -> None:
+    _archived_via_http(client, app, hdr, clock)
+    _login(client)
+    r = client.get(f"/api/v1/incidents/{IID}/snapshot")
+    assert r.status_code == 200 and r.content == JPEG
+    assert r.headers["cache-control"] == "private, no-store"
+
+
+def test_media_route_rejects_path_outside_roots(
+    client: TestClient, app: FastAPI, hdr: Any, tmp_path: Path
+) -> None:
+    assert (
+        client.put(
+            f"/api/v1/ingest/incidents/{IID}", json=_inc_json(), headers=hdr(HSITE)
+        ).status_code
+        == 200
+    )
+    outside = tmp_path / "elsewhere" / "snapshot.jpg"
+    outside.parent.mkdir()
+    outside.write_bytes(JPEG)
+    assert app.state.repo.save_media(IID, HSITE, "snapshot", str(outside), len(JPEG))
+    _login(client)
+    assert client.get(f"/api/v1/incidents/{IID}/snapshot").status_code == 404
+
+
+def test_app_has_archive_mover(app: FastAPI, settings: Any) -> None:
+    assert isinstance(app.state.archive, ArchiveMover)
+    assert Path(app.state.archive_dir) == Path(settings.archive_dir)
+    assert os.fspath(app.state.archive_dir)

@@ -13,6 +13,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from sitewatch.clock import Clock, SystemClock
+from sitewatch.console.archive import ArchiveMover
 from sitewatch.console.auth import ServiceAuthenticator, SiteAuthenticator
 from sitewatch.console.db import Repository
 from sitewatch.console.enricher_api import router as enricher_router
@@ -74,14 +75,24 @@ def create_app(
         notifier = Notifier(settings.notify, repo, clock)
 
     video_relay = VideoRelay(video_transport)
+    # Live windows per site (hours); a site not in sites.yaml gets DEFAULT_WINDOW_HOURS.
+    archive = ArchiveMover(
+        repo,
+        settings.media_dir,
+        settings.archive_dir,
+        clock,
+        {s.site_id: s.live_window_hours for s in sites},
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
         bus.bind_loop(asyncio.get_running_loop())
         await notifier.start()
+        await archive.start()
         try:
             yield
         finally:
+            await archive.stop()
             await notifier.stop()
             await video_relay.close()
 
@@ -92,6 +103,8 @@ def create_app(
     app.state.bus = bus
     app.state.notifier = notifier
     app.state.media_dir = settings.media_dir
+    app.state.archive_dir = settings.archive_dir
+    app.state.archive = archive
     app.state.live = LiveStore(clock)
     app.state.video_audit = LiveStore(clock)  # live_video audit marks, apart from live_view
     app.state.video_slots = VideoSlots()

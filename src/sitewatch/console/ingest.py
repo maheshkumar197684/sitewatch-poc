@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 
 from sitewatch.clock import Clock
+from sitewatch.console.archive import ArchiveMover
 from sitewatch.console.auth import require_site
 from sitewatch.console.db import Repository, UpsertResult
 from sitewatch.console.events import EventBus
@@ -16,7 +17,6 @@ from sitewatch.console.media import (
     is_jpeg,
     is_mp4,
     read_capped,
-    store_media,
     validate_incident_id,
 )
 from sitewatch.console.notify import Notifier
@@ -129,11 +129,12 @@ async def _put_media(
     ok = is_jpeg(data) if kind == "snapshot" else is_mp4(data)
     if not ok:
         raise HTTPException(status_code=415, detail=f"not a valid {content_type} file")
-    media_dir = request.app.state.media_dir
-    path = await run_in_threadpool(store_media, media_dir, site_id, incident_id, filename, data)
-    if not await run_in_threadpool(
-        repo.save_media, incident_id, site_id, kind, str(path), len(data)
-    ):
+    # Late media for an archived incident is written into its archive folder (A2).
+    archive: ArchiveMover = request.app.state.archive
+    path = await run_in_threadpool(
+        archive.store_incident_media, site_id, incident_id, kind, filename, data
+    )
+    if path is None:
         raise HTTPException(status_code=403, detail="incident belongs to another site")
     _bus(request).publish("media", {"incident_id": incident_id, "site_id": site_id, "kind": kind})
     if kind == "snapshot":

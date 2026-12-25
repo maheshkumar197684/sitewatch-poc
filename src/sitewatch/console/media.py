@@ -40,11 +40,19 @@ def is_mp4(data: bytes) -> bool:
 
 
 def store_media(
-    media_dir: Path, site_id: str, incident_id: str, filename: str, data: bytes
+    media_dir: Path,
+    site_id: str,
+    incident_id: str,
+    filename: str,
+    data: bytes,
+    target_dir: Path | None = None,
 ) -> Path:
-    """Write atomically under media/<site_id>/<incident_id>/ (temp file + os.replace)."""
+    """Write atomically under media/<site_id>/<incident_id>/ (temp file + os.replace).
+
+    With `target_dir` (an archived incident's folder, built by archive.archive_path), the file
+    is written there instead; `media_dir` is then the root it must stay inside (archive_dir)."""
     root = media_dir.resolve()
-    target_dir = (root / site_id / incident_id).resolve()
+    target_dir = (target_dir if target_dir is not None else root / site_id / incident_id).resolve()
     if not target_dir.is_relative_to(root) or target_dir == root:
         raise HTTPException(status_code=422, detail="invalid media path")
     target_dir.mkdir(parents=True, exist_ok=True)
