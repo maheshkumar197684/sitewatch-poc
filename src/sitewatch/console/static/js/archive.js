@@ -682,6 +682,18 @@
     );
   }
 
+  // A plain link: the browser saves the zip under the server's file name, and the page stays.
+  function evidenceLink(inc) {
+    return [
+      el("a", {
+        cls: "btn btn-ghost btn-sm",
+        attrs: { href: API + "/incidents/" + encodeURIComponent(inc.incident_id) + "/evidence.zip", download: "" },
+        text: "Download evidence",
+      }),
+      el("span", { cls: "muted small", text: "A zip with a details sheet, plus the photo and clip when saved. Each download is audited." }),
+    ];
+  }
+
   function renderDetail() {
     const inc = state.incident;
     const body = $("adetail-body");
@@ -732,8 +744,8 @@
       ? el("section", { cls: "ai" }, [el("h4", { text: "AI description — verify visually" }), el("p", { text: inc.description })])
       : null;
     const hist = el("section", { cls: "why" }, [el("h4", { text: "History" }), historyList(inc)]);
-    // Evidence download (Task A5) goes here. View only: no action buttons on this page.
-    const tools = el("div", { cls: "detail-tools", data: { testid: "evidence-slot" } });
+    // View only: no action buttons on this page, just the evidence download (A5).
+    const tools = el("div", { cls: "detail-tools", data: { testid: "evidence-slot" } }, evidenceLink(inc));
     body.replaceChildren(head, notArchived || "", mediaBox(inc), why, ai || "", hist, tools);
     body.hidden = false;
     $("adetail-empty").hidden = true;

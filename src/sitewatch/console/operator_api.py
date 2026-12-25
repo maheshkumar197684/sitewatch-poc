@@ -2,8 +2,10 @@
 
 import asyncio
 import dataclasses
+import io
 import json
 import re
+import zipfile
 from collections.abc import AsyncGenerator, Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -11,7 +13,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi import Path as PathParam
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
@@ -23,9 +25,11 @@ from sitewatch.console.db import (
     Outcome,
     Repository,
     StoredIncident,
+    StoredMedia,
     local_day,
 )
 from sitewatch.console.events import EventBus
+from sitewatch.console.evidence import MEDIA, build_evidence_zip, evidence_filename
 from sitewatch.console.media import validate_incident_id
 from sitewatch.console.session import COOKIE_NAME, SessionManager, csrf_guard, require_operator
 from sitewatch.console.settings import (
@@ -71,7 +75,9 @@ ARCHIVE_VIEWED = "archive viewed"
 # the detail on live updates and reconnects.
 ARCHIVE_VIEW_DEDUP = timedelta(minutes=10)
 # Access-log rows, not actions on the incident: left out of its action history.
-HISTORY_EXCLUDED = (ARCHIVE_VIEWED, "evidence downloaded")
+EVIDENCE_DOWNLOADED = "evidence downloaded"
+HISTORY_EXCLUDED = (ARCHIVE_VIEWED, EVIDENCE_DOWNLOADED)
+NO_STORE = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
 Day = Annotated[str, Query(pattern=_DAY_PATTERN)]
 
 
@@ -310,6 +316,17 @@ def incident_history(incident_id: str, request: Request, user: Operator) -> dict
     return {"items": [audit_json(e) for e in rows]}
 
 
+def stored_media_path(request: Request, media: StoredMedia) -> Path | None:
+    """The media file, only if it is a file inside media_dir (live) or archive_dir (archived,
+    A2). None for anything else: a missing file or a recorded path outside both stores."""
+    roots = [Path(request.app.state.media_dir).resolve()]
+    roots.append(Path(request.app.state.archive_dir).resolve())
+    path = Path(media.path).resolve()
+    if not any(path.is_relative_to(r) and path != r for r in roots) or not path.is_file():
+        return None
+    return path
+
+
 def media_response(
     request: Request,
     incident_id: str,
@@ -323,23 +340,14 @@ def media_response(
     validate_incident_id(incident_id)
     repo = _repo(request)
     media = repo.get_media(incident_id, kind)
-    if media is None:
-        raise HTTPException(status_code=404, detail="media not found")
-    # Live media sits under media_dir, archived media under archive_dir (A2); nothing else.
-    roots = [Path(request.app.state.media_dir).resolve()]
-    roots.append(Path(request.app.state.archive_dir).resolve())
-    path = Path(media.path).resolve()
-    if not any(path.is_relative_to(r) and path != r for r in roots) or not path.is_file():
+    path = None if media is None else stored_media_path(request, media)
+    if path is None:
         raise HTTPException(status_code=404, detail="media not found")
     if operator is not None:
         inc = repo.get_incident(incident_id)
         if inc is not None:
             audit_archived_access(repo, operator, inc, _clock(request).now())
-    return FileResponse(
-        path,
-        media_type=content_type,
-        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
-    )
+    return FileResponse(path, media_type=content_type, headers=NO_STORE)
 
 
 @router.get("/incidents/{incident_id}/snapshot")
@@ -350,6 +358,58 @@ def get_snapshot(incident_id: str, request: Request, user: Operator) -> FileResp
 @router.get("/incidents/{incident_id}/clip")
 def get_clip(incident_id: str, request: Request, user: Operator) -> FileResponse:
     return media_response(request, incident_id, "clip", "video/mp4", operator=user)
+
+
+@router.get("/incidents/{incident_id}/evidence.zip")
+def download_evidence(incident_id: str, request: Request, user: Operator) -> Response:
+    """The evidence zip (A5), for live and archived incidents. Each download writes its own
+    ``evidence downloaded`` row (no de-duplication). A recorded file that is gone is named as
+    missing on the sheet; the download still succeeds."""
+    validate_incident_id(incident_id)
+    repo = _repo(request)
+    inc = repo.get_incident(incident_id)
+    if inc is None:
+        raise HTTPException(status_code=404, detail="incident not found")
+    site = next((s for s in repo.list_sites() if s["site_id"] == inc.site_id), None)
+    site_name = str(site["name"]) if site is not None else inc.site_id
+    timezone = str(site["timezone"]) if site is not None and site["timezone"] else "UTC"
+    paths: dict[str, Path | None] = {}
+    missing: list[str] = []
+    for kind in MEDIA:
+        media = repo.get_media(incident_id, kind)
+        paths[kind] = None if media is None else stored_media_path(request, media)
+        if media is not None and paths[kind] is None:
+            missing.append(kind)
+    now = _clock(request).now()
+    data = build_evidence_zip(
+        inc,
+        site_name,
+        timezone,
+        repo.incident_history(incident_id, exclude=HISTORY_EXCLUDED),
+        paths["snapshot"],
+        paths["clip"],
+        missing=missing,
+        generated_at=now,
+        generated_by=user,
+    )
+    # What the zip really holds (a file can vanish between the check and the read).
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        files: dict[str, dict[str, Any]] = json.loads(zf.read("details.json"))["files"]
+    detail = {
+        "site_id": inc.site_id,
+        "day": inc.local_day,
+        "archived": inc.archived_at is not None,
+        "files": [f["name"] for f in files.values() if f["included"]],
+        "missing": [k for k, f in files.items() if not f["included"] and f["state"] != "not saved"],
+        "bytes": len(data),
+    }
+    repo.add_audit(user, EVIDENCE_DOWNLOADED, incident_id, detail, now)
+    filename = evidence_filename(inc, timezone)
+    return Response(
+        content=data,
+        media_type="application/zip",
+        headers={**NO_STORE, "Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 # --- actions -----------------------------------------------------------------------

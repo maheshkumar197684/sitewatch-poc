@@ -29,6 +29,11 @@ def _local(value: datetime, tz: str | None) -> tuple[datetime, str]:
         return value.astimezone(UTC), "UTC"
 
 
+def site_local(value: datetime, tz: str | None) -> datetime:
+    """The time in the site's zone (UTC without one), for site-local file names."""
+    return _local(value, tz)[0]
+
+
 def us_time_parts(value: datetime, tz: str | None, seconds: bool = False) -> tuple[str, str]:
     """('11:00 PM', 'CST'): the clock time and the zone, for markup that styles them apart."""
     local, zone = _local(value, tz)

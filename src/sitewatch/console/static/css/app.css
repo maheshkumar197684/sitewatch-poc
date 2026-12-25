@@ -3114,6 +3114,13 @@ legend {
 .history-who {
   color: var(--text-2);
 }
+.detail-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 12px;
+}
 .detail-tools:empty {
   display: none;
 }

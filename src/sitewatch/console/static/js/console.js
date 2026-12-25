@@ -598,7 +598,8 @@
           el("a", { attrs: { href: archiveHref(inc) }, text: "Open it in the Archive" }),
         ])
       : null;
-    body.replaceChildren(head, moved || "", mediaBox(inc), why, ai || "");
+    const tools = el("div", { cls: "detail-tools", data: { testid: "evidence-slot" } }, evidenceLink(inc));
+    body.replaceChildren(head, moved || "", mediaBox(inc), why, ai || "", tools);
     body.hidden = false;
     const actions = $("actions");
     actions.hidden = false;
@@ -609,6 +610,18 @@
     const closed = inc.status === "auto_closed";
     for (const b of actions.querySelectorAll(".action-buttons button")) b.disabled = closed || readOnly || state.busy;
     if (closed && !readOnly) setFeedback(conflictText(inc), "error");
+  }
+
+  // Evidence zip (A5): a plain link, so the browser saves it and the page stays.
+  function evidenceLink(inc) {
+    return [
+      el("a", {
+        cls: "btn btn-ghost btn-sm",
+        attrs: { href: API + "/incidents/" + encodeURIComponent(inc.incident_id) + "/evidence.zip", download: "" },
+        text: "Download evidence",
+      }),
+      el("span", { cls: "muted small", text: "A zip with a details sheet, plus the photo and clip when saved. Each download is audited." }),
+    ];
   }
 
   // The Archive page opens the incident's day (site-local) for its site, with it selected.
