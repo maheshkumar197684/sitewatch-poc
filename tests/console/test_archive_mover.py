@@ -449,3 +449,87 @@ def test_app_has_archive_mover(app: FastAPI, settings: Any) -> None:
     assert isinstance(app.state.archive, ArchiveMover)
     assert Path(app.state.archive_dir) == Path(settings.archive_dir)
     assert os.fspath(app.state.archive_dir)
+
+
+# --- fix round 1 ----------------------------------------------------------------------
+
+
+def _fail_unlink_under(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    original = Path.unlink
+    resolved = root.resolve()
+
+    def flaky(self: Path, missing_ok: bool = False) -> None:
+        if self.resolve().is_relative_to(resolved):
+            raise OSError("file in use")
+        original(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", flaky)
+
+
+def test_failed_source_delete_after_commit_still_counts_as_moved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = Env(tmp_path)
+    env.add()
+    env.ack()
+    env.advance(timedelta(hours=13))
+    _fail_unlink_under(monkeypatch, env.media)
+    result = env.mover.run_pass()
+    assert (result.moved, result.failed, result.error) == (1, 0, None)
+    assert env.mover.status().last_error is None
+    (row,) = env.audits("archive moved")
+    assert row["detail"]["incident_ids"] == [IID]
+    assert env.repo.get_incident(IID).archived_at is not None  # type: ignore[union-attr]
+    assert len(_files(env.media)) == 2  # the sources could not be deleted yet
+    assert len(env.repo.archived_with_source_left()) == 2
+    monkeypatch.undo()
+    env.mover.run_pass()
+    assert _files(env.media) == []
+    assert env.repo.archived_with_source_left() == []
+
+
+def test_removal_keeps_leftover_rows_whose_delete_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = Env(tmp_path)
+    env.add()
+    env.ack()
+    env.advance(timedelta(hours=13))
+    _fail_unlink_under(monkeypatch, env.media)
+    assert env.mover.run_pass().moved == 1  # sources left behind as leftovers
+    env.advance(timedelta(days=731))
+    result = env.mover.run_pass()  # the leftover deletes still fail during removal
+    assert result.removed == 1
+    assert env.repo.get_incident(IID) is None
+    assert _files(env.archive) == []
+    assert len(env.repo.archived_with_source_left()) == 2  # kept, so they are retried
+    monkeypatch.undo()
+    env.mover.run_pass()
+    assert _files(env.media) == []
+    assert env.repo.archived_with_source_left() == []
+
+
+def test_removal_deletes_stale_leftover_files(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    env.add()
+    env.ack()
+    env.advance(timedelta(hours=13))
+    env.mover.run_pass()
+    # A stale leftover recorded for the incident (e.g. a copy a failed delete left behind).
+    stale = env.media / SITE / IID / "snapshot.jpg"
+    stale.parent.mkdir(parents=True)
+    stale.write_bytes(JPEG)
+    env.repo._conn.execute(  # type: ignore[attr-defined]
+        "INSERT INTO archive_leftovers (incident_id, path) VALUES (?,?)", (IID, str(stale))
+    )
+    assert env.repo.leftovers_for(IID) == [str(stale)]
+    env.advance(timedelta(days=731))
+    # Only the removal step sees it: make the general leftover sweep find nothing this pass.
+    sweep = env.repo.archived_with_source_left
+    env.repo.archived_with_source_left = lambda limit=200: []  # type: ignore[method-assign]
+    try:
+        assert env.mover.run_pass().removed == 1
+    finally:
+        env.repo.archived_with_source_left = sweep  # type: ignore[method-assign]
+    assert not stale.exists()
+    assert env.repo.archived_with_source_left() == []

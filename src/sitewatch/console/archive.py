@@ -227,9 +227,18 @@ class ArchiveMover:
             for p in paths.values():
                 self._delete_if_unreferenced(Path(p))
             return False
+        # Committed: the move counts. Deleting the source is best effort; its leftover row
+        # (written by mark_archived) makes the next pass retry it.
         for m in media:
             if Path(m.path).resolve() != folder / Path(m.path).name:
-                self._delete_leftover(inc.incident_id, m.path)
+                try:
+                    self._delete_leftover(inc.incident_id, m.path)
+                except Exception as exc:
+                    logger.warning(
+                        "archive source delete failed for %s (retried next pass): %s",
+                        inc.incident_id,
+                        describe_error(exc),
+                    )
         return True
 
     def _remove_old(self, now: datetime, errors: list[str]) -> tuple[int, int]:
@@ -252,6 +261,17 @@ class ArchiveMover:
 
     def _remove_files(self, inc: StoredIncident) -> None:
         folder = archive_path(self._archive_dir, inc.site_id, inc.local_day, inc.incident_id)
+        # Stale files from an earlier failed delete go too (Ruling A2-1). A row is cleared only
+        # when its file is gone; a failed one stays and later passes retry it.
+        for path in self._repo.leftovers_for(inc.incident_id):
+            try:
+                self._delete_leftover(inc.incident_id, path)
+            except Exception as exc:
+                logger.warning(
+                    "archive leftover delete failed for %s (retried next pass): %s",
+                    inc.incident_id,
+                    describe_error(exc),
+                )
         for m in self._repo.list_media(inc.incident_id):
             p = Path(m.path).resolve()
             if self._inside_roots(p):

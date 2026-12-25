@@ -1086,6 +1086,15 @@ class Repository:
             ).fetchall()
         return [(r["incident_id"], r["path"]) for r in rows]
 
+    def leftovers_for(self, incident_id: str) -> list[str]:
+        """Leftover file paths recorded for one incident."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT path FROM archive_leftovers WHERE incident_id=? ORDER BY path",
+                (incident_id,),
+            ).fetchall()
+        return [str(r["path"]) for r in rows]
+
     def clear_leftover(self, incident_id: str, path: str) -> None:
         with self._lock, self._conn:
             self._conn.execute(
@@ -1122,14 +1131,16 @@ class Repository:
         return [_row_to_incident(r) for r in rows]
 
     def remove_incidents(self, incident_ids: Collection[str], at: datetime) -> int:
-        """Delete the incidents' media, push, leftover and incident rows, and write one
-        `archive removed` audit row (actor system), in one transaction. Returns rows removed."""
+        """Delete the incidents' media, push and incident rows, and write one `archive removed`
+        audit row (actor system), in one transaction. Returns rows removed. Leftover rows are
+        kept: the mover clears each one only once its file is deleted (Ruling A2-1), so a
+        failed delete is retried on later passes instead of outliving the retention period."""
         ids = list(incident_ids)
         if not ids:
             return 0
         marks = ",".join("?" * len(ids))
         with self._lock, self._conn:
-            for table in ("incident_media", "pushes", "archive_leftovers"):
+            for table in ("incident_media", "pushes"):
                 self._conn.execute(f"DELETE FROM {table} WHERE incident_id IN ({marks})", ids)
             n = self._conn.execute(
                 f"DELETE FROM incidents WHERE incident_id IN ({marks})", ids
