@@ -631,6 +631,7 @@ async def mockup_setup(request: Request) -> dict[str, object]:
     """Read-only seed for the setup mockup: the real sites, cameras and rules."""
     settings: ConsoleSettings = request.app.state.settings
     snapshots = await asyncio.to_thread(_repo(request).latest_snapshot_by_camera)
+    records: dict[str, SiteRecord] = getattr(request.app.state, "site_records", {})
     return await asyncio.to_thread(
-        build_setup_seed, settings.setup_sites_dir, settings.setup_templates_dir, snapshots
+        build_setup_seed, settings.setup_sites_dir, settings.setup_templates_dir, snapshots, records
     )

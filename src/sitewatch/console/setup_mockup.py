@@ -11,6 +11,7 @@ from pathlib import Path
 import yaml
 from pydantic import ValidationError
 
+from sitewatch.console.settings import DEFAULT_WINDOW_HOURS, SiteRecord
 from sitewatch.site_agent.config import ConfigError, Rule, Schedule, SiteConfig, load_sites
 
 log = logging.getLogger(__name__)
@@ -49,12 +50,18 @@ def _rule(rule: Rule) -> dict[str, object]:
     }
 
 
-def _site(site: SiteConfig, snapshots: Mapping[tuple[str, str], str]) -> dict[str, object]:
+def _site(
+    site: SiteConfig,
+    snapshots: Mapping[tuple[str, str], str],
+    record: SiteRecord | None,
+) -> dict[str, object]:
     return {
         "site_id": site.site_id,
         "name": site.name,
         "site_type": site.site_type,
         "timezone": site.timezone,
+        "package": record.package if record else None,
+        "live_window_hours": record.live_window_hours if record else DEFAULT_WINDOW_HOURS,
         "schedule": _schedule(site.monitoring_schedule),
         "cameras": [
             {
@@ -72,6 +79,7 @@ def build_setup_seed(
     sites_dir: Path | None,
     templates_dir: Path | None,
     snapshots: Mapping[tuple[str, str], str],
+    records: Mapping[str, SiteRecord] | None = None,
 ) -> dict[str, object]:
     """The sites with their cameras and rules, or an empty list and a fixed error message."""
     if sites_dir is None or templates_dir is None or not sites_dir.is_dir():
@@ -83,6 +91,8 @@ def build_setup_seed(
         log.warning("setup mockup: site configuration not loaded (%s)", type(exc).__name__)
         return {"sites": [], "error": UNAVAILABLE}
     return {
-        "sites": [_site(loaded[sid], snapshots) for sid in sorted(loaded)],
+        "sites": [
+            _site(loaded[sid], snapshots, (records or {}).get(sid)) for sid in sorted(loaded)
+        ],
         "error": None,
     }

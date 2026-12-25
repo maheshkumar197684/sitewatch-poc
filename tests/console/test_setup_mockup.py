@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from sitewatch.console.db import Repository
-from sitewatch.console.settings import ConsoleSettings
+from sitewatch.console.settings import ConsoleSettings, SiteRecord
 from sitewatch.console.setup_mockup import build_setup_seed
 from sitewatch.contracts import IncidentUpsert
 from sitewatch.site_agent.config import load_sites
@@ -106,3 +106,15 @@ def test_mockup_endpoint_ok(settings: ConsoleSettings, clock: object) -> None:
     assert r.status_code == 200
     assert len(r.json()["sites"]) == 4
     assert r.json()["error"] is None
+
+
+def test_seed_package_and_window_from_site_records() -> None:
+    rec = SiteRecord("warehouse-a", "Warehouse A", "warehouse", "UTC", "", "alert", 12)
+    seed = build_setup_seed(SITES_DIR, TEMPLATES_DIR, {}, {"warehouse-a": rec})
+    by_id = {s["site_id"]: s for s in _sites(seed)}
+    assert (by_id["warehouse-a"]["package"], by_id["warehouse-a"]["live_window_hours"]) == (
+        "alert",
+        12,
+    )
+    assert (by_id["care-d"]["package"], by_id["care-d"]["live_window_hours"]) == (None, 24)
+    assert "key_hash" not in json.dumps(seed)

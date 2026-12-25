@@ -6,6 +6,38 @@
   const { el, field, seedNote, hours, selectOf, adminOnly, confirmDelete, invalidate } = M;
   const registerTab = M.registerTab;
   const SITE_TYPES = ["warehouse", "construction", "retail", "care"];
+  // Same values as PACKAGE_WINDOWS in settings.py: the package sets the window, an admin can override it.
+  const PACKAGES = [
+    { value: "", label: "Not set" },
+    { value: "alert", label: "Alert" },
+    { value: "pro", label: "Pro" },
+    { value: "guarded", label: "Guarded" },
+  ];
+  const PACKAGE_WINDOWS = { alert: 12, pro: 24, guarded: 24 };
+  const DEFAULT_WINDOW_HOURS = 24;
+
+  function packageLabel(v) {
+    const hit = PACKAGES.filter(function (o) { return o.value === v; })[0];
+    return hit && hit.value ? hit.label : "Not set";
+  }
+
+  // Package and Console window selects. Picking a package sets the window; it can then be changed by hand.
+  function packageFields(p, site) {
+    const pkg = selectOf(p + "-package", PACKAGES);
+    const win = selectOf(p + "-window", [{ value: "12", label: "12 hours" }, { value: "24", label: "24 hours" }]);
+    pkg.value = (site && site.package) || "";
+    win.value = String((site && site.live_window_hours) || DEFAULT_WINDOW_HOURS);
+    pkg.addEventListener("change", function () {
+      win.value = String(Object.prototype.hasOwnProperty.call(PACKAGE_WINDOWS, pkg.value) ? PACKAGE_WINDOWS[pkg.value] : DEFAULT_WINDOW_HOURS);
+    });
+    return {
+      node: el("div", { class: "grid-2" }, [field(p + "-package", "Package", pkg), field(p + "-window", "Console window", win)]),
+      apply: function (target) {
+        target.package = pkg.value || null;
+        target.live_window_hours = Number(win.value);
+      },
+    };
+  }
 
   function typeLabel(t) {
     return t ? t.charAt(0).toUpperCase() + t.slice(1) : "";
@@ -252,6 +284,8 @@
         el("div", null, [el("dt", { text: "Type" }), el("dd", { text: typeLabel(site.site_type) })]),
         el("div", null, [el("dt", { text: "Time zone" }), el("dd", { text: site.timezone })]),
         el("div", null, [el("dt", { text: "Monitored" }), el("dd", { text: hours(site.schedule) })]),
+        el("div", null, [el("dt", { text: "Package" }), el("dd", { text: packageLabel(site.package) })]),
+        el("div", null, [el("dt", { text: "Console window" }), el("dd", { text: (site.live_window_hours || DEFAULT_WINDOW_HOURS) + " hours" })]),
         el("div", null, [el("dt", { text: "Rules" }), el("dd", { text: String(site.rules.length) })]),
       ]);
       const edit = adminOnly(el("button", { type: "button", class: "btn btn-ghost btn-sm", text: "Edit", "aria-label": "Edit " + site.name }));
@@ -284,6 +318,7 @@
         typeSel.value = site.site_type;
         const tzIn = el("input", { id: p + "-tz", type: "text", required: "", value: site.timezone });
         const hf = hoursFields(p, (site.schedule || [])[0]);
+        const pf = packageFields(p, site);
         const cams = cameraEditor(p, site, st);
         const hoursMsg = el("p", { class: "mock-note", role: "alert" });
         const save = el("button", { type: "submit", class: "btn btn-primary", text: "Save" });
@@ -293,6 +328,7 @@
           el("div", { class: "grid-2" }, [field(p + "-tz", "Time zone", tzIn)]),
           el("div", { class: "grid-2" }, hf.nodes),
           hoursMsg,
+          pf.node,
           cams.node,
           el("div", { class: "mock-actions" }, [save, cancel]),
         ]);
@@ -313,6 +349,7 @@
           site.site_type = typeSel.value;
           site.timezone = tzIn.value.trim();
           applySchedule(site, hf.start.value, hf.end.value);
+          pf.apply(site);
           cams.apply(site);
           if (old !== site.name) {
             st.users.forEach(function (u) {
@@ -368,6 +405,7 @@
       const typeSel = selectOf(p + "-type", SITE_TYPES.map(function (t) { return { value: t, label: typeLabel(t) }; }));
       const tzIn = el("input", { id: p + "-tz", type: "text", required: "", autocomplete: "off", value: "UTC" });
       const hf = hoursFields(p, null);
+      const pf = packageFields(p, null);
       const cams = cameraEditor(p, null, st);
       const hoursMsg = el("p", { class: "mock-note", role: "alert" });
       const form = el("form", { class: "mock-form" }, [
@@ -376,6 +414,7 @@
         el("div", { class: "grid-2" }, hf.nodes),
         hoursMsg,
         el("p", { class: "muted small", text: "Leave both hours empty for always monitored." }),
+        pf.node,
         cams.node,
         el("div", { class: "mock-actions" }, [el("button", { type: "submit", class: "btn btn-primary", text: "Add site" })]),
       ]);
@@ -395,6 +434,7 @@
           cameras: [],
           rules: [],
         };
+        pf.apply(site);
         cams.apply(site);
         applySchedule(site, hf.start.value, hf.end.value);
         st.sites.push(site);
