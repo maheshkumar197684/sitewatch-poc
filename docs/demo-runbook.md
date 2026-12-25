@@ -356,3 +356,57 @@ docker compose --profile demo up -d
 uv run sitewatch-sim soak --hours 24 --out C:/cctv-data/results/soak-24h.csv
 # summary: C:/cctv-data/results/soak-24h.md (rewritten after every 5-minute sample)
 ```
+
+---
+
+## Archive stack check
+
+**Result: PASS (2026-12-25, Windows 11 laptop, Docker Desktop).**
+
+Steps, as run:
+
+1. Created `C:\cctv-data\archive` on the host. On Docker Desktop for Windows no `chown` was
+   needed: the console (uid 10001) could write to `/data/archive` at once. This differs from
+   the Linux steps above, which need the `chown 10001:10001`.
+2. `docker compose --profile demo up -d --build`. `docker inspect sitewatch-console-1` showed
+   `C:/cctv-data/archive -> /data/archive` (read-write).
+3. Set `live_window_hours: 12` for `care-d` in `config/console/sites.yaml` (git-ignored) and
+   ran `docker compose --profile demo restart console`. `load_sites` reported care-d at 12 h,
+   the other sites at 24 h.
+4. Created one labeled test incident, `care-d-a8-archive-stack-check` (REVIEW, rule `A8-TEST`,
+   reason "A8 archive stack check: test incident, not a real event"), through the real ingest
+   API with care-d's site key: the incident, a snapshot and a clip. Acknowledged it through the
+   operator API.
+5. Made it due with the mover's injected clock, not the system clock: a short script inside the
+   console container built an `ArchiveMover` on the real stack DB and the mounted folders, with
+   a clock 13 h ahead. Only care-d kept its sites.yaml window (12 h); every other site got a
+   very large window, and a dry run confirmed the test incident was the only one due.
+   `run_pass()` returned `moved=1, failed=0, error=None`.
+6. Checked the move:
+   - the snapshot and clip are in
+     `C:\cctv-data\archive\care-d\2026\12\25\care-d-a8-archive-stack-check\`, and the
+     incident's old `media\care-d` folder is gone;
+   - `archived_at` is set; `/api/v1/archive/days` shows 1 REVIEW on 2026-12-25 for care-d;
+     `/api/v1/archive/day/2026-12-25?site=care-d` lists the incident;
+   - the Archive page shows it on the calendar, in the day list and in the detail
+     (snapshot loaded, Archived badge);
+   - **Download evidence** returned a zip that opens cleanly, with `snapshot.jpg`,
+     `clip.mp4`, `details.txt` and `details.json`;
+   - the audit has `archive moved`, `archive viewed` and `evidence downloaded` rows.
+7. `docker compose --profile demo up -d --force-recreate console`. After the recreate the
+   files, the calendar entry, the day list, the detail and the evidence download were all
+   still there. Space used went up by exactly the size of the two test files.
+8. Restored `sites.yaml` and restarted the console. All six services healthy.
+
+Odd or worth knowing:
+
+- **Old demo incidents moved on their own.** The console's own mover ran its first pass at
+  start and moved 19 incidents handled more than 24 hours earlier (push tests, enricher tests
+  and other handled incidents on construction-b, retail-c and warehouse-a). This is the
+  designed behavior for the 24 h window, not a side effect of the test, but after the first
+  start with the archive feature those incidents are in the Archive, not in Recently handled.
+- **The test incident's archive times are 13 h ahead.** Because the mover ran on the injected
+  clock, the test incident's `archived_at` and the matching `archive moved` audit row carry a
+  time 13 h after the real time. The test incident stays in the Archive, clearly labeled.
+- A second Archive view within 10 minutes wrote no new `archive viewed` row, as designed (one
+  per person and incident every 10 minutes). Each evidence download wrote its own row.
