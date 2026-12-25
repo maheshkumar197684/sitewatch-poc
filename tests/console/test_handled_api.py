@@ -187,6 +187,20 @@ def test_header_counts_use_each_site_window(app: FastAPI, ingest: Ingest, clock:
     assert re.search(r"→ 1 alert · 1 review\b", text)
 
 
+def test_header_counts_include_incident_received_exactly_now(
+    authed: TestClient, ingest: Ingest, clock: FakeClock
+) -> None:
+    """The live window is [now - window, now]: incidents received at exactly now
+    (the clock does not move) are counted."""
+    ingest.incident("now-1", verdict="ALERT")  # first_received_at == clock.now()
+    ingest.incident("now-2", site="retail-c", verdict="REVIEW", camera="door")
+    j = authed.get("/api/v1/metrics/noise?window=site").json()
+    assert (j["alerts"], j["reviews"]) == (1, 1)
+    assert j["by_site"]["warehouse-a"]["alerts"] == 1
+    text = re.sub(r"<[^>]+>", "", authed.get("/").text)
+    assert re.search(r"→ 1 alert · 1 review\b", text)
+
+
 def test_header_title_names_the_windows(authed: TestClient) -> None:
     m = re.search(r'<div class="tonight" title="([^"]*)">', authed.get("/").text)
     assert m is not None

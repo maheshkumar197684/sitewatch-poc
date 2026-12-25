@@ -1365,10 +1365,13 @@ class Repository:
         until: datetime,
         *,
         time_column: Literal["started_at", "first_received_at"] = "started_at",
+        include_until: bool = False,
     ) -> NoiseMetrics:
-        """Counts over [since, until). Incidents are picked by ``time_column``: started_at (the
-        site's clock, the Noise vs alerts page) or first_received_at (the console's real receive
-        time, used for the live windows). Motion-only matching always uses started_at."""
+        """Counts over [since, until), or [since, until] with ``include_until`` (the live
+        windows end at "now", and something received at now is inside them). Incidents are
+        picked by ``time_column``: started_at (the site's clock, the Noise vs alerts page) or
+        first_received_at (the console's real receive time, used for the live windows).
+        Motion-only matching always uses started_at."""
         if time_column not in ("started_at", "first_received_at"):
             raise ValueError(f"unknown time column: {time_column!r}")
         col = time_column
@@ -1383,7 +1386,7 @@ class Repository:
             ).fetchall()
             trigs = self._conn.execute(
                 "SELECT site_id, camera, at FROM motion_triggers "
-                f"WHERE at >= ? AND at < ?{site_clause}",
+                f"WHERE at >= ? AND at {'<=' if include_until else '<'} ?{site_clause}",
                 [_ts(since), _ts(until), *site_params],
             ).fetchall()
         total = NoiseMetrics()
@@ -1396,7 +1399,10 @@ class Repository:
         lo, hi = _ts(since), _ts(until)
         for r in incs:
             times.setdefault((r["site_id"], r["camera"]), []).append(_dt(r["started_at"]))
-            if not (lo <= r["picked_at"] < hi):
+            if not (
+                lo <= r["picked_at"]
+                and (r["picked_at"] <= hi if include_until else r["picked_at"] < hi)
+            ):
                 continue
             field_name = {"ALERT": "alerts", "REVIEW": "reviews", "DISMISSED": "dismissed"}[
                 r["verdict"]

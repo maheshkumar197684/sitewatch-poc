@@ -127,9 +127,12 @@ def site_window_metrics(repo: Repository, windows: dict[str, int], now: datetime
     """The header counts: each site counted over its own live window, then summed."""
     total = NoiseMetrics()
     for site_id, hours in windows.items():
-        # Windows use the console's real receive time, never the site's (maybe demo) clock.
+        # Windows use the console's real receive time, never the site's (maybe demo) clock,
+        # and include now: since <= first_received_at <= now.
         since = now - timedelta(hours=hours)
-        m = repo.noise_metrics(site_id, since, now, time_column="first_received_at")
+        m = repo.noise_metrics(
+            site_id, since, now, time_column="first_received_at", include_until=True
+        )
         total.motion_triggers += m.motion_triggers
         total.alerts += m.alerts
         total.reviews += m.reviews
