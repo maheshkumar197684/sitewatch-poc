@@ -1,5 +1,6 @@
 """Task A3: the Alerts page's "Recently handled" list, per-site windows and the archived 409."""
 
+import html
 import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -158,33 +159,39 @@ def test_escalated_older_than_12h_still_listed(
     assert [r["incident_id"] for r in rows] == ["esc-old"]
 
 
-def test_header_counts_use_each_site_window(
-    authed: TestClient, ingest: Ingest, clock: FakeClock
-) -> None:
-    # 20 h ago: outside warehouse-a's 12 h window, inside retail-c's 24 h window.
-    old = clock.now() - timedelta(hours=20)
-    ingest.incident("wh-old", verdict="ALERT", started_at=old, updated_at=old)
-    ingest.incident("rc-old", site="retail-c", verdict="ALERT", started_at=old, updated_at=old)
-    older = old - timedelta(hours=5)
-    ingest.incident(
-        "rc-ancient", site="retail-c", verdict="REVIEW", started_at=older, updated_at=older
-    )
-    ingest.incident("wh-new", verdict="REVIEW", camera="gate")
+def test_header_counts_use_each_site_window(app: FastAPI, ingest: Ingest, clock: FakeClock) -> None:
+    """Windows go by the console's receive time (first_received_at), never started_at, which
+    may be on a site's demo clock. warehouse-a has a 12 h window, retail-c 24 h."""
+    t0 = clock.now()
+    # Received at t0 (20 h before "now"), but its demo clock says it started just before now.
+    demo = t0 + timedelta(hours=20) - timedelta(seconds=60)
+    ingest.incident("wh-rx-old", verdict="REVIEW", started_at=demo, updated_at=demo)
+    # Received at t0: outside warehouse-a's 12 h window, inside retail-c's 24 h window.
+    ingest.incident("rc-rx", site="retail-c", verdict="REVIEW", camera="door")
+    clock.advance(timedelta(hours=20).total_seconds())
+    # Received now, but its clock says it started 30 h ago.
+    past = clock.now() - timedelta(hours=30)
+    ingest.incident("wh-rx-new", verdict="ALERT", camera="gate", started_at=past, updated_at=past)
     clock.advance(60)
+    authed = TestClient(app)  # signed in now: the 12 h session started at t0 has ended
+    assert login(authed).status_code == 303
+
     j = authed.get("/api/v1/metrics/noise?window=site").json()
-    assert (j["alerts"], j["reviews"]) == (1, 1)
-    assert j["by_site"]["retail-c"]["alerts"] == 1 and j["by_site"]["warehouse-a"]["alerts"] == 0
-    # The noise page keeps its own fixed 12 h default.
-    assert authed.get("/api/v1/metrics/noise").json()["alerts"] == 0
+    assert (j["alerts"], j["reviews"]) == (1, 1)  # wh-rx-new and rc-rx
+    assert j["by_site"]["warehouse-a"]["alerts"] == 1
+    assert j["by_site"]["retail-c"]["reviews"] == 1
+    # The Noise vs alerts page keeps started_at and its fixed 12 h: only wh-rx-old counts.
+    noise = authed.get("/api/v1/metrics/noise").json()
+    assert (noise["alerts"], noise["reviews"]) == (0, 1)
     text = re.sub(r"<[^>]+>", "", authed.get("/").text)
     assert re.search(r"→ 1 alert · 1 review\b", text)
 
 
-def test_header_title_names_the_windows(app: FastAPI, authed: TestClient) -> None:
-    for record in app.state.site_records.values():
-        assert record.live_window_hours in (12, 24)
-    page = authed.get("/").text
-    assert 'title="Last 12 or 24 hours (each site&#39;s live window), all sites"' in page
+def test_header_title_names_the_windows(authed: TestClient) -> None:
+    m = re.search(r'<div class="tonight" title="([^"]*)">', authed.get("/").text)
+    assert m is not None
+    title = html.unescape(m.group(1))
+    assert title == "Last 12 or 24 hours (each site's live window), all sites"
 
 
 def test_handled_at_is_utc_iso(authed: TestClient, ingest: Ingest, clock: FakeClock) -> None:

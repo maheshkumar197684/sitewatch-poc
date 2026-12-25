@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sitewatch.clock import Clock
@@ -1286,14 +1286,27 @@ class Repository:
         return [str(r["action"]) for r in rows]
 
     # --- metrics -----------------------------------------------------------
-    def noise_metrics(self, site_id: str | None, since: datetime, until: datetime) -> NoiseMetrics:
+    def noise_metrics(
+        self,
+        site_id: str | None,
+        since: datetime,
+        until: datetime,
+        *,
+        time_column: Literal["started_at", "first_received_at"] = "started_at",
+    ) -> NoiseMetrics:
+        """Counts over [since, until). Incidents are picked by ``time_column``: started_at (the
+        site's clock, the Noise vs alerts page) or first_received_at (the console's real receive
+        time, used for the live windows). Motion-only matching always uses started_at."""
+        if time_column not in ("started_at", "first_received_at"):
+            raise ValueError(f"unknown time column: {time_column!r}")
+        col = time_column
         margin = _MOTION_WINDOW
         site_clause = "" if site_id is None else " AND site_id=?"
         site_params: list[Any] = [] if site_id is None else [site_id]
         with self._lock:
             incs = self._conn.execute(
-                "SELECT site_id, camera, verdict, started_at FROM incidents "
-                f"WHERE started_at >= ? AND started_at < ?{site_clause}",
+                f"SELECT site_id, camera, verdict, started_at, {col} AS picked_at FROM incidents "
+                f"WHERE {col} >= ? AND {col} < ?{site_clause}",
                 [_ts(since - margin), _ts(until + margin), *site_params],
             ).fetchall()
             trigs = self._conn.execute(
@@ -1311,7 +1324,7 @@ class Repository:
         lo, hi = _ts(since), _ts(until)
         for r in incs:
             times.setdefault((r["site_id"], r["camera"]), []).append(_dt(r["started_at"]))
-            if not (lo <= r["started_at"] < hi):
+            if not (lo <= r["picked_at"] < hi):
                 continue
             field_name = {"ALERT": "alerts", "REVIEW": "reviews", "DISMISSED": "dismissed"}[
                 r["verdict"]
